@@ -25,7 +25,7 @@ def client(monkeypatch):
     from services.material_timing import MaterialTimingMiddleware
     app.add_middleware(MaterialTimingMiddleware)
     app.include_router(materials.router, prefix="/api")
-    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(user_email="Tutor@Example.test")
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=5, user_email="Tutor@Example.test")
     try:
         with TestClient(app) as browser:
             yield browser
@@ -191,8 +191,8 @@ def test_provider_reuses_connections_without_forwarding_another_callers_cookie(c
         return instance
 
     monkeypatch.setattr(material_http.httpx, "Client", factory)
-    materials.request_materials("sources", {}, SimpleNamespace(user_email="first@example.test"))
-    materials.request_materials("sources", {}, SimpleNamespace(user_email="second@example.test"))
+    materials.request_materials("sources", {}, SimpleNamespace(id=5, user_email="first@example.test"))
+    materials.request_materials("sources", {}, SimpleNamespace(id=5, user_email="second@example.test"))
     assert len(created) == 1
     assert len(created[0].cookies) == 0
     assert seen == [("first@example.test", None), ("second@example.test", None)]
@@ -323,7 +323,7 @@ def test_slow_text_search_gives_a_specific_timeout_without_private_diagnostics(c
 
 @pytest.mark.parametrize('role,allowed', [('Tutor', False), ('Supervisor', False), ('Admin', True), ('Super Admin', True)])
 def test_index_management_uses_csm_role_and_signed_identity(client, monkeypatch, role, allowed):
-    client.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(user_email='Tutor@Example.test', role=role)
+    client.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=5, user_email='Tutor@Example.test', role=role)
     calls = []
     def handler(request):
         calls.append(request)
@@ -336,5 +336,26 @@ def test_index_management_uses_csm_role_and_signed_identity(client, monkeypatch,
 
 
 def test_index_management_cannot_accept_a_browser_identity(client):
-    client.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(user_email='admin@example.test', role='Admin')
+    client.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=5, user_email='admin@example.test', role='Admin')
     assert client.post('/api/materials/retry-extraction', json={'file_id': 1, 'email': 'other@example.test'}).status_code == 422
+
+
+@pytest.mark.parametrize("tutor_id,selected,expected", [(5, "5", True), (15, "5", False), (15, "all", True)])
+def test_private_provider_uses_authenticated_tutor_for_search_and_original(client, monkeypatch, tutor_id, selected, expected):
+    from services import material_provider
+    client.app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=tutor_id, user_email="tutor@example.test")
+    monkeypatch.setenv("MCKB_COURSEWARE_URL", "https://private.example.test")
+    monkeypatch.setenv("MCKB_COURSEWARE_TUTOR", selected)
+    monkeypatch.setattr(material_provider, "_credentials", lambda audience: SimpleNamespace(valid=True, token="test-id-token"))
+
+    def handler(request):
+        assert request.url.host == ("private.example.test" if expected else "knowledge.example.test")
+        assert request.headers.get("x-serverless-authorization") == ("Bearer test-id-token" if expected else None)
+        assert request.headers["x-csm-signature"]
+        if request.url.path.endswith("/original"):
+            return httpx.Response(206, content=b"%PDF-", headers={"Content-Type": "application/pdf"})
+        return httpx.Response(200, json={"results": [], "total": 0})
+
+    intercept(monkeypatch, handler)
+    assert client.post("/api/materials/search", json={"q": "volume"}).status_code == 200
+    assert client.get("/api/materials/7/raw", headers={"Range": "bytes=0-4"}).status_code == 206

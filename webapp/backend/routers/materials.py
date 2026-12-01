@@ -12,6 +12,7 @@ from starlette.responses import StreamingResponse
 from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from services.material_refinements import SearchRefinement
+from services.material_provider import provider
 from services.material_http import get_material_client
 from services.material_timing import material_timings
 
@@ -22,7 +23,7 @@ router = APIRouter(prefix="/materials")
 
 
 def request_materials(action: str, payload: dict, user: Tutor):
-    base = os.getenv("MCKB_API_URL", "").rstrip("/")
+    base, provider_headers = provider(user.id)
     key = os.getenv("CSM_MATERIALS_BRIDGE_KEY", "")
     if not base or len(key) < 32:
         raise HTTPException(503, "Courseware search is not connected yet.")
@@ -32,7 +33,7 @@ def request_materials(action: str, payload: dict, user: Tutor):
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
     timestamp = str(int(time.time()))
     message = "\n".join(("csm-materials-v1", timestamp, email, "POST", path, hashlib.sha256(body).hexdigest()))
-    headers = {"Content-Type": "application/json", "Accept-Encoding": "identity", "X-CSM-Email": email, "X-CSM-Timestamp": timestamp,
+    headers = {**provider_headers, "Content-Type": "application/json", "Accept-Encoding": "identity", "X-CSM-Email": email, "X-CSM-Timestamp": timestamp,
                "X-CSM-Signature": hmac.new(key.encode(), message.encode(), hashlib.sha256).hexdigest()}
     started = time.perf_counter()
     timings = material_timings.get()
@@ -144,7 +145,7 @@ def preview(file_id: int, q: str = Query(default="", max_length=256), page: int 
 
 @router.get("/{file_id}/raw")
 def original(file_id: int, request: Request, download: bool = False, user: Tutor = Depends(get_current_user)):
-    base = os.getenv("MCKB_API_URL", "").rstrip("/")
+    base, provider_headers = provider(user.id)
     key = os.getenv("CSM_MATERIALS_BRIDGE_KEY", "")
     if not base or len(key) < 32:
         raise HTTPException(503, "Courseware search is not connected yet.")
@@ -159,7 +160,7 @@ def original(file_id: int, request: Request, download: bool = False, user: Tutor
     email = user.user_email.strip().lower()
     timestamp = str(int(time.time()))
     message = "\n".join(("csm-materials-v1", timestamp, email, "POST", path, hashlib.sha256(body).hexdigest()))
-    headers = {"Content-Type": "application/json", "Accept-Encoding": "identity", "X-CSM-Email": email, "X-CSM-Timestamp": timestamp,
+    headers = {**provider_headers, "Content-Type": "application/json", "Accept-Encoding": "identity", "X-CSM-Email": email, "X-CSM-Timestamp": timestamp,
         "X-CSM-Signature": hmac.new(key.encode(), message.encode(), hashlib.sha256).hexdigest()}
     client = httpx.Client(timeout=httpx.Timeout(65, connect=5), follow_redirects=False)
     try:
