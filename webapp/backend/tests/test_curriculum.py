@@ -1378,3 +1378,43 @@ def test_still_on_this_moves_the_answer_forward(client: TestClient, db_session):
     assert str(observed).startswith("2025-11-14")
     # And the question that prompted it is settled again.
     assert _get(client, date="2025-11-14").json()["ask"]["state"] == "answered"
+
+
+def test_revision_paper_metadata_matches_and_access(db_session, monkeypatch):
+    from routers import materials
+    from services.revision_paper_search import paper_candidates
+    from fastapi import HTTPException
+
+    for idx, grade in enumerate(("F2", "F3", "F2"), 1):
+        db_session.execute(text("""
+            INSERT INTO exam_rev_papers (file_path, file_basename, grade, academic_year, school)
+            VALUES (:path, 'Rev1.pdf', :grade, '2025-2026', 'Example School')
+        """), {"grade": grade, "path": rf"Secondary\{idx}\Rev1.pdf"})
+        db_session.execute(text("""
+            INSERT INTO exam_rev_paper_concepts (paper_id, concept_id, source, confidence)
+            VALUES (:id, 1, 'event', 0.8)
+        """), {"id": idx})
+    db_session.execute(text("UPDATE curriculum_concepts SET strand='algebra', name_zh='方程' WHERE id=1"))
+    query = "Form 2 Example algebra revision 2025/26"
+    hits = paper_candidates(db_session, query)
+    assert len(hits) == 2
+    assert hits[0][1] == ["F2", "Example School", "2025-2026", "Exam scope includes Algebra (Linear Equations in One Unknown)"]
+    assert len(paper_candidates(db_session, "S2 方程")) == 2
+    assert not paper_candidates(db_session, query + " absent")
+    assert not paper_candidates(db_session, query, ".docx")
+
+    user = object()
+    def resolve(action, payload, who):
+        assert action == "resolve" and who is user
+        if payload["path"] == hits[0][0]:
+            raise HTTPException(404)
+        return {"share": "developer", "file_id": 23}
+
+    monkeypatch.setattr(materials, "request_materials", resolve)
+    request = materials.RevisionPaperSearch(q=query)
+    assert materials.revision_papers(request, user, db_session)["papers"] == [
+        {"share": "developer", "file_id": 23, "catalogue_facts": hits[1][1]}]
+    def forbidden(*args):
+        raise HTTPException(403)
+    monkeypatch.setattr(materials, "request_materials", forbidden)
+    assert materials.revision_papers(request, user, db_session) == {"papers": []}

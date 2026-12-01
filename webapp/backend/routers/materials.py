@@ -17,6 +17,9 @@ from services.material_http import get_material_client
 from services.material_timing import material_timings
 
 from auth.dependencies import get_current_user, require_admin_write
+from database import get_db
+from sqlalchemy.orm import Session
+from services.revision_paper_search import paper_candidates
 from models import Tutor
 
 router = APIRouter(prefix="/materials")
@@ -96,7 +99,37 @@ class MaterialSearch(BaseModel):
 
 @router.get("/sources")
 def sources(user: Tutor = Depends(get_current_user)):
-    return request_materials("sources", {}, user)
+    result = request_materials("sources", {}, user)
+    if any(source["id"] == "developer" for source in result.get("sources", [])):
+        return {**result, "features": [*result.get("features", []), "revision_paper_catalogue"]}
+    return result
+
+
+class RevisionPaperSearch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    q: str = Field(min_length=2, max_length=256)
+    ext: str | None = Field(default=None, pattern=r"^\.[A-Za-z0-9]{1,12}$")
+
+
+@router.post("/revision-papers")
+def revision_papers(data: RevisionPaperSearch, user: Tutor = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    candidates = paper_candidates(db, data.q, data.ext)
+    results = []
+    for path, facts in candidates:
+        try:
+            file = request_materials("resolve", {"path": path}, user)
+        except HTTPException as error:
+            if error.status_code == 403:
+                break  # All candidates belong to the same MCKB share.
+            if error.status_code == 404:
+                continue
+            raise
+        if file.get("share") == "developer" and file.get("file_id") and (not data.ext or file.get("ext") == data.ext.lower()):
+            results.append({**file, "catalogue_facts": facts})
+        if len(results) == 3:
+            break
+    return {"papers": results}
 
 
 @router.post("/search")
