@@ -1418,3 +1418,66 @@ def test_revision_paper_metadata_matches_and_access(db_session, monkeypatch):
         raise HTTPException(403)
     monkeypatch.setattr(materials, "request_materials", forbidden)
     assert materials.revision_papers(request, user, db_session) == {"papers": []}
+
+
+def test_revision_search_continuation_skips_stale(monkeypatch):
+    from fastapi import HTTPException
+    from routers import materials
+    monkeypatch.setattr(materials, "paper_candidates", lambda *_: [(str(i), []) for i in range(10)])
+    def resolve(action, body, user):
+        value = int(body["path"])
+        if value not in (2, 3, 5, 8):
+            raise HTTPException(404)
+        return {"share": "developer", "file_id": value, "ext": ".pdf"}
+    monkeypatch.setattr(materials, "request_materials", resolve)
+    first = materials.revision_papers(materials.RevisionPaperSearch(q="F2"), None, None)
+    assert [p["file_id"] for p in first["papers"]] == [2, 3, 5]
+    assert first["next_offset"] == 6
+    last = materials.revision_papers(materials.RevisionPaperSearch(q="F2", offset=first["next_offset"]), None, None)
+    assert [p["file_id"] for p in last["papers"]] == [8]
+    assert "next_offset" not in last
+
+
+def test_catalogue_key_checks_both_files(db_session, monkeypatch):
+    from routers import materials
+    from fastapi import HTTPException
+    import json
+    rel = r"Secondary\School\Rev1.pdf"
+    worksheet = "[Courseware Developer 中學]\\" + rel
+    companion = r"Secondary\School\Rev1 (Answer).pdf"
+    db_session.execute(text("INSERT INTO exam_rev_papers (match_path, variant_paths) VALUES (:path,:variants)"),
+                       {"path": rel, "variants": json.dumps([r"Secondary\Ans\Rev1.docx", companion])})
+    data = materials.ResolveMaterial(path=worksheet)
+    checked = []
+    def resolve(action, payload, user):
+        checked.append(payload["path"])
+        return {"share": "developer", "ext": ".pdf", "file_id": 18, "nas_path": payload["path"]}
+    monkeypatch.setattr(materials, "request_materials", resolve)
+    answer = materials.paired_answer(data, None, db_session)["answer"]
+    assert checked == [worksheet, "[Courseware Developer 中學]\\" + companion]
+    assert answer["fileId"] == 18
+    def deny(*args):
+        raise HTTPException(403)
+    monkeypatch.setattr(materials, "request_materials", deny)
+    with pytest.raises(HTTPException) as exc:
+        materials.paired_answer(data, None, db_session)
+    assert exc.value.status_code == 403
+
+
+def test_revision_search_bounds_missing_path_checks_and_can_resume(monkeypatch):
+    from fastapi import HTTPException
+    from routers import materials
+    monkeypatch.setattr(materials, "paper_candidates", lambda *_: [(str(i), []) for i in range(14)])
+    checked = []
+    def resolve(action, payload, user):
+        checked.append(payload["path"])
+        if len(checked) <= 12:
+            raise HTTPException(404)
+        return {"share": "developer", "ext": ".pdf", "file_id": len(checked)}
+    monkeypatch.setattr(materials, "request_materials", resolve)
+    first = materials.revision_papers(materials.RevisionPaperSearch(q="F2"), None, None)
+    assert first == {"papers": [], "next_offset": 12}
+    assert len(checked) == 12
+    last = materials.revision_papers(materials.RevisionPaperSearch(q="F2", offset=12), None, None)
+    assert len(last["papers"]) == 2
+    assert "next_offset" not in last

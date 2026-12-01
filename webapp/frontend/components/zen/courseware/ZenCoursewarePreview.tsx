@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useCoursewarePdf } from '@/hooks/useCoursewarePdf';
+import { CoursewareAnswerKey } from '@/components/courseware/CoursewareAnswerKey';
 import { CanvasPdfPreview } from '@/components/courseware/CanvasPdfPreview';
 import { Button } from '@/components/controls';
 import { ExternalLink } from 'lucide-react';
@@ -136,6 +137,7 @@ function LegacyZenCoursewarePreview({ file, onPageSelect, pdfData, pdfPending, p
     <div style={{ height: "100%", display: "flex", flexDirection: "column" }}>
       {native ? <div className="flex items-center justify-between gap-3 border-b border-line px-3 py-2">
         <span className="truncate text-sm font-medium text-ink-heading">{file.title}</span>
+        {file.path && <CoursewareAnswerKey key={file.path} path={file.path} />}
         <Button variant="secondary" size="sm" icon={ExternalLink} disabled={!previewUrl} onClick={handleOpenInNewTab}>Open in new tab</Button>
       </div> : <>      {/* Header with title + zoom controls */}
       <div

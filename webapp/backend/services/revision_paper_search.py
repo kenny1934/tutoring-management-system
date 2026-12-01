@@ -88,4 +88,4 @@ def paper_candidates(db, query, ext=None):
         if previous is None or rank < previous[0]:
             canonical = f"[{path['alias']}]\\{path['match_path']}"
             best[row["id"]] = (rank, canonical, facts)
-    return [(path, facts) for _, path, facts in sorted(best.values())[:6]]
+    return [(path, facts) for _, path, facts in sorted(best.values())]

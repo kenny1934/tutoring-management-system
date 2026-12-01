@@ -18,6 +18,8 @@ from services.material_timing import material_timings
 
 from auth.dependencies import get_current_user, require_admin_write
 from database import get_db
+from curriculum.paths import answer_variant, normalize
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from services.revision_paper_search import paper_candidates
 from models import Tutor
@@ -106,6 +108,8 @@ def sources(user: Tutor = Depends(get_current_user)):
 
 
 class RevisionPaperSearch(BaseModel):
+    offset: int = Field(default=0, ge=0)
+    page_size: int = Field(default=3, ge=1, le=4)
     model_config = ConfigDict(extra="forbid")
     q: str = Field(min_length=2, max_length=256)
     ext: str | None = Field(default=None, pattern=r"^\.[A-Za-z0-9]{1,12}$")
@@ -116,19 +120,25 @@ def revision_papers(data: RevisionPaperSearch, user: Tutor = Depends(get_current
                     db: Session = Depends(get_db)):
     candidates = paper_candidates(db, data.q, data.ext)
     results = []
-    for path, facts in candidates:
+    # Stale catalogue paths must not occupy a request thread for an entire archive.
+    stop = min(len(candidates), data.offset + 12)
+    for index in range(data.offset, stop):
+        path, facts = candidates[index]
         try:
             file = request_materials("resolve", {"path": path}, user)
         except HTTPException as error:
             if error.status_code == 403:
-                break  # All candidates belong to the same MCKB share.
+                return {"papers": []}  # The grant covers the whole Developer share.
             if error.status_code == 404:
                 continue
             raise
         if file.get("share") == "developer" and file.get("file_id") and (not data.ext or file.get("ext") == data.ext.lower()):
             results.append({**file, "catalogue_facts": facts})
-        if len(results) == 3:
-            break
+            if len(results) == data.page_size:
+                stop = index + 1
+                break
+    if stop < len(candidates):
+        return {"papers": results, "next_offset": stop}
     return {"papers": results}
 
 
@@ -229,6 +239,35 @@ class ResolveMaterial(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: str = Field(min_length=1, max_length=2048)
     allow_folder: bool = False
+
+
+@router.post("/paired-answer")
+def paired_answer(data: ResolveMaterial, user: Tutor = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    worksheet = normalize(data.path)
+    if worksheet["alias"] != "Courseware Developer 中學":
+        return {"answer": None}
+    try:
+        source = request_materials("resolve", {"path": data.path}, user)
+        if source.get("share") != "developer":
+            return {"answer": None}
+        variants = db.execute(text("SELECT variant_paths FROM exam_rev_papers WHERE match_path = :path"),
+                              {"path": worksheet["match_path"]}).scalar()
+        candidate = answer_variant(json.loads(variants), pdf_only=True) if variants else None
+        if not candidate:
+            return {"answer": None}
+        key = normalize(candidate)
+        if key["alias"] != worksheet["alias"] or key["match_path"].casefold() == worksheet["match_path"].casefold():
+            return {"answer": None}
+        path = f"[{key['alias']}]\\{key['match_path']}"
+        answer = request_materials("resolve", {"path": path}, user)
+    except HTTPException as error:
+        if error.status_code == 404:
+            return {"answer": None}
+        raise
+    if answer.get("share") != "developer" or answer.get("ext") != ".pdf":
+        return {"answer": None}
+    return {"answer": {"path": answer["nas_path"], "fileId": answer["file_id"], "source": "mckb"}}
 
 
 @router.post("/resolve")

@@ -5,6 +5,12 @@
 ### Improvements
 
 * **Find revision papers**: Search courseware by form, school, academic year or topic to find catalogued revision papers, even when the filename is as short as Rev1.pdf. Each result shows the details behind the match, including when a topic comes from the exam scope.
+* **Open answer keys** from the worksheet preview. When a possible key matches only by filename, check its folder before opening it.
+* **More revision papers** lets you expand the first three catalogue matches while keeping your place in the results.
+
+### Bug fixes
+
+* **Browse folders** lists subfolders reliably when switching drives and shows how many files are directly at the current level.
 
 ## [2.4.18](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.17...v2.4.18) (2026-11-27)
 
