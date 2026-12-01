@@ -30,6 +30,7 @@ import styles from "./MaterialSearch.module.css";
 export type MaterialResult = {
   file_id: number; share: string; filename: string; ext: string; rel_path: string; nas_path: string;
   page_count: number | null; matched_pages: number[]; snippet: string; highlights: number[][];
+  catalogue_facts?: string[];
   filename_match?: boolean; duplicate_count: number; duplicate_locations: { share: string; rel_path: string; nas_path: string }[];
 };
 type SearchPage = { eligible?: boolean; total: number; page: number; page_size: number; results: MaterialResult[];
@@ -121,6 +122,15 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
     () => quickRequest(signal => fetchAPI<SearchPage>('/materials/quick', { method: 'POST', body: JSON.stringify({ q: term, ...requestFilters, ...(refine ? { refine } : {}) }), signal })),
     { revalidateOnFocus: false, shouldRetryOnError: false });
   const pageReady = ready && textTerm === query.trim();
+  const defaults = defaultMaterialFilters();
+  const catalogueReady = pageReady && !browsing && sources.data?.features?.includes('revision_paper_catalogue')
+    && (!filters.share || filters.share === 'developer')
+    && (Object.keys(defaults) as (keyof typeof defaults)[]).every(field => field === 'share' || field === 'ext' || filters[field] === defaults[field]);
+  const catalogueRequest = useAbortableRequest(key, !!catalogueReady);
+  const catalogue = useSWR<{ papers: MaterialResult[] }>(catalogueReady ? ['material-revision-papers', key] : null,
+    () => catalogueRequest(signal => fetchAPI<{ papers: MaterialResult[] }>('/materials/revision-papers', {
+      method: 'POST', body: JSON.stringify({ q: term, ext: filters.ext || undefined }), signal,
+    })), { revalidateOnFocus: false, shouldRetryOnError: false });
   const searchRequest = useAbortableRequest(key, pageReady);
   const pages = useSWRInfinite<SearchPage>(
     (index, previous) => !pageReady || (previous && previous.page * previous.page_size >= previous.total) ? null : ["material-search", key, index + 1],
@@ -141,7 +151,14 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
     || pages.error instanceof TypeError;
   const earlyMode = ready && !pages.data?.[0] && (!pages.error || isCancelledSearchRequest(pages.error) || canKeepFilenames) && !!early.data?.eligible && !!early.data.results.length;
   const visible = useMemo<SearchPage[] | undefined>(() => pathReady && resolvedFile ? [{ total: 1, page: 1, page_size: 20, results: [resolvedFile], facets: { share: {}, ext: {}, folder: {}, modified: {} } }] : ready ? pages.data ?? (earlyMode ? [early.data!] : undefined) : undefined, [pathReady, resolvedFile, ready, pages.data, earlyMode, early.data]);
-  const rows = [...new Map((visible ?? []).flatMap(page => page.results).map(row => [row.file_id, row])).values()];
+  const ordinary = new Map((visible ?? []).flatMap(page => page.results).map(row => [row.file_id, row]));
+  const papers = catalogueReady ? catalogue.data?.papers ?? [] : [];
+  const rows: MaterialResult[] = papers.map(paper => {
+    const match = ordinary.get(paper.file_id);
+    ordinary.delete(paper.file_id);
+    return { ...paper, ...match, catalogue_facts: paper.catalogue_facts };
+  });
+  rows.push(...ordinary.values());
   const selected = !choosingSource && selection?.key === key && term === query.trim() ? rows.find(row => row.file_id === selection.id) : undefined;
   useEffect(() => { if (!selected || !active) setReaderExpanded(false); }, [selected, active]);
   const expanded = !!selected && readerExpanded;
@@ -188,6 +205,13 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
     (chip.key !== 'share' || (!!toolbarHost && mobile)));
   const limitedSources = (sources.data?.sources ?? []).some(source => (!filters.share || source.id === filters.share) && (source.coverage?.limited_files ?? 0) > 0);
   const first = visible?.[0], facets = first?.facets;
+  const countLabels: string[] = [];
+  if (papers.length) countLabels.push(`${papers.length} revision ${papers.length === 1 ? 'paper' : 'papers'}`);
+  if (first && (first.total || !papers.length)) {
+    const noun = earlyMode ? 'filename match' : browsing ? 'file' : papers.length ? 'file search match' : 'result';
+    const plural = noun.endsWith('match') ? 'es' : 's';
+    countLabels.push(`${first.total.toLocaleString()} ${noun}${first.total === 1 ? '' : plural}`);
+  }
   const pending = active && !sources.error && (sources.isLoading || (pathMode && (resolved.isLoading || term !== query.trim())) || (
     !!sources.data?.sources.length && !pathMode && (positiveSearch(query, filters) || browsing) && query.trim().length <= 256 && (!refine || supportsRefinements) &&
     (term !== query.trim() || textTerm !== query.trim() || (pageReady && (pages.isLoading || (pages.isValidating && pages.size === 1))))
@@ -299,7 +323,9 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
       </span>)}</div>}
       {refine && sources.data && !supportsRefinements && <p role="alert">Search refinements are unavailable on this service. <button onClick={() => update(Object.fromEntries(refinementKeys.map(key => [key, defaultMaterialFilters()[key]])))}>Clear refinements</button></p>}
     </div>
-    {!choosingSource && !expanded && (first || positiveSearch(query, filters) || browsing) && <div className={styles.resultTools}><span className={styles.count} aria-live="polite">{!earlyMode && !browsing && !pathMode && <span>{filters.share ? labels[filters.share] ?? filters.share : 'All courseware'}{first ? ' · ' : ''}</span>}{first ? `${first.total.toLocaleString()} ${earlyMode ? first.total === 1 ? 'filename match' : 'filename matches' : browsing ? first.total === 1 ? 'file' : 'files' : first.total === 1 ? 'result' : 'results'}` : ''}{earlyMode && <small className={styles.earlyStatus}>{pages.isValidating ? <><Loader2 size={12} aria-hidden />Searching page text…</> : 'Filename matches only'}</small>}</span>
+    {!choosingSource && !expanded && (first || positiveSearch(query, filters) || browsing) && <div className={styles.resultTools}><span className={styles.count} aria-live="polite">
+      {!earlyMode && !browsing && !pathMode && <span>{labels[filters.share] || filters.share || 'All courseware'}{countLabels.length ? ' · ' : ''}</span>}
+      {countLabels.join(' · ')}{earlyMode && <small className={styles.earlyStatus}>{pages.isValidating ? <><Loader2 size={12} aria-hidden />Searching page text…</> : 'Filename matches only'}</small>}</span>
       <div className={styles.resultActions}>
       {!pathMode && (positiveSearch(query, filters) || browsing) && <button type="button" className={styles.saveSearch} aria-label={savedCurrent ? 'Remove saved search' : 'Save search'} aria-pressed={!!savedCurrent} title={savedCurrent ? 'Remove saved search' : 'Save search'} onClick={() => savedCurrent ? savedSearches.remove(savedCurrent.id) : savedSearches.save({ query: query.trim(), filters }, saveSearchName)}><Bookmark size={16} fill={savedCurrent ? 'currentColor' : 'none'} /></button>}
       {!pathMode && <label><span className={styles.visuallyHidden}>Sort</span><select aria-label="Courseware sort" value={filters.sort} onChange={event => update({ sort: event.target.value })}><option value="relevance">{browsing ? 'Name' : 'Relevance'}</option><option value="recent">Recently modified</option></select></label>}
@@ -347,8 +373,8 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
             <IconButton label={`Remove courseware search ${entry.query || entry.filters.exact_phrase || entry.filters.any_words || entry.filters.folder}`} icon={X} size="sm" onClick={() => history.remove(entry)} />
           </div>)}
         </div>}
-        {suggestReady && !!suggested.data?.suggestions.length && onQueryChange && <div className={styles.suggestions} role="group" aria-label="Suggested searches"><span>Did you mean</span>{suggested.data.suggestions.map(value => <button key={value} type="button" onClick={() => { setSelection(null); setTerm(value); onQueryChange(value); }}>{value}</button>)}</div>}
-        <SearchProgress busy={pending && !earlyMode} requestKey={JSON.stringify([scope, query.trim(), filters])} label={sources.isLoading ? "Connecting courseware…" : pathMode ? "Opening courseware…" : browsing ? "Loading courseware…" : "Searching courseware…"} placeholders={!first && positiveSearch(query, filters) ? pathMode ? 1 : 3 : 0} />
+        {!papers.length && suggestReady && !!suggested.data?.suggestions.length && onQueryChange && <div className={styles.suggestions} role="group" aria-label="Suggested searches"><span>Did you mean</span>{suggested.data.suggestions.map(value => <button key={value} type="button" onClick={() => { setSelection(null); setTerm(value); onQueryChange(value); }}>{value}</button>)}</div>}
+        <SearchProgress busy={(pending && !earlyMode) || (!rows.length && catalogue.isLoading)} requestKey={JSON.stringify([scope, query.trim(), filters])} label={sources.isLoading ? "Connecting courseware…" : pathMode ? "Opening courseware…" : browsing ? "Loading courseware…" : "Searching courseware…"} placeholders={!rows.length && !first && positiveSearch(query, filters) ? pathMode ? 1 : 3 : 0} />
         {sources.error && <p role="alert">{sources.error.message} <button onClick={() => void sources.mutate()}>Retry connection</button></p>}
         {sources.data && !sources.data.sources.length && <p>Your Knowledge Base account has no courseware sources. Ask an administrator for access.</p>}
         {!!sources.data?.sources.length && !pathMode && !ready && (!!query.trim() || !!filters.any_words || !!filters.exact_phrase) && (!positiveSearch(query, filters) || query.trim().length > 256) && <p>{query.trim().length > 256 ? 'Use a search of 256 characters or fewer.' : 'Enter at least two characters.'}</p>}
@@ -359,12 +385,12 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
           <span>{retrying ? earlyMode ? 'Retrying page-text search…' : 'Retrying search…' : earlyMode ? 'Page-text search could not finish. Filename matches are still available.' : pages.error.message}</span>
           <button type="button" disabled={retrying || pages.isValidating} onClick={() => void retrySearch()}>{retrying ? 'Retrying…' : 'Retry search'}</button>
         </div>}
-        {first?.total === 0 && !pending && !pages.error && !browsing && <><p>No courseware matches. Try fewer words or broaden the filters.</p>{limitedSources && <p role="note">Some files in these sources have no searchable text or incomplete extraction. Their page contents may not appear in results.</p>}</>}
-        {first?.total === 0 && !pending && !pages.error && !browsing && sources.data?.sources.some(source => source.freshness && (!filters.share || source.id === filters.share)) && <details className={styles.scanDetails}><summary>Source scans</summary>{sources.data.sources.filter(source => !filters.share || source.id === filters.share).map(source => <div key={source.id}><strong>{source.label}</strong><CoursewareSourceStatus freshness={source.freshness} indexedFiles={source.coverage?.files} /></div>)}</details>}
+        {!rows.length && !catalogue.isLoading && first?.total === 0 && !pending && !pages.error && !browsing && <><p>No courseware matches. Try fewer words or broaden the filters.</p>{limitedSources && <p role="note">Some files in these sources have no searchable text or incomplete extraction. Their page contents may not appear in results.</p>}</>}
+        {!rows.length && !catalogue.isLoading && first?.total === 0 && !pending && !pages.error && !browsing && sources.data?.sources.some(source => source.freshness && (!filters.share || source.id === filters.share)) && <details className={styles.scanDetails}><summary>Source scans</summary>{sources.data.sources.filter(source => !filters.share || source.id === filters.share).map(source => <div key={source.id}><strong>{source.label}</strong><CoursewareSourceStatus freshness={source.freshness} indexedFiles={source.coverage?.files} /></div>)}</details>}
         {!positiveSearch(query, filters) && !browsing && emptyState}
         {rows.map(row => <div key={row.file_id} className={styles.resultRow}>{canAssign && multiple && row.ext === '.pdf' && <input type="checkbox" aria-label={`Select ${row.filename}`} checked={basket.some(entry => entry.material.file_id === row.file_id)} onChange={event => changeBasket(event.target.checked ? [...basket, { material: row, pages: row.page_count ? (row.page_count === 1 ? '1' : `1-${row.page_count}`) : '' }] : basket.filter(entry => entry.material.file_id !== row.file_id))} />}<button id={`material-${row.file_id}`} data-material-result aria-pressed={selected?.file_id === row.file_id} className={styles.result} onClick={() => choose(row)}>
           <FileText size={16} /><span><strong>{row.filename}</strong><small>{labels[row.share] ?? row.share}{row.page_count ? ` · ${row.page_count} ${row.page_count === 1 ? 'page' : 'pages'}` : ''}{row.duplicate_count ? ` · ${row.duplicate_count} other copies` : ''}</small>
-            <small className={styles.path}>{row.rel_path}</small>{!row.filename_match && <span className={styles.snippet}><MaterialHighlight text={row.snippet} ranges={row.highlights} /></span>}
+            {row.catalogue_facts ? <small>{['Revision paper', ...row.catalogue_facts].join(' · ')}</small> : <small className={styles.path}>{row.rel_path}</small>}{!!row.snippet && !row.filename_match && <span className={styles.snippet}><MaterialHighlight text={row.snippet} ranges={row.highlights} /></span>}
             {!row.filename_match && !!row.matched_pages.length && <small>Matches within pages: {row.matched_pages.slice(0, 8).join(', ')}{row.matched_pages.length > 8 ? '…' : ''}</small>}
           </span>
         </button>{canAssign && onAssignResult && row.ext === ".pdf" && <IconButton label={`Assign ${row.filename}`} icon={CalendarPlus} size="sm" onClick={() => onAssignResult(row)} />}</div>)}

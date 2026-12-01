@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.4.19](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.18...v2.4.19) (2026-12-01)
+
+### Improvements
+
+* **Find revision papers**: Search courseware by form, school, academic year or topic to find catalogued revision papers, even when the filename is as short as Rev1.pdf. Each result shows the details behind the match, including when a topic comes from the exam scope.
+
 ## [2.4.18](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.17...v2.4.18) (2026-11-27)
 
 ### Improvements

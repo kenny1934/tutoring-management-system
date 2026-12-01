@@ -968,3 +968,23 @@ it('does not delay a deliberate recent search when fast filename results are ena
     expect(mocks.fetch.mock.calls.some(([path, options]) => path.endsWith('/search') && JSON.parse(options.body).q === 'matrix inverse')).toBe(true);
   } finally { vi.useRealTimers(); }
 });
+
+it('shows why a revision paper matches, keeps its preview, and merges a later text hit', async () => {
+  const paper = { ...row(7, 'Rev1.pdf'), catalogue_facts: ['F2', 'Example School', 'Exam scope includes Algebra'] };
+  let finish!: (response: unknown) => void;
+  mocks.fetch.mockImplementation(async (path: string) => {
+    if (path.endsWith('/sources')) return { ...sources, features: ['revision_paper_catalogue'] };
+    if (path.endsWith('/revision-papers')) return { papers: [paper] };
+    if (path.includes('/preview')) return { file_id: 7, chunks: [], truncated: false };
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const view = mount('F2 algebra revision');
+  const result = await screen.findByRole('button', { name: /Rev1.pdf/ });
+  expect(within(result).getByText(/F2 · Example School · Exam scope includes Algebra/)).toBeVisible();
+  await act(async () => finish({ ...page([7]), results: [paper] }));
+  expect(screen.getAllByRole('button', { name: /Rev1.pdf/ })).toHaveLength(1);
+  fireEvent.click(result);
+  expect(await screen.findByRole('region', { name: 'Courseware preview' })).toBeVisible();
+  view.change('F4 geometry');
+  expect(screen.queryByText(/Exam scope includes Algebra/)).toBeNull();
+});

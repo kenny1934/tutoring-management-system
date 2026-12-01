@@ -359,3 +359,13 @@ def test_private_provider_uses_authenticated_tutor_for_search_and_original(clien
     intercept(monkeypatch, handler)
     assert client.post("/api/materials/search", json={"q": "volume"}).status_code == 200
     assert client.get("/api/materials/7/raw", headers={"Range": "bytes=0-4"}).status_code == 206
+
+
+@pytest.mark.parametrize("share,enabled", [("developer", True), ("center", False)])
+def test_sources_advertise_paper_catalogue_for_developer_access(client, monkeypatch, share, enabled):
+    intercept(monkeypatch, lambda req: httpx.Response(200, json={
+        "features": ["quick_filename_search"], "sources": [{"id": share}],
+    }))
+    features = client.get("/api/materials/sources").json()["features"]
+    assert "quick_filename_search" in features
+    assert ("revision_paper_catalogue" in features) == enabled
