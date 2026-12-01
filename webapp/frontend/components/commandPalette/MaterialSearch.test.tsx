@@ -5,7 +5,11 @@ import { SWRConfig, useSWRConfig } from 'swr';
 import { MaterialHighlight, MaterialSearch, materialAliasPath } from './MaterialSearch';
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
-vi.mock('@/lib/api', () => ({ fetchAPI: mocks.fetch }));
+vi.mock('@/lib/api', () => ({
+  fetchAPI: (...args: [string, RequestInit?]) => args[0] === '/materials/paired-answer'
+    ? Promise.resolve({ answer: null }) : mocks.fetch(...args),
+}));
+vi.mock('@/lib/answer-file-utils', () => ({ searchAnswerFile: async () => null }));
 const row = (id: number, filename = `Worksheet ${id}.pdf`) => ({ file_id: id, filename, share: 'developer', ext: '.pdf', rel_path: `Year 9/${filename}`, nas_path: `\\\\nas\\Courseware Developer 中學\\Year 9\\${filename}`, page_count: 3, snippet: 'Practice fractions here', highlights: [[9, 18]], matched_pages: [1, 2], duplicate_count: 1, duplicate_locations: [] });
 const page = (ids: number[], total = ids.length, number = 1) => ({ results: ids.map(id => row(id)), total, page: number, page_size: 2, facets: { share: { developer: total }, ext: { '.pdf': total }, folder: { 'Year 9': total }, modified: {} } });
 const sources = { sources: [{ id: 'center', label: 'Center' }, { id: 'developer', label: 'Courseware Developer 中學' }, { id: 'msa_scan', label: 'MSA Staff / scan' }] };
@@ -277,7 +281,7 @@ it('aborts obsolete search and preview requests', async () => {
   await waitFor(() => expect(oldPreview.aborted).toBe(true));
   await waitFor(() => expect(mocks.fetch.mock.calls.some(call => call[0] === '/materials/search' && JSON.parse(call[1].body).q === 'algebra')).toBe(true));
   const latest = mocks.fetch.mock.calls.filter(call => call[0] === '/materials/search').at(-1)![1].signal as AbortSignal;
-  expect(latest.aborted).toBe(false); view.unmount(); expect(latest.aborted).toBe(true);
+  expect(latest.aborted).toBe(false); view.unmount(); await waitFor(() => expect(latest.aborted).toBe(true));
 });
 it('keeps selected documents while changing the search query', async () => {
   const view = render(<SWRConfig value={{ provider: () => new Map() }}><MaterialSearch query="fractions" scope="basket" canAssign /></SWRConfig>);
@@ -712,9 +716,9 @@ it('waits for folder names before declaring that a browsed folder has no files',
     if(path.endsWith('/folders'))return new Promise(resolve=>{finishFolders=resolve;});
     return page([]);
   });
-  render(<SWRConfig value={{provider:()=>new Map()}}><MaterialSearch query="" scope="slow-folder" workspace={workspace}/></SWRConfig>);
+  render(<React.StrictMode><SWRConfig value={{provider:()=>new Map()}}><MaterialSearch query="" scope="slow-folder" workspace={workspace}/></SWRConfig></React.StrictMode>);
   await screen.findByText('Loading folders…');
-  await waitFor(()=>expect(screen.getByText('0 files')).toBeVisible());
+  await waitFor(()=>expect(screen.getByText('0 files at this level')).toBeVisible());
   expect(screen.queryByText('No files directly in this folder.')).toBeNull();
   await act(async()=>finishFolders({share:'center',path:'English',folders:[{name:'DSE',path:'English/DSE',files:3}],next:null}));
   expect(await screen.findByRole('button',{name:'Open folder DSE'})).toBeVisible();
@@ -987,4 +991,43 @@ it('shows why a revision paper matches, keeps its preview, and merges a later te
   expect(await screen.findByRole('region', { name: 'Courseware preview' })).toBeVisible();
   view.change('F4 geometry');
   expect(screen.queryByText(/Exam scope includes Algebra/)).toBeNull();
+});
+
+it('expands only catalogue matches while keeping the selected preview and ordinary results', async () => {
+  const paper = (id: number) => ({ ...row(id), catalogue_facts: ['F2'] });
+  mocks.fetch.mockImplementation(async (path: string, options?: RequestInit) => {
+    if (path.endsWith('/sources')) return { ...sources, features: ['revision_paper_catalogue'] };
+    if (path.endsWith('/revision-papers')) {
+      const { offset } = JSON.parse(String(options?.body));
+      return offset === 0 ? { papers: [1, 2, 3].map(paper), next_offset: 5 } : { papers: [paper(4)] };
+    }
+    if (path.includes('/preview')) return { file_id: 1, chunks: [], truncated: false };
+    return page([4, 9]);
+  });
+  mount('F2 revision');
+  fireEvent.click(await screen.findByRole('button', { name: /Worksheet 1.pdf/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'More revision papers' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'More revision papers' })).toBeNull());
+  expect(screen.getAllByRole('button', { name: /Worksheet 4.pdf/ })).toHaveLength(1);
+  expect(screen.getByRole('button', { name: /Worksheet 4.pdf/ })).toHaveTextContent('Revision paper');
+  expect(screen.getByRole('region', { name: 'Courseware preview' })).toBeVisible();
+  expect(screen.getByRole('button', { name: /Worksheet 9.pdf/ })).toBeVisible();
+});
+
+it('keeps three catalogue rows without offering more when the remaining candidate is stale', async () => {
+  let finish!: () => void;
+  mocks.fetch.mockImplementation(async (path: string, options?: RequestInit) => {
+    if (path.endsWith('/sources')) return { ...sources, features: ['revision_paper_catalogue'] };
+    if (path.endsWith('/revision-papers')) {
+      if (JSON.parse(String(options?.body)).offset === 0) return { papers: [1, 2, 3].map(id => row(id)), next_offset: 12 };
+      return new Promise(resolve => { finish = () => resolve({ papers: [] }); });
+    }
+    return page([]);
+  });
+  mount('F2 revision');
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
+  expect(screen.queryByRole('button', { name: 'More revision papers' })).toBeNull();
+  await act(async () => finish());
+  expect(screen.getByRole('button', { name: /Worksheet 3.pdf/ })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'More revision papers' })).toBeNull();
 });

@@ -13,9 +13,9 @@ import styles from './MaterialSearch.module.css';
 
 const SessionSelectorModal = dynamic(() => import('@/components/sessions/SessionSelectorModal').then(module => module.SessionSelectorModal), { ssr: false });
 
-export function MaterialWorkControls({ material, scope, canAssign, heading, children, previewPage, reading: saved, onPageCount, expanded = false, onExpandedChange, searchTerms, onPick }: {
+export function MaterialWorkControls({ material, scope, canAssign, heading, answerKey, children, previewPage, reading: saved, onPageCount, expanded = false, onExpandedChange, searchTerms, onPick }: {
   onPick?: (files: CoursewareSelection[]) => void;
-  searchTerms?: PdfFindTerm[]; expanded?: boolean; onExpandedChange?: (expanded: boolean) => void; onPageCount?: (count: number) => void; material: MaterialResult; scope: string; canAssign: boolean; heading?: ReactNode; children?: ReactNode; previewPage?: number | null; reading?: MaterialReadingPlace;
+  searchTerms?: PdfFindTerm[]; expanded?: boolean; onExpandedChange?: (expanded: boolean) => void; onPageCount?: (count: number) => void; material: MaterialResult; scope: string; canAssign: boolean; heading?: ReactNode; answerKey?: ReactNode; children?: ReactNode; previewPage?: number | null; reading?: MaterialReadingPlace;
 }) {
   const local = useRef(createMaterialReadingPlace());
   const reading = saved ?? local.current;
@@ -47,6 +47,7 @@ export function MaterialWorkControls({ material, scope, canAssign, heading, chil
     {material.ext === '.pdf' && <div className={styles.actions}>
       {material.ext === '.pdf' && <>
       <Button variant="secondary" size="sm" icon={showOriginal ? AlignLeft : FileText} aria-label={showOriginal ? 'Show extracted text' : 'View original PDF'} onClick={switchView}><span className={styles.actionLabel}>{showOriginal ? 'View text' : 'View PDF'}</span></Button>
+      {answerKey}
       {canAssign && <Button variant="secondary" size="sm" icon={CalendarPlus} aria-label={onPick ? "Add to lesson" : "Assign to sessions"} ref={assignButton} aria-haspopup="dialog" onClick={() => { setAssigning(true); setNotice(''); }}><span className={styles.actionLabel}>{onPick ? "Add" : "Assign"}</span></Button>}
       </>}
       {showOriginal && onExpandedChange && <Button data-courseware-expand ref={expandButton} className={styles.expandReader} variant="secondary" size="sm" icon={expanded ? Minimize2 : Maximize2} aria-label={expanded ? "Restore split view" : "Expand PDF"} aria-pressed={expanded} onClick={() => expanded ? restoreReader() : onExpandedChange(true)}><span className={styles.actionLabel}>{expanded ? "Restore" : "Expand"}</span></Button>}

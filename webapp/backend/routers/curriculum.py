@@ -52,7 +52,7 @@ from sqlalchemy.orm import Session
 from auth.dependencies import get_current_user, require_admin_view
 from constants import as_date, hk_now, today_hk
 from curriculum import exam_scope
-from curriculum.paths import KNOWN_EXT_RE, basename_key, normalize
+from curriculum.paths import answer_variant, KNOWN_EXT_RE, basename_key, normalize
 from database import get_db
 from models import CalendarEvent, Student, Tutor
 from routers.debug_admin import escape_like_pattern
@@ -70,10 +70,6 @@ MAX_PAST_PAPERS_INLINE = 4
 # a same-school paper with no topic index still counts when it was filed
 # within this many weeks of the event's point in the year
 PAST_PAPER_WEEK_WINDOW = 2
-# mirrors ANS_RE in database/curriculum/backfill_rev_papers.py: the variant
-# whose filename reads as an answer key or marking scheme
-ANSWER_HINT_RE = re.compile(r"(?i)_ans|[)）]\s*ans|answer|答案|marking")
-
 # Evidence at the current week counts full; nearby weeks progressively less
 # (a school seen on a topic two weeks ago has likely moved on).
 WEEK_DECAY = {0: 1.0, 1: 0.6, 2: 0.35}
@@ -1375,10 +1371,7 @@ def _past_papers(db, event, scope_ids, meta, limit=MAX_PAST_PAPERS):
             "variant_paths": variants,
             # match on the basename only: weekly folders sometimes have an
             # Ans\ subfolder, and a folder name must not mark a question paper
-            "answer_path": next(
-                (v for v in variants
-                 if ANSWER_HINT_RE.search(v.replace("/", "\\").rsplit("\\", 1)[-1])),
-                None),
+            "answer_path": answer_variant(variants),
             "school": r.school,
             "grade": r.grade,
             "academic_year": r.academic_year,

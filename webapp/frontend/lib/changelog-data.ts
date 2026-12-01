@@ -9,6 +9,20 @@ const changelogData = [
         "items": [
           {
             "description": "**Find revision papers**: Search courseware by form, school, academic year or topic to find catalogued revision papers, even when the filename is as short as Rev1.pdf. Each result shows the details behind the match, including when a topic comes from the exam scope."
+          },
+          {
+            "description": "**Open answer keys** from the worksheet preview. When a possible key matches only by filename, check its folder before opening it."
+          },
+          {
+            "description": "**More revision papers** lets you expand the first three catalogue matches while keeping your place in the results."
+          }
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          {
+            "description": "**Browse folders** lists subfolders reliably when switching drives and shows how many files are directly at the current level."
           }
         ]
       }

@@ -101,3 +101,13 @@ def to_alias_path(raw: str) -> str | None:
     if not n["alias"] or not n["match_path"]:
         return None
     return f"{n['alias']}\\{n['match_path']}"
+
+
+_ANSWER_HINT = re.compile(r"(?i)_ans|[)）]\s*ans|answer|答案|marking")
+
+
+def answer_variant(variants, *, pdf_only=False):
+    """Identify a companion by its basename. An Ans folder alone is insufficient."""
+    return next((path for path in variants if isinstance(path, str)
+                 and (not pdf_only or path.lower().endswith(".pdf"))
+                 and _ANSWER_HINT.search(_clean(path).rsplit("\\", 1)[-1])), None)

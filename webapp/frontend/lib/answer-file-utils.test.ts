@@ -64,7 +64,7 @@ describe('MCKB answer discovery', () => {
   ])('finds the exact answer filename for %s', async (name, expected) => {
     mocks.search.mockResolvedValue({ files: [remote(expected.toLowerCase()+'.pdf')], complete: true });
     expect(await searchAnswerFile(name+'.pdf')).toMatchObject({ source: 'mckb', fileId: 42 });
-    expect(mocks.search).toHaveBeenCalledWith(expected+'.pdf');
+    expect(mocks.search).toHaveBeenCalledWith(expected+'.pdf', undefined);
   });
   it('uses an existing connected answer before any remote lookup', async () => {
     mocks.supported.mockReturnValue(true); mocks.getFile.mockImplementation(async (path: string) => ({ success: path === answerPath }));

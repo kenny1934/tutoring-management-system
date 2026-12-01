@@ -12,6 +12,7 @@ export interface AnswerSearchResult {
   path: string;
   source: 'local' | 'mckb';
   fileId?: number;
+  filenameOnly?: boolean;
 }
 
 /**
@@ -165,21 +166,28 @@ export function buildAnswerPaths(originalPath: string): string[] {
     }
   }
 
+  if (alias) {
+    for (const suffix of suffixes) {
+      candidates.push(`[${alias}]\\${directoryParts.join('\\')}\\${filenameWithoutExt}${suffix}.pdf`);
+    }
+  }
+
   return candidates.map(path => path.replace(/\\{2,}/g, '\\'));
 }
 
 /** Expected answer names are checked before searching elsewhere by filename. */
-export async function searchAnswerFile(originalPath: string): Promise<AnswerSearchResult | null> {
+export async function searchAnswerFile(originalPath: string, signal?: AbortSignal): Promise<AnswerSearchResult | null> {
   const candidates = [...new Map(buildAnswerPaths(originalPath).map(path => [path.toLowerCase(), path])).values()];
   if (isFileSystemAccessSupported()) {
     for (const path of candidates) {
+      signal?.throwIfAborted();
       const found = await getFileHandleFromPath(path, { requestPermission: false });
       if (found.success) return { path, source: 'local' };
     }
   }
   for (const path of candidates) {
     try {
-      const found = await resolveCoursewareFile(path);
+      const found = await resolveCoursewareFile(path, signal);
       return { path: found.nas_path, source: 'mckb', fileId: found.file_id };
     } catch (error) {
       const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
@@ -188,10 +196,10 @@ export async function searchAnswerFile(originalPath: string): Promise<AnswerSear
   }
   const { filenameWithoutExt } = parsePdfPath(originalPath);
   const expected = (getTransformedAnswerFilename(filenameWithoutExt) ?? `${filenameWithoutExt}_ANS`) + '.pdf';
-  const found = await searchCoursewareFiles(expected);
+  const found = await searchCoursewareFiles(expected, signal);
   const exact = found.files.filter(file => file.ext.toLowerCase() === '.pdf' && file.filename.toLowerCase() === expected.toLowerCase());
   if (!found.complete || exact.length !== 1) return null;
-  return { path: exact[0].nas_path, source: 'mckb', fileId: exact[0].file_id };
+  return { path: exact[0].nas_path, source: 'mckb', fileId: exact[0].file_id, filenameOnly: true };
 }
 
 export async function openAnswerFile(result: AnswerSearchResult): Promise<boolean> {

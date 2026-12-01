@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { createPortal } from "react-dom";
 import useSWR from "swr";
 import useSWRInfinite from "swr/infinite";
+import { CoursewareAnswerKey } from '../courseware/CoursewareAnswerKey';
 import { SearchProgress } from "./SearchProgress";
 import { MaterialRefinement } from './MaterialRefinement';
 import { searchRefinement, coursewarePdfTerms, positiveSearch, refinementKeys, filterChips } from './material-refinements';
@@ -33,6 +34,7 @@ export type MaterialResult = {
   catalogue_facts?: string[];
   filename_match?: boolean; duplicate_count: number; duplicate_locations: { share: string; rel_path: string; nas_path: string }[];
 };
+type PaperPage = { papers: MaterialResult[]; next_offset?: number };
 type SearchPage = { eligible?: boolean; total: number; page: number; page_size: number; results: MaterialResult[];
   facets: { share: Record<string, number>; ext: Record<string, number>; modified: Record<string, number>; folder: Record<string, number> } };
 type Preview = { file_id: number; filename: string; page_count: number | null; truncated: boolean; coverage?: MaterialCoverage; focused_page?: number | null; extraction_metadata?: { needs_review: boolean; pages: { page: number; method: string; warnings: string[] }[] };
@@ -127,10 +129,12 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
     && (!filters.share || filters.share === 'developer')
     && (Object.keys(defaults) as (keyof typeof defaults)[]).every(field => field === 'share' || field === 'ext' || filters[field] === defaults[field]);
   const catalogueRequest = useAbortableRequest(key, !!catalogueReady);
-  const catalogue = useSWR<{ papers: MaterialResult[] }>(catalogueReady ? ['material-revision-papers', key] : null,
-    () => catalogueRequest(signal => fetchAPI<{ papers: MaterialResult[] }>('/materials/revision-papers', {
-      method: 'POST', body: JSON.stringify({ q: term, ext: filters.ext || undefined }), signal,
-    })), { revalidateOnFocus: false, shouldRetryOnError: false });
+  const catalogue = useSWRInfinite<PaperPage>(
+    (index, previous) => !catalogueReady || (index > 0 && previous?.next_offset == null)
+      ? null : ['material-revision-papers', key, previous?.next_offset ?? 0],
+    ([, , offset]: [string, string, number]) => catalogueRequest(signal => fetchAPI<PaperPage>('/materials/revision-papers', {
+      method: 'POST', body: JSON.stringify({ q: term, ext: filters.ext || undefined, offset, page_size: offset === 0 ? 4 : 3 }), signal,
+    })), { revalidateOnFocus: false, shouldRetryOnError: false, revalidateFirstPage: false });
   const searchRequest = useAbortableRequest(key, pageReady);
   const pages = useSWRInfinite<SearchPage>(
     (index, previous) => !pageReady || (previous && previous.page * previous.page_size >= previous.total) ? null : ["material-search", key, index + 1],
@@ -152,7 +156,19 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
   const earlyMode = ready && !pages.data?.[0] && (!pages.error || isCancelledSearchRequest(pages.error) || canKeepFilenames) && !!early.data?.eligible && !!early.data.results.length;
   const visible = useMemo<SearchPage[] | undefined>(() => pathReady && resolvedFile ? [{ total: 1, page: 1, page_size: 20, results: [resolvedFile], facets: { share: {}, ext: {}, folder: {}, modified: {} } }] : ready ? pages.data ?? (earlyMode ? [early.data!] : undefined) : undefined, [pathReady, resolvedFile, ready, pages.data, earlyMode, early.data]);
   const ordinary = new Map((visible ?? []).flatMap(page => page.results).map(row => [row.file_id, row]));
-  const papers = catalogueReady ? catalogue.data?.papers ?? [] : [];
+  const paperPages = catalogueReady ? catalogue.data ?? [] : [];
+  const [expandedPapers, setExpandedPapers] = useState({ key, limit: 3 });
+  const limit = expandedPapers.key === key ? expandedPapers.limit : 3;
+  const verified = [...new Map(paperPages.flatMap(page => page.papers ?? []).map(paper => [paper.file_id, paper])).values()];
+  const papers = verified.slice(0, limit);
+  const morePapers = verified.length > limit;
+  const needsPaperPage = !morePapers && paperPages.at(-1)?.next_offset != null;
+  const { setSize: setPaperSize } = catalogue;
+  useEffect(() => {
+    if (needsPaperPage && !catalogue.error && !catalogue.isValidating && catalogue.size === paperPages.length) {
+      void setPaperSize(paperPages.length + 1);
+    }
+  }, [needsPaperPage, catalogue.error, catalogue.isValidating, catalogue.size, paperPages.length, setPaperSize]);
   const rows: MaterialResult[] = papers.map(paper => {
     const match = ordinary.get(paper.file_id);
     ordinary.delete(paper.file_id);
@@ -210,7 +226,7 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
   if (first && (first.total || !papers.length)) {
     const noun = earlyMode ? 'filename match' : browsing ? 'file' : papers.length ? 'file search match' : 'result';
     const plural = noun.endsWith('match') ? 'es' : 's';
-    countLabels.push(`${first.total.toLocaleString()} ${noun}${first.total === 1 ? '' : plural}`);
+    countLabels.push(`${first.total.toLocaleString()} ${noun}${first.total === 1 ? '' : plural}${browsing ? ' at this level' : ''}`);
   }
   const pending = active && !sources.error && (sources.isLoading || (pathMode && (resolved.isLoading || term !== query.trim())) || (
     !!sources.data?.sources.length && !pathMode && (positiveSearch(query, filters) || browsing) && query.trim().length <= 256 && (!refine || supportsRefinements) &&
@@ -385,20 +401,28 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
           <span>{retrying ? earlyMode ? 'Retrying page-text search…' : 'Retrying search…' : earlyMode ? 'Page-text search could not finish. Filename matches are still available.' : pages.error.message}</span>
           <button type="button" disabled={retrying || pages.isValidating} onClick={() => void retrySearch()}>{retrying ? 'Retrying…' : 'Retry search'}</button>
         </div>}
-        {!rows.length && !catalogue.isLoading && first?.total === 0 && !pending && !pages.error && !browsing && <><p>No courseware matches. Try fewer words or broaden the filters.</p>{limitedSources && <p role="note">Some files in these sources have no searchable text or incomplete extraction. Their page contents may not appear in results.</p>}</>}
-        {!rows.length && !catalogue.isLoading && first?.total === 0 && !pending && !pages.error && !browsing && sources.data?.sources.some(source => source.freshness && (!filters.share || source.id === filters.share)) && <details className={styles.scanDetails}><summary>Source scans</summary>{sources.data.sources.filter(source => !filters.share || source.id === filters.share).map(source => <div key={source.id}><strong>{source.label}</strong><CoursewareSourceStatus freshness={source.freshness} indexedFiles={source.coverage?.files} /></div>)}</details>}
+        {!rows.length && !catalogue.isLoading && !needsPaperPage && !catalogue.error && first?.total === 0 && !pending && !pages.error && !browsing && <><p>No courseware matches. Try fewer words or broaden the filters.</p>{limitedSources && <p role="note">Some files in these sources have no searchable text or incomplete extraction. Their page contents may not appear in results.</p>}</>}
+        {!rows.length && !catalogue.isLoading && !needsPaperPage && !catalogue.error && first?.total === 0 && !pending && !pages.error && !browsing && sources.data?.sources.some(source => source.freshness && (!filters.share || source.id === filters.share)) && <details className={styles.scanDetails}><summary>Source scans</summary>{sources.data.sources.filter(source => !filters.share || source.id === filters.share).map(source => <div key={source.id}><strong>{source.label}</strong><CoursewareSourceStatus freshness={source.freshness} indexedFiles={source.coverage?.files} /></div>)}</details>}
         {!positiveSearch(query, filters) && !browsing && emptyState}
-        {rows.map(row => <div key={row.file_id} className={styles.resultRow}>{canAssign && multiple && row.ext === '.pdf' && <input type="checkbox" aria-label={`Select ${row.filename}`} checked={basket.some(entry => entry.material.file_id === row.file_id)} onChange={event => changeBasket(event.target.checked ? [...basket, { material: row, pages: row.page_count ? (row.page_count === 1 ? '1' : `1-${row.page_count}`) : '' }] : basket.filter(entry => entry.material.file_id !== row.file_id))} />}<button id={`material-${row.file_id}`} data-material-result aria-pressed={selected?.file_id === row.file_id} className={styles.result} onClick={() => choose(row)}>
+        {rows.map((row, index) => <Fragment key={row.file_id}><div className={styles.resultRow}>{canAssign && multiple && row.ext === '.pdf' && <input type="checkbox" aria-label={`Select ${row.filename}`} checked={basket.some(entry => entry.material.file_id === row.file_id)} onChange={event => changeBasket(event.target.checked ? [...basket, { material: row, pages: row.page_count ? (row.page_count === 1 ? '1' : `1-${row.page_count}`) : '' }] : basket.filter(entry => entry.material.file_id !== row.file_id))} />}<button id={`material-${row.file_id}`} data-material-result aria-pressed={selected?.file_id === row.file_id} className={styles.result} onClick={() => choose(row)}>
           <FileText size={16} /><span><strong>{row.filename}</strong><small>{labels[row.share] ?? row.share}{row.page_count ? ` · ${row.page_count} ${row.page_count === 1 ? 'page' : 'pages'}` : ''}{row.duplicate_count ? ` · ${row.duplicate_count} other copies` : ''}</small>
             {row.catalogue_facts ? <small>{['Revision paper', ...row.catalogue_facts].join(' · ')}</small> : <small className={styles.path}>{row.rel_path}</small>}{!!row.snippet && !row.filename_match && <span className={styles.snippet}><MaterialHighlight text={row.snippet} ranges={row.highlights} /></span>}
             {!row.filename_match && !!row.matched_pages.length && <small>Matches within pages: {row.matched_pages.slice(0, 8).join(', ')}{row.matched_pages.length > 8 ? '…' : ''}</small>}
           </span>
-        </button>{canAssign && onAssignResult && row.ext === ".pdf" && <IconButton label={`Assign ${row.filename}`} icon={CalendarPlus} size="sm" onClick={() => onAssignResult(row)} />}</div>)}
+        </button>{canAssign && onAssignResult && row.ext === ".pdf" && <IconButton label={`Assign ${row.filename}`} icon={CalendarPlus} size="sm" onClick={() => onAssignResult(row)} />}</div>
+          {morePapers && index === papers.length - 1 && <button className={styles.more}
+            onClick={() => setExpandedPapers({ key, limit: limit + 3 })}>More revision papers</button>}
+        </Fragment>)}
+        {needsPaperPage && catalogue.isValidating && <p role="status">Loading revision papers…</p>}
+        {catalogueReady && catalogue.error && !isCancelledSearchRequest(catalogue.error) && <p role="status">
+          Revision papers could not finish loading. <button onClick={() => void catalogue.mutate()}>Retry paper search</button>
+        </p>}
         {!earlyMode && first && (visible?.at(-1)?.page ?? 0) * first.page_size < first.total && <button className={styles.more} disabled={pages.isValidating} onClick={() => void pages.setSize(pages.size + 1)}>{pages.isValidating ? 'Loading…' : 'Load more courseware'}</button>}
         </>}
       </div>
       {selected && !externalPreview && <section ref={previewRef} tabIndex={-1} className={styles.preview} aria-label="Courseware preview" onKeyDown={event => { if (event.currentTarget.contains(event.target as Node) && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); back(); } }}>
-        <MaterialWorkControls key={`${scope}:${selected.file_id}:${pageJump}`} material={selected} onPick={onPick} searchTerms={coursewarePdfTerms(term, filters)} scope={scope} canAssign={canAssign} expanded={expanded} onExpandedChange={setReaderExpanded} onPageCount={count => changeBasket(basket.map(entry => entry.material.file_id === selected.file_id ? { ...entry, material: { ...entry.material, page_count: count } } : entry))} reading={reading} previewPage={reading?.matchPage} heading={<>
+        <MaterialWorkControls key={`${scope}:${selected.file_id}:${pageJump}`} material={selected} onPick={onPick} searchTerms={coursewarePdfTerms(term, filters)} scope={scope} canAssign={canAssign} answerKey={active && selected.ext === '.pdf' &&
+          <CoursewareAnswerKey key={selected.nas_path} path={selected.nas_path} scope={scope} />} expanded={expanded} onExpandedChange={setReaderExpanded} onPageCount={count => changeBasket(basket.map(entry => entry.material.file_id === selected.file_id ? { ...entry, material: { ...entry.material, page_count: count } } : entry))} reading={reading} previewPage={reading?.matchPage} heading={<>
         <div className={styles.previewTitle}><IconButton className={styles.previewBack} label="Back to courseware" icon={ArrowLeft} size="sm" onClick={back} /><h2 title={selected.filename}>{selected.filename}</h2></div>
         </>}>
         {notice && <p role="status">{notice}</p>}
