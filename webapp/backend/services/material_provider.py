@@ -25,7 +25,7 @@ def provider(tutor_id: int) -> tuple[str, dict[str, str]]:
         return base, {}
     try:
         with _token_lock:
-            credentials = _credentials(courseware)
+            credentials = _credentials(os.getenv("MCKB_COURSEWARE_AUDIENCE") or courseware)
             if not credentials.valid:
                 credentials.refresh(Request())
             return courseware, {"X-Serverless-Authorization": f"Bearer {credentials.token}"}

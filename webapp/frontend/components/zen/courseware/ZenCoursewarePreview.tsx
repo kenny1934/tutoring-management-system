@@ -11,6 +11,7 @@ import { ExternalLink } from 'lucide-react';
 export interface PreviewFile {
   source?: 'courseware';
   documentId?: number;
+  initialPage?: number;
   blobUrl?: string;
   path: string;
   title: string;
@@ -30,7 +31,7 @@ interface ZenCoursewarePreviewProps {
  * - o: Open in new tab
  */
 export function ZenCoursewarePreview(props: ZenCoursewarePreviewProps) {
-  return props.file && (props.file.source === 'courseware' || (!!props.file.path && !props.file.blobUrl)) ? <PathCoursewarePreview key={props.file.path} {...props} /> : <LegacyZenCoursewarePreview {...props} />;
+  return props.file && (props.file.source === 'courseware' || (!!props.file.path && !props.file.blobUrl)) ? <PathCoursewarePreview key={JSON.stringify([props.file.path, props.file.initialPage])} {...props} /> : <LegacyZenCoursewarePreview {...props} />;
 }
 function PathCoursewarePreview(props: ZenCoursewarePreviewProps) {
   const pdf = useCoursewarePdf(props.file!.path);
@@ -339,7 +340,7 @@ function LegacyZenCoursewarePreview({ file, onPageSelect, pdfData, pdfPending, p
           </div>
         )}
 
-        {native ? <CanvasPdfPreview error={pdfLoadError} data={pdfData} src={pdfData ? undefined : previewUrl ?? undefined} title={file.title} path={file.path} onRetry={onRetry} onDocumentError={onDocumentError} /> : previewUrl && (
+        {native ? <CanvasPdfPreview initialPage={file.initialPage} error={pdfLoadError} data={pdfData} src={pdfData ? undefined : previewUrl ?? undefined} title={file.title} path={file.path} onRetry={onRetry} onDocumentError={onDocumentError} /> : previewUrl && (
           <div
             style={{
               width: "100%",
