@@ -4,19 +4,19 @@
 
 ### Improvements
 
-* **Open a matching exercise page** from courseware search. Selected English and Chinese worksheets for F1 percentages, F2 simultaneous equations and F2 Pythagoras now show the grade, topic, skill and page. To open them from your connected drive, grant Center access in Settings → Path mappings.
+* **Exercise page matches**: Open the matching page in selected English and Chinese worksheets for F1 percentages, F2 simultaneous equations and F2 Pythagoras, with the grade, topic and skill shown in search results.
 
 ## [2.4.19](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.18...v2.4.19) (2026-12-01)
 
 ### Improvements
 
-* **Find revision papers**: Search courseware by form, school, academic year or topic to find catalogued revision papers, even when the filename is as short as Rev1.pdf. Each result shows the details behind the match, including when a topic comes from the exam scope.
-* **Open answer keys** from the worksheet preview. When a possible key matches only by filename, check its folder before opening it.
-* **More revision papers** lets you expand the first three catalogue matches while keeping your place in the results.
+* **Revision paper search**: Find catalogued papers by form, school, academic year or topic and see which details matched, including topics listed in the exam scope.
+* **Worksheet answer keys**: Open an answer key from the worksheet preview and check its folder when only the filename matches.
+* **More revision papers**: Expand the first three catalogue matches without losing your place in the results.
 
-### Bug fixes
+### Bug Fixes
 
-* **Browse folders** lists subfolders reliably when switching drives and shows how many files are directly at the current level.
+* **Courseware folders**: See the correct subfolders when switching drives and the number of files directly inside each folder.
 
 ## [2.4.18](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.17...v2.4.18) (2026-11-27)
 

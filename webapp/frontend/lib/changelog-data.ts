@@ -8,7 +8,7 @@ const changelogData = [
         "title": "Improvements",
         "items": [
           {
-            "description": "**Open a matching exercise page** from courseware search. Selected English and Chinese worksheets for F1 percentages, F2 simultaneous equations and F2 Pythagoras now show the grade, topic, skill and page. To open them from your connected drive, grant Center access in Settings → Path mappings."
+            "description": "**Exercise page matches**: Open the matching page in selected English and Chinese worksheets for F1 percentages, F2 simultaneous equations and F2 Pythagoras, with the grade, topic and skill shown in search results."
           }
         ]
       }
@@ -22,21 +22,21 @@ const changelogData = [
         "title": "Improvements",
         "items": [
           {
-            "description": "**Find revision papers**: Search courseware by form, school, academic year or topic to find catalogued revision papers, even when the filename is as short as Rev1.pdf. Each result shows the details behind the match, including when a topic comes from the exam scope."
+            "description": "**Revision paper search**: Find catalogued papers by form, school, academic year or topic and see which details matched, including topics listed in the exam scope."
           },
           {
-            "description": "**Open answer keys** from the worksheet preview. When a possible key matches only by filename, check its folder before opening it."
+            "description": "**Worksheet answer keys**: Open an answer key from the worksheet preview and check its folder when only the filename matches."
           },
           {
-            "description": "**More revision papers** lets you expand the first three catalogue matches while keeping your place in the results."
+            "description": "**More revision papers**: Expand the first three catalogue matches without losing your place in the results."
           }
         ]
       },
       {
-        "title": "Bug fixes",
+        "title": "Bug Fixes",
         "items": [
           {
-            "description": "**Browse folders** lists subfolders reliably when switching drives and shows how many files are directly at the current level."
+            "description": "**Courseware folders**: See the correct subfolders when switching drives and the number of files directly inside each folder."
           }
         ]
       }
