@@ -2,6 +2,7 @@ import * as React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig, useSWRConfig } from 'swr';
+import { createMaterialWorkspace } from './material-workspace';
 import { MaterialHighlight, MaterialSearch, materialAliasPath } from './MaterialSearch';
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
@@ -1030,4 +1031,20 @@ it('keeps three catalogue rows without offering more when the remaining candidat
   await act(async () => finish());
   expect(screen.getByRole('button', { name: /Worksheet 3.pdf/ })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'More revision papers' })).toBeNull();
+});
+
+it('opens a curriculum hit at its physical page while ordinary search is pending', async () => {
+  const workspace = createMaterialWorkspace();
+  mocks.fetch.mockImplementation(async (url: string) => {
+    if (url.endsWith('/sources')) return { ...sources, features: ['curriculum_pages', 'focused_preview'] };
+    if (url.endsWith('/curriculum-page')) return { match: { ...row(3), page_count: 17,
+      curriculum_page: { grade: 'F2', topic: 'Simultaneous equations', label: 'Coin word problems', page: 4 } } };
+    if (url.includes('/preview')) return { chunks: [], truncated: false };
+    return new Promise(() => {});
+  });
+  render(<SWRConfig value={{provider: () => new Map()}}>
+    <MaterialSearch query="F2 simultaneous equations coin problems" scope="topic" workspace={workspace} />
+  </SWRConfig>);
+  fireEvent.click(await screen.findByRole('button', {name: /Curriculum · F2.*p\. 4/}));
+  await waitFor(() => expect(workspace.reading?.place).toMatchObject({showOriginal: true, focusPage: 4, pdfStartPage: 4}));
 });

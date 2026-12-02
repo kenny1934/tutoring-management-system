@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.4.20](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.19...v2.4.20) (2026-12-02)
+
+### Improvements
+
+* **Open a matching exercise page** from courseware search. Selected English and Chinese worksheets for F1 percentages, F2 simultaneous equations and F2 Pythagoras now show the grade, topic, skill and page. To open them from your connected drive, grant Center access in Settings → Path mappings.
+
 ## [2.4.19](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.18...v2.4.19) (2026-12-01)
 
 ### Improvements

@@ -12,6 +12,7 @@ from starlette.responses import StreamingResponse
 from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from services.material_refinements import SearchRefinement
+from services import curriculum_pages
 from services.material_provider import provider
 from services.material_http import get_material_client
 from services.material_timing import material_timings
@@ -102,6 +103,8 @@ class MaterialSearch(BaseModel):
 @router.get("/sources")
 def sources(user: Tutor = Depends(get_current_user)):
     result = request_materials("sources", {}, user)
+    if curriculum_pages.configured(user.id) and "versioned_page_resolve" in result.get("features", []):
+        result = {**result, "features": [*result["features"], "curriculum_pages"]}
     if any(source["id"] == "developer" for source in result.get("sources", [])):
         return {**result, "features": [*result.get("features", []), "revision_paper_catalogue"]}
     return result
@@ -140,6 +143,32 @@ def revision_papers(data: RevisionPaperSearch, user: Tutor = Depends(get_current
     if stop < len(candidates):
         return {"papers": results, "next_offset": stop}
     return {"papers": results}
+
+
+class CurriculumPageQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    q: str = Field(min_length=2, max_length=256)
+    share: str | None = None
+
+
+@router.post("/curriculum-page")
+def curriculum_page(data: CurriculumPageQuery, user: Tutor = Depends(get_current_user)):
+    if not curriculum_pages.configured(user.id):
+        return {"match": None}
+    choices = curriculum_pages.candidates(data.q, data.share)
+    for row in choices[:2]:
+        try:
+            file = request_materials("resolve", {"path": row["path"], "expected_hash": row["hash"]}, user)
+        except HTTPException as error:
+            if error.status_code in (403, 404):
+                continue
+            raise
+        if (file.get("verified_hash") == row["hash"] and file.get("share") == row["share"]
+                and file.get("ext") == ".pdf" and 0 < row["page"] <= (file.get("page_count") or 0)):
+            file.pop("verified_hash")
+            hint = {key: row[key] for key in ("topic", "grade", "label", "page")}
+            return {"match": {**file, "curriculum_page": hint}}
+    return {"match": None}
 
 
 @router.post("/search")
