@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.4.21](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.20...v2.4.21) (2026-12-04)
+
+### Bug Fixes
+
+* **Exercise clipboard in lesson mode**: Clear copied exercises and dismiss paste notifications without leaving the lesson.
+
 ## [2.4.20](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.19...v2.4.20) (2026-12-02)
 
 ### Improvements

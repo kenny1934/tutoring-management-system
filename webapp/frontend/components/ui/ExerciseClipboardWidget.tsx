@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Clipboard, ChevronUp, ChevronDown, X } from "lucide-react";
-import { getExerciseClipboard, clearExerciseClipboard, getDisplayName, CLIPBOARD_EVENT } from "@/lib/exercise-utils";
+import { getExerciseClipboard, clearExerciseClipboard, getDisplayName, CLIPBOARD_EVENT, CLIPBOARD_KEY } from "@/lib/exercise-utils";
 import type { ExerciseClipboardData } from "@/lib/exercise-utils";
 
 export function ExerciseClipboardWidget() {
@@ -20,9 +20,17 @@ export function ExerciseClipboardWidget() {
     setMounted(true);
     refreshClipboard();
 
-    const handler = () => refreshClipboard();
-    window.addEventListener(CLIPBOARD_EVENT, handler);
-    return () => window.removeEventListener(CLIPBOARD_EVENT, handler);
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea === window.sessionStorage && (event.key === CLIPBOARD_KEY || event.key === null)) {
+        refreshClipboard();
+      }
+    };
+    window.addEventListener(CLIPBOARD_EVENT, refreshClipboard);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(CLIPBOARD_EVENT, refreshClipboard);
+      window.removeEventListener("storage", onStorage);
+    };
   }, [refreshClipboard]);
 
   const handleClear = useCallback(() => {
@@ -30,18 +38,17 @@ export function ExerciseClipboardWidget() {
     setIsExpanded(false);
   }, []);
 
-  if (!mounted || !data) return null;
+  if (!mounted) return null;
 
-  const count = data.exercises.length;
+  const count = data?.exercises.length ?? 0;
 
-  return createPortal(
-    <AnimatePresence>
+  const widget = data && (
       <motion.div
         initial={{ opacity: 0, y: 20, scale: 0.95 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 20, scale: 0.95 }}
         transition={{ duration: 0.2 }}
-        className="fixed bottom-[calc(1rem+var(--app-bottom-inset))] right-4 z-[10000]"
+        className="pointer-events-auto"
       >
         <div className="bg-teal-50 dark:bg-teal-950/80 border border-teal-200 dark:border-teal-800 rounded-lg shadow-lg backdrop-blur-sm overflow-hidden w-fit min-w-[200px] max-w-xs">
           {/* Collapsed header - always visible */}
@@ -49,7 +56,7 @@ export function ExerciseClipboardWidget() {
             role="button"
             tabIndex={0}
             onClick={() => setIsExpanded(!isExpanded)}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setIsExpanded(!isExpanded); } }}
+            onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setIsExpanded(!isExpanded); } }}
             className="flex items-center gap-2 px-3 py-2 w-full text-left cursor-pointer hover:bg-teal-100/50 dark:hover:bg-teal-900/30 transition-colors"
           >
             <Clipboard className="h-4 w-4 text-teal-700 dark:text-teal-400 flex-shrink-0" />
@@ -125,7 +132,15 @@ export function ExerciseClipboardWidget() {
           </AnimatePresence>
         </div>
       </motion.div>
-    </AnimatePresence>,
+  );
+
+  return createPortal(
+    <div
+      data-lesson-frame-interactive
+      className="fixed bottom-[calc(1rem+var(--app-bottom-inset))] right-4 z-[10000] pointer-events-none"
+    >
+      <AnimatePresence>{widget}</AnimatePresence>
+    </div>,
     document.body
   );
 }

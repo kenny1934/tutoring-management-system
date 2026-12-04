@@ -123,6 +123,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             // would otherwise cover the toast reporting what it just did.
             style={{ zIndex: ABOVE_OVERLAYS_Z }}
             className="fixed bottom-[calc(1rem+var(--app-bottom-inset))] right-4 flex flex-col gap-2 pointer-events-none"
+            data-lesson-frame-interactive
             aria-label="Notifications"
           >
             <AnimatePresence mode="popLayout">

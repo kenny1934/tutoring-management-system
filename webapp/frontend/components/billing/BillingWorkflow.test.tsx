@@ -9,6 +9,10 @@ import type { BillingDraftDetail, BillingPaymentDetail, BillingPreferences } fro
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn(), confirmDraft: vi.fn(), payments: vi.fn(), payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordReceipt: vi.fn(), cancelPayment: vi.fn(), editCharges: vi.fn(), options: vi.fn(), copy: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
 vi.mock('@/lib/billing-api', () => ({ billingAPI: mocks }));
+vi.mock('@/lib/billing-clock', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/billing-clock')>(),
+  billingToday: () => '2026-11-25',
+}));
 vi.mock('./BillingEnrollmentSessions', () => ({ BillingEnrollmentSessions: ({ enrollmentId }: { enrollmentId: number }) => <div>Actual sessions for enrollment {enrollmentId}</div> }));
 
 function preferences(): BillingPreferences { return { student_id: 4, payment_method: 'manual', mandate_ready: false, version: 2, updated_at: null }; }
