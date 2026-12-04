@@ -354,7 +354,7 @@ export function getDisplayName(pdfName: string | null | undefined): string {
 // Clipboard Utilities
 // ============================================================================
 
-const CLIPBOARD_KEY = 'csm_exercise_clipboard';
+export const CLIPBOARD_KEY = 'csm_exercise_clipboard';
 const CLIPBOARD_EVENT = 'exercise-clipboard-changed';
 
 export interface ExerciseClipboardItem {

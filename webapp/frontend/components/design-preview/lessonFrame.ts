@@ -54,7 +54,8 @@ export function connectLessonFrame(attemptExit: () => void, stage?: HTMLElement 
   let branch = stage;
   while (branch?.parentElement) {
     const parent = branch.parentElement;
-    for (const el of parent.children) if (el !== branch && el instanceof HTMLElement && !["SCRIPT", "STYLE"].includes(el.tagName)) {
+    for (const el of parent.children) {
+      if (el === branch || !(el instanceof HTMLElement) || el.matches("script, style, [data-lesson-frame-interactive]")) continue;
       outside.push({ el, inert: el.inert }); el.inert = true;
     }
     if (parent === document.body) break;
