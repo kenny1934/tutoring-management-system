@@ -803,12 +803,11 @@ export function CommandPalette() {
       setSelectedIndex(recordModePlace.current.index);
     } else setCommandPath([]);
     setFiltersOpen(false); setSearchArea(next);
+    // The navigation moves between columns, so restore focus to its new tab.
+    requestAnimationFrame(() => inputRef.current?.closest('[data-command-palette]')?.querySelector<HTMLButtonElement>('[aria-label="Search area"] button[aria-pressed="true"]')?.focus({ preventScroll: true }));
   };
 
-  const modalContent = (
-    <>
-    <AnimatePresence initial={false}>
-      {isOpen && <SearchSurface key="global-search" wide={searchArea === "materials"} detailed={searchArea === "records" && hasPreview} origin={origin.current} onClose={close} onUnmount={returnToSource} input={inputRef}>
+  const searchNavigation = <>
         {/* Search Input */}
         <div className={cn(styles.header, "flex items-center gap-3 border-b border-line")}>
           <div className={styles.query}>
@@ -889,7 +888,14 @@ export function CommandPalette() {
         )}
 
         <div className={styles.modeToolbar} data-search-area={searchArea}><SearchAreaSwitch value={searchArea} onChange={switchSearchArea} /><div className={styles.searchTools} ref={setSearchToolsHost} /></div>
-        <MaterialSearch toolbarHost={searchToolsHost} key={`${scope}:${selectedLocation}`} workspace={materialWorkspace} onQueryChange={setQuery} query={query} scope={`${scope}:${selectedLocation}`} active={searchArea === 'materials'} prefetchSources={!!user} canAssign={!isReadOnly} />
+  </>;
+
+  const modalContent = (
+    <>
+    <AnimatePresence initial={false}>
+      {isOpen && <SearchSurface key="global-search" wide={searchArea === "materials"} detailed={searchArea === "records" && hasPreview} origin={origin.current} onClose={close} onUnmount={returnToSource} input={inputRef}>
+        {searchArea === "records" && searchNavigation}
+        <MaterialSearch navigation={searchArea === "materials" ? searchNavigation : undefined} toolbarHost={searchToolsHost} key={`${scope}:${selectedLocation}`} workspace={materialWorkspace} onQueryChange={setQuery} query={query} scope={`${scope}:${selectedLocation}`} active={searchArea === 'materials'} prefetchSources={!!user} canAssign={!isReadOnly} />
         {searchArea === 'records' && <>
         {!commandPath.length && !query.startsWith('=') && !query.startsWith('?') && filterType !== 'page' && <SearchFilterControls toolbarHost={searchToolsHost}
           filters={effectiveFilters} onChange={changeFilters} expanded={filtersOpen} onToggle={() => setFiltersOpen(value => !value)}
@@ -1189,7 +1195,7 @@ export function CommandPalette() {
         </>}
 
         {/* Footer hints - hidden on mobile */}
-        <div className={cn(styles.keyboardHints, "px-4 py-2 border-t border-line dark:border-tint bg-wash/50 max-sm:hidden")}>
+        {searchArea === "records" && <div className={cn(styles.keyboardHints, "px-4 py-2 border-t border-line dark:border-tint bg-wash/50 max-sm:hidden")}>
           <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
             <span className="flex items-center gap-1">
               <ArrowUp className="h-3 w-3" />
@@ -1211,7 +1217,7 @@ export function CommandPalette() {
               Help
             </span>
           </div>
-        </div>
+        </div>}
       </SearchSurface>}
     </AnimatePresence>
     {isOpen && activeRecord && <SearchRecordDetail key={`${scope}:${selectedLocation}:${activeRecord.type}:${activeRecord.id}`} record={activeRecord} scope={scope} location={selectedLocation}

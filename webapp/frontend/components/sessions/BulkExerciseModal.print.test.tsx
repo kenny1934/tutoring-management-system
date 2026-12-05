@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ConfirmProvider } from "@/contexts/ConfirmContext";
+import { searchAnswerFile } from "@/lib/answer-file-utils";
 import { BulkExerciseModal } from "./BulkExerciseModal";
 import type { Session } from "@/types";
 
@@ -47,7 +48,7 @@ it('prints unsaved worksheets per student and keeps assignment available afterwa
   const groups = mocks.print.mock.calls[0][0];
   expect(groups.map((g: { exercises: { pdf_name: string }[] }) => g.exercises.map(e => e.pdf_name))).toEqual([['draft.pdf'], ['draft.pdf']]);
   expect(groups.map((g: { stamp: { studentName: string } }) => g.stamp.studentName)).toEqual(['Synthetic Alex', 'Synthetic Bea']);
-  notSaved(); expect(screen.getByDisplayValue('draft.pdf')).toBeInTheDocument();
+  notSaved(); expect(screen.getByRole('button', { name: 'Edit draft.pdf' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Assign to 2 sessions' }));
   expect(screen.getByText('Confirm bulk assignment')).toBeInTheDocument(); notSaved();
 });
@@ -76,4 +77,21 @@ it('prevents overlapping export jobs and resets after an unexpected print failur
   reject(new Error('Broken print'));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Download all' })).toBeEnabled());
   expect(mocks.toast).toHaveBeenCalledWith("Couldn't load the file for printing", 'error'); notSaved();
+});
+
+vi.mock("@/lib/answer-file-utils", () => ({ searchAnswerFile: vi.fn(async () => null), openAnswerFileWithFallback: vi.fn(), downloadAnswerFileWithFallback: vi.fn() }));
+
+it('automatically fills an answer in a bulk draft and saves it only after confirmation', async () => {
+  vi.mocked(searchAnswerFile).mockResolvedValueOnce({ path: 'draft_ANS.pdf', source: 'mckb' });
+  mocks.save.mockResolvedValue(sessions[0]);
+  showDraft();
+  fireEvent.change(screen.getByPlaceholderText('From'), { target: { value: '2' } });
+  fireEvent.change(screen.getByPlaceholderText('To'), { target: { value: '4' } });
+  await waitFor(() => expect(screen.getByText('draft_ANS', { exact: true })).toBeVisible(), { timeout: 2000 });
+  notSaved();
+  fireEvent.click(screen.getByRole('button', { name: 'Assign to 2 sessions' }));
+  notSaved();
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm', exact: true }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+  for (const call of mocks.save.mock.calls) expect(call[2][0]).toMatchObject({ answer_pdf_name: 'draft_ANS.pdf', answer_page_start: 2, answer_page_end: 4 });
 });

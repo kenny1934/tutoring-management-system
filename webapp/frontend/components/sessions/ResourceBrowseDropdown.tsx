@@ -110,7 +110,7 @@ export function ResourceBrowseDropdown() {
     if (!btnRef.current) return;
     const rect = btnRef.current.getBoundingClientRect();
     const dropH = 420;
-    const dropW = 320;
+    const dropW = Math.min(320, window.innerWidth - 16);
 
     const top = rect.top > dropH
       ? rect.top - dropH - 4
@@ -154,14 +154,14 @@ export function ResourceBrowseDropdown() {
         title="Browse educational resources"
         aria-label="Browse educational resources"
       >
-        <Compass className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+        <Compass className="h-4 w-4 text-accent-ink" />
         <ChevronDown className={`h-3 w-3 text-ink-subtle transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
       </button>
 
       {visible && pos && createPortal(
         <div
           ref={dropRef}
-          className="fixed z-[9999] w-80 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl overflow-hidden"
+          className="fixed z-[9999] w-80 max-w-[calc(100vw-1rem)] bg-raised-2 border border-line rounded-lg shadow-xl overflow-hidden"
           style={{
             top: pos.top,
             left: pos.left,
@@ -170,16 +170,16 @@ export function ResourceBrowseDropdown() {
               : "resource-dropdown-in 150ms ease-out",
           }}
         >
-          <div className="px-3 py-2 bg-gray-50 dark:bg-gray-800/50 border-b border-gray-200 dark:border-gray-700">
-            <p className="text-[11px] font-medium text-gray-700 dark:text-gray-300">
-              Browse Resources
+          <div className="px-3 py-2 bg-tint border-b border-line">
+            <p className="text-[11px] font-medium text-foreground">
+              Browse resources
             </p>
-            <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+            <p className="text-[11px] text-ink-subtle mt-0.5">
               Open a site, find content, copy the link, paste it here
             </p>
           </div>
 
-          <div className="max-h-[320px] overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800">
+          <div className="max-h-[320px] overflow-y-auto divide-y divide-line">
             {RESOURCES.map((r) => (
               <a
                 key={r.name}
@@ -187,7 +187,7 @@ export function ResourceBrowseDropdown() {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={doClose}
-                className="flex items-center gap-2.5 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors group"
+                className="flex items-center gap-2.5 px-3 py-2 hover:bg-wash transition-colors group"
               >
                 <span
                   className="w-2 h-2 rounded-full flex-shrink-0"
@@ -195,16 +195,16 @@ export function ResourceBrowseDropdown() {
                 />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-medium text-gray-900 dark:text-gray-100">
+                    <span className="text-[11px] font-medium text-foreground">
                       {r.name}
                     </span>
-                    <ExternalLink className="h-2.5 w-2.5 text-gray-300 dark:text-gray-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                    <ExternalLink className="h-2.5 w-2.5 text-ink-subtle opacity-0 group-hover:opacity-100 transition-opacity" />
                   </div>
-                  <div className="flex items-center gap-1.5 mt-0.5">
-                    <code className="text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
+                    <code className="text-[11px] text-ink-subtle truncate">
                       {r.linkFormat}
                     </code>
-                    <span className="text-[11px] text-gray-500 dark:text-gray-400 flex-shrink-0">
+                    <span className="text-[11px] text-ink-subtle flex-shrink-0">
                       &middot; {r.hint}
                     </span>
                   </div>
@@ -213,9 +213,9 @@ export function ResourceBrowseDropdown() {
             ))}
           </div>
 
-          <div className="px-3 py-1.5 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/30">
-            <p className="text-[11px] text-gray-500 dark:text-gray-400 text-center">
-              Any URL works &mdash; unsupported sites open in new tab
+          <div className="px-3 py-1.5 border-t border-line bg-tint">
+            <p className="text-[11px] text-ink-subtle text-center">
+              Any URL works. Unsupported sites open in a new tab.
             </p>
           </div>
         </div>,

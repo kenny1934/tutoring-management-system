@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef, Fragment, useMemo } from "react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
+import { Input, Select } from "@/components/controls";
 import Fuse from "fuse.js";
 import {
   Folder,
@@ -1116,17 +1117,17 @@ export function FolderTreeModal({
         {/* File browser panel */}
         <div className="h-1/2 md:h-full md:w-2/5 flex-shrink-0 flex flex-col">
           {loading ? (
-            <div className="flex-1 flex items-center justify-center text-gray-500 dark:text-gray-400">
+            <div className="flex-1 flex items-center justify-center text-ink-subtle">
               <Loader2 className="h-6 w-6 animate-spin mr-2" />
               Loading folders...
             </div>
           ) : rootFolders.length === 0 && !error ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center py-8">
-              <Folder className="h-10 w-10 mb-3 text-gray-500 opacity-50" />
-              <p className="text-sm text-gray-500 dark:text-gray-400">
+              <Folder className="h-10 w-10 mb-3 text-ink-subtle opacity-50" />
+              <p className="text-sm text-ink-subtle">
                 No folders configured.
               </p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-4">
+              <p className="text-xs text-ink-subtle mt-1 mb-4">
                 Add a local folder to browse, or set up shared drives in Settings
               </p>
               <Button
@@ -1179,7 +1180,7 @@ export function FolderTreeModal({
               )}
 
               {/* HEADER: Breadcrumb + View Toggle + Sort + Multi-select */}
-              <div className="flex-shrink-0 pb-3 mb-3 border-b border-gray-200 dark:border-gray-700 bg-paper space-y-2">
+              <div className="flex-shrink-0 pb-3 mb-3 border-b border-line bg-paper space-y-2">
                 {/* Row 1: Breadcrumb + Add Folder + View toggle */}
                 <div className="flex items-center gap-2">
                   {/* Breadcrumb */}
@@ -1187,7 +1188,7 @@ export function FolderTreeModal({
                     <button
                       onClick={() => navigateTo(-1)}
                       className={cn(
-                        "shrink-0 p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors",
+                        "shrink-0 p-1 rounded hover:bg-wash transition-colors",
                         isAtRoot && "text-amber-700"
                       )}
                       title="Root"
@@ -1199,7 +1200,7 @@ export function FolderTreeModal({
                     {isAtRoot && (
                       <button
                         onClick={handleAddFolder}
-                        className="shrink-0 ml-1 p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors text-gray-500 hover:text-amber-700"
+                        className="shrink-0 ml-1 p-1 rounded hover:bg-wash transition-colors text-ink-subtle hover:text-amber-700"
                         title="Add local folder"
                       >
                         <FolderPlus className="h-4 w-4" />
@@ -1207,7 +1208,7 @@ export function FolderTreeModal({
                     )}
                     {currentPath.map((segment, i) => (
                       <Fragment key={i}>
-                        <ChevronRight className="h-4 w-4 text-gray-500 shrink-0" />
+                        <ChevronRight className="h-4 w-4 text-ink-subtle shrink-0" />
                         <button
                           onClick={() => navigateTo(i)}
                           className={cn(
@@ -1229,8 +1230,8 @@ export function FolderTreeModal({
                     className={cn(
                       "shrink-0 p-1 rounded transition-colors",
                       contentsLoading
-                        ? "text-gray-300 dark:text-gray-400 cursor-not-allowed"
-                        : "hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 hover:text-amber-700"
+                        ? "text-ink-subtle cursor-not-allowed"
+                        : "hover:bg-wash text-ink-subtle hover:text-amber-700"
                     )}
                     title="Refresh folder"
                   >
@@ -1238,14 +1239,14 @@ export function FolderTreeModal({
                   </button>
 
                   {/* View toggle */}
-                  <div className="flex items-center gap-0.5 border border-gray-300 dark:border-gray-600 rounded-md p-0.5 shrink-0">
+                  <div className="flex items-center gap-0.5 border border-field rounded-md p-0.5 shrink-0">
                     <button
                       onClick={() => setViewMode("list")}
                       className={cn(
                         "p-1 rounded transition-colors",
                         viewMode === "list"
                           ? "bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-400"
-                          : "hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500"
+                          : "hover:bg-wash text-ink-subtle"
                       )}
                       title="List view"
                     >
@@ -1257,7 +1258,7 @@ export function FolderTreeModal({
                         "p-1 rounded transition-colors",
                         viewMode === "grid"
                           ? "bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-400"
-                          : "hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-500"
+                          : "hover:bg-wash text-ink-subtle"
                       )}
                       title="Grid view"
                     >
@@ -1268,35 +1269,39 @@ export function FolderTreeModal({
 
                 {/* Row 2: Sort + Search + Item count */}
                 <div className="flex items-center gap-3">
-                  <select
+                  <Select
+                    aria-label="Sort files"
+                    size="sm"
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value as SortOption)}
-                    className="text-xs border border-field rounded px-2 py-1 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 focus:ring-2 focus:ring-amber-400 focus:border-amber-400"
+                    className="[color-scheme:light] dark:[color-scheme:dark]"
                   >
                     <option value="name-asc">Name A→Z</option>
                     <option value="name-desc">Name Z→A</option>
                     <option value="date-desc">Newest first</option>
                     <option value="date-asc">Oldest first</option>
-                  </select>
+                  </Select>
 
                   {/* Search input */}
-                  <div className="relative flex-1 max-w-[200px]">
-                    <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-500" />
-                    <input
+                  <div className="relative min-w-0 flex-1 max-w-[200px]">
+                    <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-ink-subtle" />
+                    <Input
+                      size="sm"
+                      aria-label="Filter files"
                       ref={searchInputRef}
                       type="text"
                       placeholder="Filter... (Ctrl+F)"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full pl-7 pr-7 py-1 text-xs rounded-md border border-field bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-amber-400 focus:border-amber-400"
+                      className="pl-7 pr-7"
                     />
                     {searchQuery && (
                       <button
                         onClick={() => setSearchQuery("")}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-700"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-wash"
                         title="Clear search"
                       >
-                        <X className="h-3 w-3 text-gray-500" />
+                        <X className="h-3 w-3 text-ink-subtle" />
                       </button>
                     )}
                   </div>
@@ -1304,7 +1309,7 @@ export function FolderTreeModal({
                   {loadingDates && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-700" />
                   )}
-                  <span className="text-xs text-gray-500 dark:text-gray-400 shrink-0">
+                  <span className="text-xs text-ink-subtle shrink-0">
                     {searchQuery.trim()
                       ? `${sortedContents.length} of ${sortedContentsRaw.length} items`
                       : hasMore
@@ -1334,7 +1339,7 @@ export function FolderTreeModal({
                       {Array.from(selections.values()).map((sel) => (
                         <div key={sel.path} className="space-y-0.5">
                           <div className="flex items-center gap-2 text-xs">
-                            <span className="flex-1 truncate text-gray-700 dark:text-gray-300" title={sel.path}>
+                            <span className="flex-1 truncate text-foreground" title={sel.path}>
                               {sel.path.split("\\").pop()}
                             </span>
                             <input
@@ -1343,18 +1348,18 @@ export function FolderTreeModal({
                               onChange={(e) => updateSelectionPages(sel.path, e.target.value)}
                               placeholder={sel.pageCount ? `1-${sel.pageCount}` : "Pages"}
                               className={cn(
-                                "w-20 px-1.5 py-0.5 text-xs border rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 placeholder:text-gray-400",
+                                "w-20 px-1.5 py-0.5 text-xs border rounded bg-field-fill text-foreground placeholder:text-ink-subtle",
                                 sel.error
                                   ? "border-red-400 focus:ring-red-400"
                                   : "border-field focus:ring-amber-400"
                               )}
                             />
                             {sel.pageCount && (
-                              <span className="text-gray-500 shrink-0">/{sel.pageCount}</span>
+                              <span className="text-ink-subtle shrink-0">/{sel.pageCount}</span>
                             )}
                             <button
                               onClick={() => removeSelection(sel.path)}
-                              className="p-0.5 rounded hover:bg-amber-200 dark:hover:bg-amber-800 text-gray-500 hover:text-gray-600"
+                              className="p-0.5 rounded hover:bg-amber-200 dark:hover:bg-amber-800 text-ink-subtle hover:text-accent-ink"
                             >
                               <X className="h-3 w-3" />
                             </button>
@@ -1375,12 +1380,12 @@ export function FolderTreeModal({
                 className="flex-1 overflow-y-auto min-h-0"
               >
                 {contentsLoading ? (
-                  <div className="flex items-center justify-center py-8 text-gray-500 dark:text-gray-400">
+                  <div className="flex items-center justify-center py-8 text-ink-subtle">
                     <Loader2 className="h-5 w-5 animate-spin mr-2" />
                     Loading...
                   </div>
                 ) : sortedContents.length === 0 ? (
-                  <div className="text-center py-8 text-gray-500 dark:text-gray-400">
+                  <div className="text-center py-8 text-ink-subtle">
                     <Folder className="h-8 w-8 mx-auto mb-2 opacity-50" />
                     <p className="text-sm">No PDF files in this folder</p>
                   </div>
@@ -1420,7 +1425,7 @@ export function FolderTreeModal({
                                 checked={isSelected}
                                 onChange={() => {}}
                                 onClick={(e) => handleCheckboxClick(e, node, index)}
-                                className="w-3.5 h-3.5 rounded border-gray-300 text-amber-700 focus:ring-amber-500 shrink-0 cursor-pointer"
+                                className="w-3.5 h-3.5 rounded border-field accent-primary focus:ring-primary shrink-0 cursor-pointer"
                               />
                             </div>
                           )}
@@ -1440,7 +1445,7 @@ export function FolderTreeModal({
 
                           {/* Name */}
                           <span
-                            className="flex-1 text-sm text-gray-700 dark:text-gray-300 truncate"
+                            className="flex-1 text-sm text-foreground truncate"
                             title={node.name}
                           >
                             {node.name}
@@ -1455,14 +1460,14 @@ export function FolderTreeModal({
 
                           {/* Folder arrow */}
                           {node.kind === "folder" && (
-                            <ChevronRight className="h-4 w-4 text-gray-500 shrink-0" />
+                            <ChevronRight className="h-4 w-4 text-ink-subtle shrink-0" />
                           )}
 
                           {/* Delete button for root folders */}
                           {isAtRoot && node.kind === "folder" && (
                             <button
                               onClick={(e) => { e.stopPropagation(); handleRemoveFolder(node.id, node.name); }}
-                              className="[@media(hover:hover)]:opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-gray-500 hover:text-red-600 transition-all shrink-0"
+                              className="[@media(hover:hover)]:opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-ink-subtle hover:text-red-600 transition-all shrink-0"
                               title="Remove folder"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -1508,7 +1513,7 @@ export function FolderTreeModal({
                                 checked={isSelected}
                                 onChange={() => {}}
                                 onClick={(e) => handleCheckboxClick(e, node, index)}
-                                className="w-3.5 h-3.5 rounded border-gray-300 text-amber-700 focus:ring-amber-500 cursor-pointer"
+                                className="w-3.5 h-3.5 rounded border-field accent-primary focus:ring-primary cursor-pointer"
                               />
                             </div>
                           )}
@@ -1517,7 +1522,7 @@ export function FolderTreeModal({
                           {isAtRoot && node.kind === "folder" && (
                             <button
                               onClick={(e) => { e.stopPropagation(); handleRemoveFolder(node.id, node.name); }}
-                              className="absolute top-1 right-1 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-gray-500 hover:text-red-600 transition-all"
+                              className="absolute top-1 right-1 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-ink-subtle hover:text-red-600 transition-all"
                               title="Remove folder"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -1547,7 +1552,7 @@ export function FolderTreeModal({
 
                           {/* Name */}
                           <span
-                            className="text-xs text-center text-gray-700 dark:text-gray-300 truncate w-full"
+                            className="text-xs text-center text-foreground truncate w-full"
                             title={node.name}
                           >
                             {node.name}
@@ -1565,7 +1570,7 @@ export function FolderTreeModal({
                     className="w-full py-3 mt-2 text-sm text-amber-700 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/30 rounded-lg transition-colors flex items-center justify-center gap-2"
                   >
                     Show {Math.min(remainingCount, ITEMS_PER_PAGE)} more
-                    <span className="text-gray-500 dark:text-gray-400">
+                    <span className="text-ink-subtle">
                       ({remainingCount} remaining)
                     </span>
                   </button>
@@ -1573,9 +1578,9 @@ export function FolderTreeModal({
               </div>
 
               {/* FOOTER */}
-              <div className="flex-shrink-0 pt-3 mt-3 border-t border-gray-200 dark:border-gray-700 bg-paper space-y-2">
+              <div className="flex-shrink-0 pt-3 mt-3 border-t border-line bg-paper space-y-2">
                 {/* Help text */}
-                <div className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-2">
+                <div className="text-xs text-ink-subtle flex items-center gap-2">
                   <Info className="h-3.5 w-3.5 shrink-0" />
                   {selections.size > 0
                     ? `${selections.size} selected. Double-click or use button below to add.`
@@ -1583,27 +1588,27 @@ export function FolderTreeModal({
                 </div>
 
                 {/* Keyboard shortcuts hint */}
-                <div className="text-[11px] text-gray-500 dark:text-gray-400 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div className="text-[11px] text-ink-subtle flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="flex items-center gap-1">
-                    <kbd className="px-1 py-0.5 bg-gray-100 dark:bg-gray-800 rounded font-mono">
+                    <kbd className="px-1 py-0.5 bg-tint rounded font-mono">
                       {viewMode === "grid" ? "←↑↓→" : "↑↓"}
                     </kbd>
                     <span>navigate</span>
                   </span>
                   <span className="flex items-center gap-1">
-                    <kbd className="px-1 py-0.5 bg-gray-100 dark:bg-gray-800 rounded font-mono">P</kbd>
+                    <kbd className="px-1 py-0.5 bg-tint rounded font-mono">P</kbd>
                     <span>preview</span>
                   </span>
                   <span className="flex items-center gap-1">
-                    <kbd className="px-1 py-0.5 bg-gray-100 dark:bg-gray-800 rounded font-mono">Enter</kbd>
+                    <kbd className="px-1 py-0.5 bg-tint rounded font-mono">Enter</kbd>
                     <span>use</span>
                   </span>
                   <span className="flex items-center gap-1">
-                    <kbd className="px-1 py-0.5 bg-gray-100 dark:bg-gray-800 rounded font-mono">Space</kbd>
+                    <kbd className="px-1 py-0.5 bg-tint rounded font-mono">Space</kbd>
                     <span>toggle</span>
                   </span>
                   <span className="flex items-center gap-1">
-                    <kbd className="px-1 py-0.5 bg-gray-100 dark:bg-gray-800 rounded font-mono">Ctrl+A</kbd>
+                    <kbd className="px-1 py-0.5 bg-tint rounded font-mono">Ctrl+A</kbd>
                     <span>all</span>
                   </span>
                 </div>
@@ -1637,38 +1642,38 @@ export function FolderTreeModal({
         </div>
 
         {/* Preview panel - constrained width to prevent overflow with wide PDFs */}
-        <div className="h-1/2 md:h-full md:flex-1 md:max-w-[55%] lg:max-w-[60%] flex flex-col border-t md:border-t-0 md:border-l border-gray-200 dark:border-gray-700 pt-4 md:pt-0 md:pl-4">
+        <div className="h-1/2 md:h-full md:flex-1 md:max-w-[55%] lg:max-w-[60%] flex flex-col border-t md:border-t-0 md:border-l border-line pt-4 md:pt-0 md:pl-4">
           {previewUrl ? (
             <>
               {/* Preview header */}
               <div className="flex items-center justify-between mb-2">
-                <div className="text-sm font-medium text-gray-700 dark:text-gray-300 truncate">
+                <div className="text-sm font-medium text-foreground truncate">
                   {previewNode?.name}
                 </div>
                 <div className="flex items-center gap-1">
                   <button
                     onClick={handleZoomOut}
                     disabled={zoomIndex === 0}
-                    className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="p-1 rounded hover:bg-wash disabled:opacity-50 disabled:cursor-not-allowed"
                     title="Zoom out"
                   >
-                    <ZoomOut className="h-4 w-4 text-gray-500" />
+                    <ZoomOut className="h-4 w-4 text-ink-subtle" />
                   </button>
-                  <span className="text-xs text-gray-500 w-12 text-center">{currentZoom}%</span>
+                  <span className="text-xs text-ink-subtle w-12 text-center">{currentZoom}%</span>
                   <button
                     onClick={handleZoomIn}
                     disabled={zoomIndex === ZOOM_LEVELS.length - 1}
-                    className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="p-1 rounded hover:bg-wash disabled:opacity-50 disabled:cursor-not-allowed"
                     title="Zoom in"
                   >
-                    <ZoomIn className="h-4 w-4 text-gray-500" />
+                    <ZoomIn className="h-4 w-4 text-ink-subtle" />
                   </button>
                   <button
                     onClick={handleOpenInNewTab}
-                    className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 ml-2"
+                    className="p-1 rounded hover:bg-wash ml-2"
                     title="Open in new tab"
                   >
-                    <ExternalLink className="h-4 w-4 text-gray-500" />
+                    <ExternalLink className="h-4 w-4 text-ink-subtle" />
                   </button>
                 </div>
               </div>
@@ -1680,11 +1685,11 @@ export function FolderTreeModal({
                 onCleanedPdf={handleCleanedPdf}
                 showCleaned={showCleanedPreview}
                 onToggleCleaned={() => setShowCleanedPreview(!showCleanedPreview)}
-                className="mb-2 py-2 border-b border-gray-200/50 dark:border-gray-700/50"
+                className="mb-2 py-2 border-b border-line/50"
               />
 
               {/* PDF iframe - overflow-auto allows internal scrolling for wide PDFs */}
-              <div className="flex-1 relative bg-gray-100 dark:bg-gray-900 rounded-lg overflow-auto">
+              <div className="flex-1 relative bg-canvas rounded-lg overflow-auto">
                 {previewLoading ? (
                   <div className="absolute inset-0 flex items-center justify-center">
                     <Loader2 className="h-8 w-8 animate-spin text-amber-700" />
@@ -1700,7 +1705,7 @@ export function FolderTreeModal({
               </div>
 
               {/* Preview footer */}
-              <div className="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 space-y-2">
+              <div className="mt-2 pt-2 border-t border-line space-y-2">
                 {/* Page range inputs - radio button format */}
                 <div className="space-y-2">
                   <div className="flex items-center gap-4">
@@ -1711,7 +1716,7 @@ export function FolderTreeModal({
                         onChange={() => setPreviewPageMode("simple")}
                         className="text-amber-700 focus:ring-amber-500"
                       />
-                      <span className="text-gray-700 dark:text-gray-300">Range</span>
+                      <span className="text-foreground">Range</span>
                     </label>
                     <label className="flex items-center gap-1.5 text-xs cursor-pointer">
                       <input
@@ -1720,10 +1725,10 @@ export function FolderTreeModal({
                         onChange={() => setPreviewPageMode("custom")}
                         className="text-amber-700 focus:ring-amber-500"
                       />
-                      <span className="text-gray-700 dark:text-gray-300">Custom</span>
+                      <span className="text-foreground">Custom</span>
                     </label>
                     {previewPageCount && (
-                      <span className="text-xs text-gray-500 ml-auto">({previewPageCount} pages)</span>
+                      <span className="text-xs text-ink-subtle ml-auto">({previewPageCount} pages)</span>
                     )}
                   </div>
 
@@ -1747,11 +1752,11 @@ export function FolderTreeModal({
                         }}
                         placeholder="From"
                         className={cn(
-                          "w-16 px-2 py-1 text-sm border rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 placeholder:text-gray-400",
+                          "w-16 px-2 py-1 text-sm border rounded bg-field-fill text-foreground placeholder:text-ink-subtle",
                           previewPagesError ? "border-red-400" : "border-field"
                         )}
                       />
-                      <span className="text-gray-500 text-sm">to</span>
+                      <span className="text-ink-subtle text-sm">to</span>
                       <input
                         type="number" inputMode="numeric"
                         min={1}
@@ -1770,7 +1775,7 @@ export function FolderTreeModal({
                         }}
                         placeholder="To"
                         className={cn(
-                          "w-16 px-2 py-1 text-sm border rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 placeholder:text-gray-400",
+                          "w-16 px-2 py-1 text-sm border rounded bg-field-fill text-foreground placeholder:text-ink-subtle",
                           previewPagesError ? "border-red-400" : "border-field"
                         )}
                       />
@@ -1787,7 +1792,7 @@ export function FolderTreeModal({
                       }}
                       placeholder="e.g., 1,3,5-7"
                       className={cn(
-                        "w-full px-2 py-1 text-sm border rounded bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 placeholder:text-gray-400",
+                        "w-full px-2 py-1 text-sm border rounded bg-field-fill text-foreground placeholder:text-ink-subtle",
                         previewPagesError ? "border-red-400" : "border-field"
                       )}
                     />
@@ -1800,7 +1805,7 @@ export function FolderTreeModal({
 
                 {/* Path and buttons */}
                 <div className="flex items-center justify-between">
-                  <div className="text-xs text-gray-500 dark:text-gray-400 truncate flex-1 mr-2">
+                  <div className="text-xs text-ink-subtle truncate flex-1 mr-2">
                     {previewNode?.path}
                   </div>
                   <div className="flex gap-2">
@@ -1820,12 +1825,12 @@ export function FolderTreeModal({
             </>
           ) : (
             /* Empty state */
-            <div className="flex-1 flex flex-col items-center justify-center text-center p-4 bg-gray-50 dark:bg-gray-900/50 rounded-lg">
-              <Eye className="h-10 w-10 text-gray-300 dark:text-gray-400 mb-3" />
-              <p className="text-sm font-medium text-gray-500 dark:text-gray-400">
+            <div className="flex-1 flex flex-col items-center justify-center text-center p-4 bg-paper rounded-lg">
+              <Eye className="h-10 w-10 text-ink-subtle mb-3" />
+              <p className="text-sm font-medium text-ink-subtle">
                 No preview selected
               </p>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+              <p className="text-xs text-ink-subtle mt-1">
                 Click the <Eye className="h-3 w-3 inline mx-0.5" /> icon next to a PDF to preview it
               </p>
             </div>

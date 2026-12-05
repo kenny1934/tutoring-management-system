@@ -22,7 +22,6 @@ import {
   KindQuestion,
   RECORD_BTN,
   RecordedNote,
-  SECTION_HEADER_BG,
   UNDO_FAILED_MESSAGE,
   undoRecordedTopic,
 } from "@/components/curriculum/ConfirmControls";
@@ -30,6 +29,7 @@ import type {
   RecordedTopic,
   RecordedTopics,
 } from "@/components/curriculum/ConfirmControls";
+import { useExerciseAddFeedback } from "./useExerciseAddFeedback";
 import { cn } from "@/lib/utils";
 import { buttonClasses } from "@/components/controls";
 import { getTypeColors } from "@/lib/exam-type-colors";
@@ -117,7 +117,8 @@ function withoutStudentHistory(file: CurriculumFile): CurriculumFile {
   };
 }
 
-export function CurriculumSuggestionSection({ session, onAdd, forGroup = false }: CurriculumSuggestionSectionProps) {
+export function CurriculumSuggestionSection({ session, onAdd: addExercise, forGroup = false }: CurriculumSuggestionSectionProps) {
+  const { add: onAdd, added, announcement } = useExerciseAddFeedback(addExercise);
   const { showToast } = useToast();
   const hitArea = iconHitArea(useCoarsePointer());
   const eligible = isCurriculumEligible(session);
@@ -255,11 +256,11 @@ export function CurriculumSuggestionSection({ session, onAdd, forGroup = false }
   if (isLoading) {
     return (
       <div
-        className="border border-teal-200 dark:border-teal-900 rounded-lg overflow-hidden"
+        className="border border-line rounded-lg overflow-hidden"
         aria-busy="true"
         aria-label="School Progress is loading"
       >
-        <div className={cn("flex items-center gap-2 px-3 py-2", SECTION_HEADER_BG)}>
+        <div className="flex items-center gap-2 px-3 py-2 bg-paper">
           <GraduationCap className="h-3.5 w-3.5 text-teal-700" />
           <span className="text-xs text-gray-600 dark:text-gray-300 shrink-0">School Progress</span>
           <span className="text-[11px] text-gray-500 hidden sm:inline shrink-0">
@@ -394,15 +395,15 @@ export function CurriculumSuggestionSection({ session, onAdd, forGroup = false }
       : data.academic_year;
 
   return (
-    <div className="border border-teal-200 dark:border-teal-900 rounded-lg overflow-hidden">
+    <div className="border border-line rounded-lg overflow-hidden">
+      <span className="sr-only" role="status">{announcement}</span>
       <button
         type="button"
         aria-expanded={expanded}
         onClick={toggleExpanded}
         className={cn(
           "w-full flex items-center gap-2 px-3 py-2 text-left transition-colors",
-          SECTION_HEADER_BG,
-          "hover:from-teal-100 hover:to-paper dark:hover:from-teal-900/30"
+          "bg-paper hover:bg-tint"
         )}
       >
         <GraduationCap className="h-3.5 w-3.5 text-teal-700" />
@@ -512,6 +513,7 @@ export function CurriculumSuggestionSection({ session, onAdd, forGroup = false }
                     <CurriculumPastPaperRow
                       key={paper.id}
                       paper={paper}
+                      added={added.has(paper.file_path)}
                       stream={stream}
                       onPreview={(t) =>
                         setPreview({
@@ -659,6 +661,7 @@ export function CurriculumSuggestionSection({ session, onAdd, forGroup = false }
                       {concept.files.map((file: CurriculumFile) => (
                         <CurriculumFileRow
                           key={file.file_path}
+                          added={added.has(file.file_path)}
                           file={forGroup ? withoutStudentHistory(file) : file}
                           onAdd={() => {
                             onAdd(file.file_path);

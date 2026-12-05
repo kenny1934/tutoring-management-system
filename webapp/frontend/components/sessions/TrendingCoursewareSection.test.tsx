@@ -17,4 +17,6 @@ it('opens the recorded trending NAS path without searching Shelv or adding it to
   expect(h.paperless).not.toHaveBeenCalled(); expect(h.add).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Shared.pdf'));
   expect(h.add).toHaveBeenCalledWith('[Center]\\Actual\\Shared.pdf');
+  expect(screen.getByText('Added', { exact: true })).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('Added Shared to exercises.');
 });

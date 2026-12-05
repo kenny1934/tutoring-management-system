@@ -32,11 +32,12 @@ function Workspace({ scope, canAssign, canManageIndex, showIndexHealth, active =
   const workspace = useRef(createMaterialWorkspace());
   const recent = useRecentCourseware(scope);
   return <div className={styles.workspace} data-courseware-workspace onKeyDown={event => { if (event.key !== 'Escape' && !((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k')) event.stopPropagation(); }}>
+    <MaterialSearch navigation={<>
     <div className={styles.header}>
       <label className={styles.query}><Search size={17} aria-hidden /><input aria-label="Search courseware" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search courseware" enterKeyHint="search" autoCapitalize="none" autoCorrect="off" spellCheck={false} /></label>
       <div ref={setToolbar} className={styles.tools} />
     </div>
-    <MaterialSearch {...props} active={active} scope={scope} query={query} onQueryChange={setQuery} toolbarHost={toolbar} workspace={workspace.current} canAssign={canAssign}
+    </>} {...props} active={active} scope={scope} query={query} onQueryChange={setQuery} toolbarHost={toolbar} workspace={workspace.current} canAssign={canAssign}
       emptyState={props.emptyState ?? <>{showIndexHealth && canManageIndex && <div className={styles.management}><CoursewareIndexHealth scope={scope} /></div>}<CoursewareStart recent={recent} exerciseType={props.exerciseType} grade={props.grade} school={props.school} location={props.location} onFind={setQuery} /></>}
       onPreview={file => { recent.remember({ path: materialAliasPath(file.nas_path), title: file.filename }); props.onPreview?.(file); }}
       onPick={props.onPick ? files => { files.forEach(recent.remember); props.onPick?.(files); } : undefined} />

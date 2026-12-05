@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.4.22](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.21...v2.4.22) (2026-12-06)
+
+### Improvements
+
+* **Exercise assignments**: Prepare individual and bulk assignments with clearer selection, copy and paste controls, and filename-first paths that expand to show the full location.
+* **Answer keys**: Find and fill matching answers automatically while keeping your manual choices.
+* **Exercise suggestions**: See an immediate confirmation on each added suggestion without losing your place.
+* **Courseware preview**: Read PDFs in a taller viewer beside the search controls and results, with compact document tools and an optional expanded view.
+
 ## [2.4.21](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.20...v2.4.21) (2026-12-04)
 
 ### Bug Fixes

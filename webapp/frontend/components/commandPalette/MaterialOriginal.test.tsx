@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
@@ -14,7 +15,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock('@/lib/file-system', () => ({ isFileSystemAccessSupported: fixture.supported, getFileHandleFromPath: fixture.handle }));
 vi.mock('@/lib/api', () => ({ fetchResponse: vi.fn(async () => ({ arrayBuffer: async () => fixture.bytes })) }));
 vi.mock('@/lib/pdf-utils', () => ({ getPageCount: fixture.count, extractPagesForPrint: vi.fn() }));
-vi.mock('next/dynamic', () => ({ default: () => (props: unknown) => { fixture.viewer(props); return null; } }));
+vi.mock('next/dynamic', () => ({ default: () => (props: { toolbarStart?: ReactNode }) => { fixture.viewer(props); return <div>{props.toolbarStart}</div>; } }));
 beforeEach(() => {
   clearCoursewarePdfCache(); vi.clearAllMocks(); fixture.supported.mockReturnValue(true);
   fixture.handle.mockResolvedValue({ success: false, error: 'folder_not_found' });

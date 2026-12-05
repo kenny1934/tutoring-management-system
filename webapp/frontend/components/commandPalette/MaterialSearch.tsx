@@ -57,13 +57,13 @@ export function materialAliasPath(path: string) {
 
 export type CoursewareSelection = { path: string; pages: string; pageCount: number; title: string };
 
-type MaterialSearchProps = { onPick?: (files: CoursewareSelection[]) => void; multiple?: boolean; emptyState?: ReactNode; onPreview?: (file: MaterialResult) => void; externalPreview?: boolean; onAssignResult?: (file: MaterialResult) => void; toolbarHost?: HTMLElement | null; query: string; scope: string; active?: boolean; prefetchSources?: boolean; canAssign?: boolean; workspace?: MaterialWorkspace; onQueryChange?: (query: string) => void };
+type MaterialSearchProps = { navigation?: ReactNode; onPick?: (files: CoursewareSelection[]) => void; multiple?: boolean; emptyState?: ReactNode; onPreview?: (file: MaterialResult) => void; externalPreview?: boolean; onAssignResult?: (file: MaterialResult) => void; toolbarHost?: HTMLElement | null; query: string; scope: string; active?: boolean; prefetchSources?: boolean; canAssign?: boolean; workspace?: MaterialWorkspace; onQueryChange?: (query: string) => void };
 
 export function MaterialSearch(props: MaterialSearchProps) {
   return <MaterialSearchWorkspace key={props.scope} {...props} />;
 }
 
-function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources = false, canAssign = false, workspace: saved, onQueryChange, toolbarHost, onPick, multiple = true, emptyState, onPreview, externalPreview = false, onAssignResult }: MaterialSearchProps) {
+function MaterialSearchWorkspace({ navigation, query, scope, active = true, prefetchSources = false, canAssign = false, workspace: saved, onQueryChange, toolbarHost, onPick, multiple = true, emptyState, onPreview, externalPreview = false, onAssignResult }: MaterialSearchProps) {
   const mobile = useIsMobile(768);
   const local = useRef(createMaterialWorkspace());
   const workspace = saved ?? local.current;
@@ -355,6 +355,9 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
         </label>);
   return <section className={`${styles.root} ${expanded ? styles.readerExpanded : ""}`} aria-label="Courseware search" data-courseware-detail={!!selected && !externalPreview || undefined} onKeyDown={event => { if (choosingSource && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeBrowse(); } }} style={{ display: active ? undefined : "none" }}>
     {active && toolbarHost && !expanded && createPortal(toolbarControls, toolbarHost)}
+    <div className={styles.body}>
+    <div className={`${styles.searchPane} ${selected && !externalPreview ? styles.paneWithSelection : ""}`} hidden={expanded}>
+    <div className={styles.navigation}>{navigation}</div>
     <div className={styles.filters} hidden={expanded || (!!toolbarHost && (choosingSource || !visibleChips.length) && !(refine && sources.data && !supportsRefinements))}>
       {!toolbarHost && toolbarControls}
       {!choosingSource && !!visibleChips.length && <div className={styles.filterChips} role="group" aria-label="Applied courseware filters">{visibleChips.map(chip => <span key={chip.key} className={styles.appliedFilter}>
@@ -372,7 +375,6 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
       </div>
     </div>}
     {savedSearches.error && <p className={styles.savedError} role="alert">{savedSearches.error}</p>}
-    <div className={styles.body}>
       <div ref={listRef} hidden={expanded} className={`${styles.list} ${selected && !externalPreview ? styles.withSelection : ''}`} aria-label="Courseware results" onScroll={event => { if (!choosingSource && !expanded && !(mobile && selected && !externalPreview)) workspace.listTop = event.currentTarget.scrollTop; }} onKeyDown={event => {
         if (choosingSource && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeBrowse(); return; }
         if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -444,6 +446,7 @@ function MaterialSearchWorkspace({ query, scope, active = true, prefetchSources 
         {!earlyMode && first && (visible?.at(-1)?.page ?? 0) * first.page_size < first.total && <button className={styles.more} disabled={pages.isValidating} onClick={() => void pages.setSize(pages.size + 1)}>{pages.isValidating ? 'Loading…' : 'Load more courseware'}</button>}
         </>}
       </div>
+    </div>
       {selected && !externalPreview && <section ref={previewRef} tabIndex={-1} className={styles.preview} aria-label="Courseware preview" onKeyDown={event => { if (event.currentTarget.contains(event.target as Node) && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); back(); } }}>
         <MaterialWorkControls key={`${scope}:${selected.file_id}:${pageJump}`} material={selected} onPick={onPick} searchTerms={coursewarePdfTerms(term, filters)} scope={scope} canAssign={canAssign} answerKey={active && selected.ext === '.pdf' &&
           <CoursewareAnswerKey key={selected.nas_path} path={selected.nas_path} scope={scope} />} expanded={expanded} onExpandedChange={setReaderExpanded} onPageCount={count => changeBasket(basket.map(entry => entry.material.file_id === selected.file_id ? { ...entry, material: { ...entry.material, page_count: count } } : entry))} reading={reading} previewPage={reading?.matchPage} heading={<>

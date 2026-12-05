@@ -118,3 +118,8 @@
 }
 
 .keyboardHints { flex-shrink: 0; }
+
+@media (min-width: 768px) {
+  .backdrop:has(.coursewarePanel) { padding: 16px; }
+  .coursewarePanel { width: calc(100vw - 32px); height: calc(100dvh - 32px); max-height: calc(100dvh - 32px); }
+}

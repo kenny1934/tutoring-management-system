@@ -152,11 +152,11 @@ export function HomeworkCheckRow({
       {/* What was assigned */}
       {!inCheckViewer && (
         <div className="flex items-baseline gap-1.5 min-w-0">
-          <span className="text-xs text-gray-800 dark:text-gray-200 truncate">
+          <span className="text-xs text-foreground truncate">
             {getExerciseDisplayName(state)}
           </span>
           {pageLabel && (
-            <span className="text-[11px] text-gray-500 dark:text-gray-400 flex-shrink-0 tabular-nums">
+            <span className="text-[11px] text-ink-subtle flex-shrink-0 tabular-nums">
               {pageLabel}
             </span>
           )}
@@ -164,7 +164,7 @@ export function HomeworkCheckRow({
               files themselves are not rendered. */}
           {state.attachment_count > 0 && files.length === 0 && (
             <span
-              className="flex items-center gap-0.5 text-[11px] text-gray-500 flex-shrink-0"
+              className="flex items-center gap-0.5 text-[11px] text-ink-subtle flex-shrink-0"
               title={`${state.attachment_count} file${state.attachment_count === 1 ? "" : "s"} handed in`}
             >
               <Paperclip className="h-2.5 w-2.5" />
@@ -187,7 +187,7 @@ export function HomeworkCheckRow({
 
       {/* Where it came from */}
       {!inCheckViewer && source && (
-        <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+        <p className="text-[11px] text-ink-subtle mt-0.5">
           from {source}
           {(state.sessions_ago || 0) > 1 && (
             <span className="ml-1 text-amber-700 dark:text-amber-400">
@@ -215,7 +215,7 @@ export function HomeworkCheckRow({
                   "flex items-center justify-center h-6 w-6 rounded transition-colors",
                   active
                     ? activeClass
-                    : "bg-gray-100 text-gray-500 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700",
+                    : "border border-line bg-field-fill text-ink-subtle hover:bg-wash",
                   (readOnly || saving) && "cursor-not-allowed opacity-60"
                 )}
               >
@@ -240,8 +240,8 @@ export function HomeworkCheckRow({
           className={cn(
             "p-1 rounded transition-colors",
             hasComment
-              ? "text-blue-600 dark:text-blue-400"
-              : "text-gray-500 hover:text-gray-600 dark:hover:text-gray-300",
+              ? "text-accent-ink"
+              : "text-ink-subtle hover:text-accent-ink",
             readOnly && "cursor-not-allowed opacity-60"
           )}
         >
@@ -273,7 +273,7 @@ export function HomeworkCheckRow({
               type="button"
               onClick={() => setCommentOpen(true)}
               disabled={readOnly}
-              className="text-[11px] text-left text-gray-600 dark:text-gray-300 italic hover:text-gray-900 dark:hover:text-gray-100"
+              className="text-[11px] text-left text-ink-subtle italic hover:text-foreground"
             >
               {state.tutor_comments}
             </button>
