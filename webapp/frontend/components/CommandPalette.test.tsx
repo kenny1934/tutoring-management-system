@@ -189,6 +189,7 @@ describe("Material search entry", () => {
     });
     mount(); fireEvent.click(screen.getByText('Open search'));
     fireEvent.click(screen.getByRole('button', { name: 'Courseware' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Courseware' })).toHaveFocus());
     const search = screen.getByRole('searchbox', { name: 'Search courseware' });
     fireEvent.change(search, { target: { value: 'fractions' } });
     await screen.findByRole('button', { name: /Fractions.pdf/ });

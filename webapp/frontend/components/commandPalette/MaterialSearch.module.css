@@ -355,3 +355,21 @@
 .searchFailure > span { min-width: 0; }
 .searchFailure > button { flex-shrink: 0; min-height: 44px; padding: 6px 10px; border: 1px solid var(--color-line-strong); border-radius: 3px; background: var(--color-paper); font-weight: 500; }
 .searchFailure > button:disabled { opacity: .65; cursor: wait; }
+
+/* Search controls belong to the results column, leaving the reader full height. */
+.searchPane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; container-type: inline-size; }
+.searchPane[hidden] { display: none; }
+.navigation { flex-shrink: 0; }
+.navigation:empty { display: none; }
+.searchPane .list { flex: 1; min-height: 0; }
+@media (min-width: 768px) {
+  .paneWithSelection { flex: 0 0 clamp(350px, 32%, 480px); }
+  .previewHeader { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
+  .previewTitle { flex: 1; }
+  .previewHeader .actions { flex-shrink: 0; }
+  .pdfContent { padding: 0; }
+  .pdfContent .viewer { border: 0; }
+}
+@media (max-width: 767px) {
+  .paneWithSelection { display: none; }
+}
