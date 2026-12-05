@@ -3,8 +3,8 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { Modal } from "@/components/ui/modal";
-import { Button, IconButton, CountBadge } from "@/components/controls";
-import { Plus, PenTool, Home, ExternalLink, Printer, Loader2, XCircle, ChevronDown, ChevronRight, History, Star, Check, Download, Copy, Clipboard, Square, CheckSquare, GripVertical, AlertTriangle, Trash2, Globe } from "lucide-react";
+import { Button, IconButton } from "@/components/controls";
+import { Plus, PenTool, Home, ExternalLink, Printer, Loader2, XCircle, ChevronDown, ChevronRight, History, Star, Check, Download, Clipboard, GripVertical, AlertTriangle, Trash2, Globe, FileCheck2 } from "lucide-react";
 import { Reorder, useDragControls } from "framer-motion";
 import type { DragControls } from "framer-motion";
 import { cn } from "@/lib/utils";
@@ -22,6 +22,10 @@ import { useSession } from "@/lib/hooks";
 import { keyIsForOverlayAbove, useOverlayLayer } from "@/hooks/useOverlayLayer";
 import { parseExerciseRemarks, detectPageMode, combineExerciseRemarks, validateExercisePageRange, parsePageInput, getPageFieldsFromSelection, insertExercisesAfterIndex, type ExerciseValidationError, type ExerciseFormItemBase, generateClientId, createExercise, createExerciseFromSelection, copyExercisesToClipboard, getExerciseClipboard, createExercisesFromClipboard, CLIPBOARD_EVENT, type ExerciseClipboardData, buildDuplicateIndex, findDuplicatesFromIndex, isUrl, hasExerciseSource, extractUrlFromPaste } from "@/lib/exercise-utils";
 import { useFormDirtyTracking, useDeleteConfirmation, useFileActions } from "@/lib/ui-hooks";
+import { ExerciseSelectionBar } from "./ExerciseSelectionBar";
+import { fillExerciseAnswer } from "./exercise-answer-fill";
+import styles from "./ExerciseModal.module.css";
+import { ExerciseSourceField } from "./ExerciseSourceField";
 import { ExercisePageRangeInput } from "./ExercisePageRangeInput";
 import { ExerciseActionButtons } from "./ExerciseActionButtons";
 import { ResourceBrowseDropdown } from "./ResourceBrowseDropdown";
@@ -1088,9 +1092,9 @@ export function ExerciseModal({
       }
       size="lg"
       footer={
-        <div className="flex justify-between items-center gap-3">
-          <span className="text-[11px] font-mono text-gray-500 dark:text-gray-400 hidden sm:inline">
-            Alt+N add · Alt+⌫ del · Ctrl+↵ save · Ctrl+C/V copy
+        <div className="flex flex-wrap justify-between items-center gap-3">
+          <span className="text-xs text-ink-subtle">
+            {readOnly ? "Read-only" : isDirty ? "Unsaved changes" : "Saved"}
           </span>
           <div className="flex gap-3">
             <Button onClick={handleCloseAttempt}>
@@ -1098,6 +1102,7 @@ export function ExerciseModal({
             </Button>
             <Button
               variant="primary"
+              icon={Check}
               onClick={handleSave}
               disabled={readOnly}
               title={readOnly ? "Read-only access" : undefined}
@@ -1108,17 +1113,17 @@ export function ExerciseModal({
         </div>
       }
     >
-      <div className="space-y-4">
+      <div className={cn(styles.modal, "space-y-4")}>
         {!onCollect && !readOnly && <ExerciseTutorWarning sessions={[session]} />}
         {/* Session Info Header */}
-        <div className="flex items-center gap-2 flex-wrap bg-tint rounded-lg p-3">
+        <div className={cn(styles.studentHeader, "flex items-center gap-2 flex-wrap bg-tint rounded-lg p-3")}>
           <span className="text-sm font-medium text-gray-500 dark:text-gray-400">
             {studentIdDisplay}
           </span>
           <Link
             href={`/students/${session.student_id}`}
             onClick={(e) => e.stopPropagation()}
-            className="text-base font-bold text-gray-900 dark:text-gray-100 hover:text-blue-600 dark:hover:text-blue-400 hover:underline"
+            className="text-base font-semibold text-ink-heading underline decoration-line underline-offset-4 hover:text-accent-ink"
           >
             {session.student_name}
           </Link>
@@ -1126,11 +1131,12 @@ export function ExerciseModal({
             <GradeBadge className="text-[11px] px-1.5 py-0.5 rounded text-gray-800" grade={session.grade} langStream={session.lang_stream} />
           )}
           {session.school && (
-            <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300">
+            <span className="hidden sm:inline text-xs text-ink-subtle">
               {session.school}
             </span>
           )}
-          <span className="text-xs text-gray-500 dark:text-gray-400 ml-auto">
+          <span className="ml-auto text-xs text-accent-ink whitespace-nowrap" aria-live="polite">{exercises.length} exercise{exercises.length === 1 ? "" : "s"}</span>
+          <span className="text-xs text-ink-subtle">
             {new Date(session.session_date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} | {session.time_slot}
           </span>
         </div>
@@ -1150,14 +1156,13 @@ export function ExerciseModal({
               onClick={() => setRecapExpanded(!recapExpanded)}
               className={cn(
                 "w-full flex items-center gap-2 px-3 py-2 text-left transition-colors",
-                "bg-gradient-to-r from-purple-50 to-white dark:from-purple-900/20 dark:to-[#29241e]",
-                "hover:from-purple-100 hover:to-white dark:hover:from-purple-900/30 dark:hover:to-[#29241e]"
+                "bg-paper hover:bg-tint"
               )}
             >
-              <History className="h-3.5 w-3.5 text-purple-600" />
+              <History className="h-3.5 w-3.5 text-accent-ink" />
               <span className="text-xs text-gray-600 dark:text-gray-300">Recap</span>
               {(prevClasswork.length > 0 || uncheckedHwCount > 0) && (
-                <span className="text-[11px] px-1.5 py-0.5 bg-orange-500 text-white rounded-full">
+                <span className="text-[11px] px-1.5 py-0.5 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 rounded">
                   {prevClasswork.length > 0 && `${prevClasswork.length} CW`}
                   {prevClasswork.length > 0 && uncheckedHwCount > 0 && ' · '}
                   {uncheckedHwCount > 0 && `${uncheckedHwCount} HW`}
@@ -1168,9 +1173,9 @@ export function ExerciseModal({
                 tabIndex={0}
                 onClick={(e) => { e.stopPropagation(); setHistoryPanelOpen(true); }}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); setHistoryPanelOpen(true); } }}
-                className="text-[11px] text-purple-600 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-300 underline ml-1 cursor-pointer"
+                className="text-[11px] text-accent-ink hover:text-accent-ink-hover underline ml-1 cursor-pointer"
               >
-                View All
+                History
               </span>
               {recapExpanded ? (
                 <ChevronDown className="h-3.5 w-3.5 text-gray-500 ml-auto" />
@@ -1270,123 +1275,69 @@ export function ExerciseModal({
         )}
 
         {/* Action Buttons */}
-        <div className="flex flex-wrap justify-between items-center gap-2">
-          {/* Print All + Download All Buttons - show if there are exercises with PDFs or URLs */}
-          {canBrowseFiles && exercises.some(hasExerciseSource) ? (
-            <div className="flex flex-wrap gap-2">
-              <Button
-                onClick={handlePrintAll}
-                loading={printAllState === 'loading'}
-                icon={printAllState === 'error' ? XCircle : Printer}
-                iconClassName={printAllState === 'error' ? "text-red-600 dark:text-red-400" : "text-green-700 dark:text-green-400"}
-                className="px-2 md:px-3"
-                aria-label="Print all"
-              >
-                <span className="hidden md:inline">Print all</span>
-              </Button>
-              <Button
-                onClick={handleDownloadAll}
-                loading={downloadAllState === 'loading'}
-                icon={downloadAllState === 'error' ? XCircle : Download}
-                iconClassName={downloadAllState === 'error' ? "text-red-600 dark:text-red-400" : "text-purple-600 dark:text-purple-400"}
-                className="px-2 md:px-3"
-              >
-                <span className="hidden md:inline">Download all</span>
-                <span className="md:hidden">All</span>
-              </Button>
-              <Button
-                onClick={handleDownloadAllAnswers}
-                loading={downloadAllAnswersState === 'loading'}
-                icon={downloadAllAnswersState === 'error' ? XCircle : Download}
-                iconClassName={downloadAllAnswersState === 'error' ? "text-red-600 dark:text-red-400" : "text-amber-700 dark:text-amber-400"}
-                className="px-2 md:px-3"
-              >
-                <span className="hidden md:inline">{downloadAllAnswersState === 'loading' ? (downloadAllAnswersMessage || 'Searching…') : 'Download answers'}</span>
-                <span className="md:hidden">{downloadAllAnswersState === 'loading' ? '…' : 'Ans'}</span>
-              </Button>
-            </div>
-          ) : (
-            <div /> // Spacer
-          )}
+        <div className={cn(styles.toolbar, "border-t border-line pt-4")}>
+          <h3 className="text-base font-semibold text-ink-heading">Exercises <span className="ml-1 text-xs font-normal text-ink-subtle">{exercises.length}</span></h3>
+          <div className={styles.toolbarActions}>
+            {/* File output actions stay together beside Add. */}
+            {canBrowseFiles && exercises.some(hasExerciseSource) && (
+              <div className={styles.outputActions} role="group" aria-label="Exercise files">
+                <Button
+                  onClick={handlePrintAll}
+                  loading={printAllState === 'loading'}
+                  icon={printAllState === 'error' ? XCircle : Printer}
+                  iconClassName={printAllState === 'error' ? "text-red-600 dark:text-red-400" : "text-ink-subtle"}
+                  className="w-8 px-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:after:hidden"
+                  aria-label="Print all"
+                  title="Print all"
+                >
+                  <span className="sr-only">Print all</span>
+                </Button>
+                <Button
+                  onClick={handleDownloadAll}
+                  title="Download all"
+                  loading={downloadAllState === 'loading'}
+                  icon={downloadAllState === 'error' ? XCircle : Download}
+                  iconClassName={downloadAllState === 'error' ? "text-red-600 dark:text-red-400" : "text-ink-subtle"}
+                  className="w-8 px-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:after:hidden"
+                >
+                  <span className="sr-only">Download all</span>
+                </Button>
+                <Button
+                  onClick={handleDownloadAllAnswers}
+                  title={downloadAllAnswersMessage || "Download answers"}
+                  loading={downloadAllAnswersState === 'loading'}
+                  icon={downloadAllAnswersState === 'error' ? XCircle : FileCheck2}
+                  iconClassName={downloadAllAnswersState === 'error' ? "text-red-600 dark:text-red-400" : "text-ink-subtle"}
+                  className="w-8 px-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:after:hidden"
+                >
+                  <span className="sr-only">{downloadAllAnswersState === 'loading' ? (downloadAllAnswersMessage || 'Searching…') : 'Download answers'}</span>
+                </Button>
+              </div>
+            )}
 
-          {/* Add button */}
-          <Button
-            onClick={addExercise}
-            icon={Plus}
-            iconClassName={isCW ? "text-red-600 dark:text-red-400" : "text-blue-600 dark:text-blue-400"}
-            className="px-2 md:px-3"
-            aria-label={`Add ${title.toLowerCase()}`}
-          >
-            <span className="hidden md:inline">Add {title.toLowerCase()}</span>
-          </Button>
+            {/* Add button */}
+            <Button
+              onClick={addExercise}
+              disabled={readOnly}
+              icon={Plus}
+              iconClassName="text-accent-ink"
+              className="px-2 md:px-3"
+              aria-label={`Add ${title.toLowerCase()}`}
+            >
+              <span>Add</span>
+            </Button>
+          </div>
         </div>
 
-        {/* Copying is available even when the lesson cannot be changed. */}
-        {(exercises.length > 0 || (clipboardData && !readOnly)) && (
-          <div className="flex items-center gap-1.5">
-            {/* Select All toggle */}
-            {exercises.length > 0 && (
-              <Button
-                variant="quiet"
-                size="sm"
-                onClick={toggleSelectAll}
-                icon={selectedIndices.size === exercises.length && exercises.length > 0 ? CheckSquare : Square}
-                className="px-1.5"
-                title={selectedIndices.size === exercises.length ? "Deselect all" : "Select all"}
-              >
-                {selectedIndices.size === exercises.length && exercises.length > 0 ? "Deselect" : "Select all"}
-              </Button>
-            )}
-
-            {/* Copy button */}
-            {exercises.length > 0 && (
-              <Button
-                size="sm"
-                icon={Copy}
-                onClick={handleCopyExercises}
-                title={selectedIndices.size > 0
-                  ? `Copy ${selectedIndices.size} selected exercise${selectedIndices.size !== 1 ? 's' : ''} (Ctrl+C)`
-                  : `Copy all ${exercises.length} exercise${exercises.length !== 1 ? 's' : ''} (Ctrl+C)`}
-              >
-                Copy{selectedIndices.size > 0 ? ` (${selectedIndices.size})` : ''}
-              </Button>
-            )}
-
-            {/* Delete button */}
-            {selectedIndices.size > 0 && !readOnly && (
-              <Button
-                size="sm"
-                icon={Trash2}
-                iconClassName="text-red-600 dark:text-red-400"
-                onClick={handleBulkDeleteRequest}
-                title={`Delete ${selectedIndices.size} selected exercise${selectedIndices.size !== 1 ? 's' : ''} (Alt+⌫)`}
-              >
-                Delete ({selectedIndices.size})
-              </Button>
-            )}
-
-            {/* Paste button */}
-            {clipboardData && !readOnly && (
-              <Button
-                size="sm"
-                icon={Clipboard}
-                iconClassName="text-teal-700 dark:text-teal-400"
-                onClick={handlePasteRequest}
-                title={`Paste ${clipboardData.exercises.length} exercise${clipboardData.exercises.length !== 1 ? 's' : ''} from ${clipboardData.sourceStudentName || 'clipboard'} (Ctrl+V)`}
-              >
-                Paste
-                <CountBadge count={clipboardData.exercises.length} tone="neutral" />
-              </Button>
-            )}
-          </div>
-        )}
+        <ExerciseSelectionBar total={exercises.length} selected={selectedIndices.size} clipboard={clipboardData} readOnly={readOnly}
+          onToggleAll={toggleSelectAll} onCopy={handleCopyExercises} onPaste={handlePasteRequest} onDelete={handleBulkDeleteRequest} />
 
         {/* Paste Confirmation Dialog */}
         {showPasteConfirm && clipboardData && (
-          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-paper border border-line">
             <div className="flex items-center gap-2 min-w-0">
-              <Clipboard className="h-4 w-4 text-teal-700 dark:text-teal-400 flex-shrink-0" />
-              <span className="text-sm text-teal-700 dark:text-teal-300">
+              <Clipboard className="h-4 w-4 text-accent-ink flex-shrink-0" />
+              <span className="text-sm text-gray-800 dark:text-gray-200">
                 Paste {clipboardData.exercises.length} exercise{clipboardData.exercises.length !== 1 ? 's' : ''}
                 {clipboardData.sourceStudentName ? ` from ${clipboardData.sourceStudentName}` : ''}?
               </span>
@@ -1402,7 +1353,7 @@ export function ExerciseModal({
               <Button
                 size="sm"
                 icon={Clipboard}
-                iconClassName="text-teal-700 dark:text-teal-400"
+                iconClassName="text-ink-subtle"
                 onClick={handlePasteConfirm}
               >
                 Paste
@@ -1430,12 +1381,10 @@ export function ExerciseModal({
         {/* Exercises List */}
         {exercises.length === 0 ? (
           <div className={cn(
-            "text-center py-8 text-sm border-2 border-dashed rounded-lg",
-            isCW
-              ? "text-red-600 dark:text-red-400 border-red-200 dark:border-red-800"
-              : "text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800"
+            "text-center py-8 text-sm border border-dashed border-line rounded-lg text-ink-subtle"
           )}>
-            No {title.toLowerCase()} assigned yet. Click &quot;Add {title.toLowerCase()}&quot; to add one.
+            <p>No {title.toLowerCase()} assigned yet.</p>
+            {!readOnly && <Button className="mt-3" icon={Plus} onClick={addExercise}>Add exercise</Button>}
           </div>
         ) : (<>
           <Reorder.Group
@@ -1448,7 +1397,7 @@ export function ExerciseModal({
               setSelectedIndices(new Set());
               setShowBulkDeleteConfirm(false);
             }}
-            className="space-y-3"
+            className="space-y-3 rounded-lg bg-paper p-2 sm:p-3"
           >
             {exercises.map((exercise, index) => (
               <ReorderableItem key={exercise.clientId} value={exercise.clientId} disabled={readOnly}>
@@ -1458,19 +1407,16 @@ export function ExerciseModal({
                 onDragLeave={handleDragLeave}
                 onDrop={(e) => handleDrop(e, index)}
                 className={cn(
-                  "p-3 rounded-lg border transition-all select-none",
-                  isCW
-                    ? "bg-red-50 dark:bg-red-900/10 border-red-200 dark:border-red-800"
-                    : "bg-blue-50 dark:bg-blue-900/10 border-blue-200 dark:border-blue-800",
-                  focusedRowIndex === index && "ring-2 ring-amber-400/70 ring-offset-1",
-                  isDraggingOver === index && "ring-2 ring-amber-400 bg-amber-50/50 dark:bg-amber-900/30"
+                  "p-3 rounded-lg border border-line bg-raised transition-colors",
+                  selectedIndices.has(index) && "ring-1 ring-primary border-primary",
+                  isDraggingOver === index && "ring-2 ring-primary border-dashed bg-wash"
                 )}
               >
                 <div className="space-y-2">
                   {/* Row 1: Drag handle, Checkbox, Type badge, PDF path, action buttons, delete */}
-                  <div className="flex items-center gap-2">
+                  <div className={styles.sourceRow}>
                     {/* Handle + Checkbox: stack on mobile, row on desktop */}
-                    <div className="flex flex-col md:flex-row items-center gap-0.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
                       {dragControls && (
                         <div
                           className="cursor-grab active:cursor-grabbing touch-none p-0.5"
@@ -1479,28 +1425,24 @@ export function ExerciseModal({
                           <GripVertical className="h-4 w-4 text-gray-500 dark:text-gray-400" />
                         </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => toggleSelection(index)}
-                        className="p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-                        title={selectedIndices.has(index) ? "Deselect" : "Select for copying"}
-                      >
-                        {selectedIndices.has(index) ? (
-                          <CheckSquare className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                        ) : (
-                          <Square className="h-4 w-4 text-gray-500 dark:text-gray-400" />
-                        )}
-                      </button>
+                      <input
+                        type="checkbox"
+                        checked={selectedIndices.has(index)}
+                        onChange={() => toggleSelection(index)}
+                        className="h-4 w-4 shrink-0 accent-primary"
+                        aria-label="Select exercise"
+                      />
                     </div>
 
                     {/* Resource input (PDF path or URL) */}
-                    <div className="relative flex-1 min-w-0">
+                    <div className={cn(styles.source, "relative min-w-0")}>
                       {exercise.url && (
                         <YouTubeThumbnail url={exercise.url} className="absolute left-2 top-[8px]" fallbackIcon={<Globe className="absolute left-2 top-[8px] h-3.5 w-3.5 text-blue-600 dark:text-blue-400 pointer-events-none" />} />
                       )}
-                      <input
+                      <ExerciseSourceField
                         ref={index === exercises.length - 1 ? newExerciseInputRef : undefined}
                         type="text"
+                        readOnly={readOnly}
                         value={exercise.url || exercise.pdf_name}
                         onChange={(e) => {
                           const val = e.target.value;
@@ -1513,6 +1455,8 @@ export function ExerciseModal({
                         }}
                         onPaste={(e) => handlePasteConvert(e, index)}
                         onFocus={() => setFocusedRowIndex(index)}
+                        onActivate={() => setFocusedRowIndex(index)}
+                        aria-invalid={hasFieldError(index, exercise.url ? "url" : "pdf_name") || undefined}
                         placeholder={isDraggingOver === index ? "Drop PDF here to search..." : "PDF path or URL (drag & drop supported)"}
                         className={cn(
                           inputClass,
@@ -1527,7 +1471,8 @@ export function ExerciseModal({
                           value={exercise.url_title}
                           onChange={(e) => { updateExercise(index, "url_title", e.target.value); setIsDirty(true); }}
                           placeholder="Title (auto-fetched or type manually)"
-                          className="text-[11px] text-blue-600 dark:text-blue-400 pl-7 mt-0.5 w-full bg-transparent border-none outline-none placeholder:text-gray-400 dark:placeholder:text-gray-600"
+                          aria-label="Link title"
+                          className={cn(inputClass, "mt-1 text-xs")}
                         />
                       )}
                     </div>
@@ -1571,18 +1516,18 @@ export function ExerciseModal({
                     )}
 
                     {/* Delete button with confirmation */}
-                    <ExerciseDeleteButton
+                    {!readOnly && <ExerciseDeleteButton
                       isPending={pendingDeleteIndex === index}
                       onRequestDelete={() => requestDelete(index)}
                       onConfirmDelete={confirmDelete}
                       onCancelDelete={cancelDelete}
-                    />
+                    />}
                   </div>
 
                   {/* Duplicate exercise detail */}
                   {duplicateDetailOpen[exercise.clientId] && duplicateMap[index]?.length > 0 && (
                     <div className="flex gap-2 items-start">
-                      <div className="w-5 md:w-10 shrink-0" />
+                      <div className="hidden sm:block w-10 shrink-0" />
                       <div className="text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 rounded px-2 py-0.5 flex-1">
                         ⚠ Previously assigned:{' '}
                         {duplicateMap[index].map((m, i) => {
@@ -1615,7 +1560,7 @@ export function ExerciseModal({
                   {!exercise.url && (
                   <div className="flex gap-2 items-start">
                     {/* Spacer matching row 1 handle+checkbox column */}
-                    <div className="w-5 md:w-10 shrink-0" />
+                    <div className="hidden sm:block w-10 shrink-0" />
 
                     {/* Page Range Section with Radio Toggle */}
                     <div className="flex-1 min-w-0 space-y-1">
@@ -1669,6 +1614,13 @@ export function ExerciseModal({
                         onFocus={() => setFocusedRowIndex(index)}
                         inputClass={inputClass}
                         canBrowseFiles={canBrowseFiles}
+                        autoSearch={isOpen && !(readOnly)}
+                        readOnly={readOnly}
+                        onAnswerFound={(source, answerPath) => {
+                          if (readOnly) return;
+                          setExercises(prev => fillExerciseAnswer(prev, exercise.clientId, source, answerPath));
+                          setIsDirty(true);
+                        }}
                       />
                     </div>
                   </div>
@@ -1685,10 +1637,7 @@ export function ExerciseModal({
               type="button"
               onClick={addExercise}
               className={cn(
-                "w-full flex items-center justify-center gap-1.5 py-2 text-sm rounded-lg border-2 border-dashed transition-colors",
-                isCW
-                  ? "text-red-600 dark:text-red-400 border-red-200 dark:border-red-800 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 dark:hover:text-red-400"
-                  : "text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:text-blue-600 dark:hover:text-blue-400"
+                "w-full flex items-center justify-center gap-1.5 py-2 text-sm rounded border border-dashed border-line text-accent-ink hover:bg-tint transition-colors"
               )}
             >
               <Plus className="h-4 w-4" />

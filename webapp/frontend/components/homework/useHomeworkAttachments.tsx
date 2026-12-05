@@ -22,7 +22,7 @@ function RemoveButton({ onClick, disabled }: { onClick: () => void; disabled?: b
       onClick={onClick}
       disabled={disabled}
       title="Remove"
-      className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-gray-700 text-white flex items-center justify-center opacity-0 group-hover/file:opacity-100 focus:opacity-100 transition-opacity"
+      className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-primary text-white flex items-center justify-center opacity-0 group-hover/file:opacity-100 focus:opacity-100 transition-opacity"
     >
       <X className="h-2.5 w-2.5" />
     </button>
@@ -93,8 +93,8 @@ export function useHomeworkAttachments({
           className={cn(
             "p-1 rounded transition-colors",
             files.length
-              ? "text-blue-600 dark:text-blue-400"
-              : "text-gray-500 hover:text-gray-600 dark:hover:text-gray-300",
+              ? "text-accent-ink"
+              : "text-ink-subtle hover:text-accent-ink",
             busy && "cursor-not-allowed opacity-60"
           )}
         >
@@ -119,7 +119,7 @@ export function useHomeworkAttachments({
               <button
                 type="button"
                 onClick={() => setLightboxIndex(photos.findIndex((p) => p.id === file.id))}
-                className="block h-12 w-12 rounded border border-gray-200 dark:border-gray-700 overflow-hidden hover:opacity-80 transition-opacity"
+                className="block h-12 w-12 rounded border border-line overflow-hidden hover:opacity-80 transition-opacity"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -137,7 +137,7 @@ export function useHomeworkAttachments({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={file.file_name || "Open PDF"}
-                className="flex items-center gap-1 h-12 px-2 rounded border border-gray-200 dark:border-gray-700 text-[11px] text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors max-w-[8rem]"
+                className="flex items-center gap-1 h-12 px-2 rounded border border-line text-[11px] text-ink-subtle hover:bg-wash transition-colors max-w-[8rem]"
               >
                 <FileText className="h-3.5 w-3.5 flex-shrink-0 text-red-600" />
                 <span className="truncate">{file.file_name || "PDF"}</span>

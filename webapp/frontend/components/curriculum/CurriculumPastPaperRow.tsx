@@ -34,6 +34,7 @@ export function CurriculumPastPaperRow({
   stream,
   onPreview,
   onAdd,
+  added = false,
 }: {
   paper: CurriculumPastPaper;
   stream: string | null;
@@ -41,6 +42,7 @@ export function CurriculumPastPaperRow({
   /** When set (the exercise modal case), the row leads with an add button
    *  like the worksheet rows beside it. */
   onAdd?: () => void;
+  added?: boolean;
 }) {
   const { showToast } = useToast();
   const [copied, setCopied] = useState(false);
@@ -77,7 +79,7 @@ export function CurriculumPastPaperRow({
             type="button"
             onClick={onAdd}
             title={
-              paper.answer_path
+              added ? "Added. Add another copy" : paper.answer_path
                 ? "Add to the session with its answer file"
                 : "Add to the session"
             }
@@ -86,9 +88,10 @@ export function CurriculumPastPaperRow({
               "rounded text-teal-700 hover:bg-teal-100 dark:hover:bg-teal-900/30 shrink-0"
             )}
           >
-            <Plus className="h-3 w-3" />
+            {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
           </button>
         )}
+        {onAdd && <span className="w-10 shrink-0 text-[11px] text-green-700 dark:text-green-400" aria-hidden="true">{added ? "Added" : ""}</span>}
         {/* Name click previews, same as every other file row. */}
         <span
           className="text-[11px] text-gray-700 dark:text-gray-300 truncate flex-1 cursor-pointer"

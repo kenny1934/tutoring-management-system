@@ -60,7 +60,7 @@ export function StarRating({
           sizeClasses[size],
           isFilled
             ? "fill-amber-400 text-amber-700"
-            : "fill-none text-gray-300 dark:text-gray-400",
+            : "fill-none text-line-strong",
           isInteractive && "transition-colors"
         )}
       />

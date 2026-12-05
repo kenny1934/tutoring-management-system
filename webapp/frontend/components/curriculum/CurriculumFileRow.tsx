@@ -17,6 +17,7 @@ interface CurriculumFileRowProps {
   /** When set (the exercise modal case), the row leads with an add button —
    *  same shape as CurriculumPastPaperRow. */
   onAdd?: () => void;
+  added?: boolean;
   /** School the list is scoped to; lights up the usage badge for files its
    *  own students have been assigned. */
   scopeSchool?: string | null;
@@ -183,6 +184,7 @@ export function CurriculumFileRow({
   file,
   onPreview,
   onAdd,
+  added = false,
   scopeSchool,
   studentId,
 }: CurriculumFileRowProps) {
@@ -208,16 +210,18 @@ export function CurriculumFileRow({
           <button
             type="button"
             onClick={onAdd}
-            title="Add to the session"
+            title={added ? "Added. Add another copy" : "Add to the session"}
+            aria-label={added ? "Added. Add another copy" : "Add to the session"}
             data-curriculum-add
             className={cn(
               hitArea,
               "rounded text-teal-700 hover:bg-teal-100 dark:hover:bg-teal-900/30 shrink-0"
             )}
           >
-            <Plus className="h-3 w-3" />
+            {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
           </button>
         )}
+        {onAdd && <span className="w-10 shrink-0 text-[11px] text-green-700 dark:text-green-400" aria-hidden="true">{added ? "Added" : ""}</span>}
         {/* Name click previews: the row's biggest target does the safe,
             read-only thing; adding stays on the explicit plus button. */}
         <button

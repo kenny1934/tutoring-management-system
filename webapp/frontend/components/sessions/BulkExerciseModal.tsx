@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { useFormDirtyTracking, useDeleteConfirmation, useFileActions } from "@/lib/ui-hooks";
 import { createPortal } from "react-dom";
 import { Modal } from "@/components/ui/modal";
-import { Button, IconButton, CountBadge } from "@/components/controls";
+import { Button, IconButton } from "@/components/controls";
 import { Plus, PenTool, Home, Printer, Loader2, XCircle, Download, Check, GripVertical, Clipboard, Globe, ExternalLink } from "lucide-react";
 import { Reorder, useDragControls } from "framer-motion";
 import type { DragControls } from "framer-motion";
@@ -17,7 +17,11 @@ import { isFileSystemAccessSupported, convertToAliasPath } from "@/lib/file-syst
 import { FolderTreeModal, type FileSelection } from "@/components/ui/folder-tree-modal";
 import { PaperlessSearchModal } from "@/components/ui/paperless-search-modal";
 import { FileSearchModal } from "@/components/ui/file-search-modal";
-import { combineExerciseRemarks, validateExercisePageRange, parsePageInput, getPageFieldsFromSelection, insertExercisesAfterIndex, type ExerciseValidationError, type ExerciseFormItemBase, generateClientId, createExercise, createExerciseFromSelection, getExerciseClipboard, createExercisesFromClipboard, CLIPBOARD_EVENT, type ExerciseClipboardData, isUrl, hasExerciseSource, extractUrlFromPaste } from "@/lib/exercise-utils";
+import { combineExerciseRemarks, validateExercisePageRange, parsePageInput, getPageFieldsFromSelection, insertExercisesAfterIndex, type ExerciseValidationError, type ExerciseFormItemBase, generateClientId, createExercise, createExerciseFromSelection, getExerciseClipboard, copyExercisesToClipboard, createExercisesFromClipboard, CLIPBOARD_EVENT, type ExerciseClipboardData, isUrl, hasExerciseSource, extractUrlFromPaste } from "@/lib/exercise-utils";
+import { ExerciseSelectionBar } from "./ExerciseSelectionBar";
+import { fillExerciseAnswer } from "./exercise-answer-fill";
+import styles from "./ExerciseModal.module.css";
+import { ExerciseSourceField } from "./ExerciseSourceField";
 import { ExercisePageRangeInput } from "./ExercisePageRangeInput";
 import { ExerciseActionButtons } from "./ExerciseActionButtons";
 import { ResourceBrowseDropdown } from "./ResourceBrowseDropdown";
@@ -98,6 +102,8 @@ function GroupExerciseModal({
   const { isReadOnly } = useAuth();
   const [isSaving, setIsSaving] = useState(false);
   const [exercises, setExercises] = useState<ExerciseFormItem[]>([]);
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
   const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
   const [canBrowseFiles, setCanBrowseFiles] = useState(false);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
@@ -130,6 +136,8 @@ function GroupExerciseModal({
   const closeAndReset = useCallback(() => {
     setExercises([]);
     setValidationErrors([]);
+    setSelectedIndices(new Set());
+    setShowBulkDeleteConfirm(false);
     onClose();
   }, [onClose]);
 
@@ -144,6 +152,7 @@ function GroupExerciseModal({
     setExercises((prev) => prev.filter((_, i) => i !== index));
     setIsDirty(true);
     setFocusedRowIndex(null);
+    setSelectedIndices(new Set());
   }, [setIsDirty]);
 
   // Delete confirmation hook
@@ -172,6 +181,10 @@ function GroupExerciseModal({
     return () => window.removeEventListener(CLIPBOARD_EVENT, handler);
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) { setSelectedIndices(new Set()); setShowBulkDeleteConfirm(false); }
+  }, [isOpen]);
+
   const handlePasteRequest = useCallback(() => {
     const clipboard = getExerciseClipboard();
     if (!clipboard) return;
@@ -186,11 +199,35 @@ function GroupExerciseModal({
     setIsDirty(true);
     shouldFocusNewRef.current = true;
     setShowPasteConfirm(false);
+    setSelectedIndices(new Set());
     showToast(
       `Pasted ${newExercises.length} exercise${newExercises.length !== 1 ? 's' : ''}${clipboardData.sourceStudentName ? ` from ${clipboardData.sourceStudentName}` : ''}`,
       'success'
     );
   }, [clipboardData, exerciseType, showToast, setIsDirty]);
+
+  const toggleSelectAll = useCallback(() => {
+    setSelectedIndices(previous => previous.size === exercises.length ? new Set() : new Set(exercises.map((_, index) => index)));
+  }, [exercises]);
+  const handleCopyExercises = useCallback(() => {
+    const chosen = selectedIndices.size ? exercises.filter((_, index) => selectedIndices.has(index)) : exercises;
+    copyExercisesToClipboard(chosen, sessions[0]?.id ?? 0, `${sessions.length} selected sessions`);
+    setClipboardData(getExerciseClipboard());
+  }, [exercises, selectedIndices, sessions]);
+  const handleBulkDeleteRequest = useCallback(() => {
+    if (isReadOnly || isSaving || !selectedIndices.size) return;
+    cancelDelete();
+    setShowPasteConfirm(false);
+    setShowBulkDeleteConfirm(true);
+  }, [isReadOnly, isSaving, selectedIndices.size, cancelDelete]);
+  const handleBulkDeleteConfirm = useCallback(() => {
+    if (isReadOnly || isSaving) return;
+    setExercises(previous => previous.filter((_, index) => !selectedIndices.has(index)));
+    setSelectedIndices(new Set());
+    setShowBulkDeleteConfirm(false);
+    setFocusedRowIndex(null);
+    setIsDirty(true);
+  }, [isReadOnly, isSaving, selectedIndices, setIsDirty]);
 
   // Initiate save - shows confirmation first
   const initiateSave = useCallback(() => {
@@ -676,6 +713,16 @@ function GroupExerciseModal({
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setShowPasteConfirm(false); return; }
       }
 
+      if (showBulkDeleteConfirm && (e.key === 'Enter' || e.key === 'Escape')) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.key === 'Enter') handleBulkDeleteConfirm();
+        else setShowBulkDeleteConfirm(false);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'c' && selectedIndices.size) {
+        e.preventDefault(); handleCopyExercises(); return;
+      }
+
       // Handle delete confirmation with Enter/Escape when pending
       if (pendingDeleteIndex !== null) {
         if (e.key === 'Enter') {
@@ -704,7 +751,7 @@ function GroupExerciseModal({
       // Ctrl+V / Cmd+V - Paste exercises from clipboard
       if ((e.metaKey || e.ctrlKey) && e.key === 'v') {
         const isInputFocused = document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA';
-        if (!isInputFocused && getExerciseClipboard()) {
+        if (!isInputFocused && !isReadOnly && !isSaving && getExerciseClipboard()) {
           e.preventDefault();
           handlePasteRequest();
           return;
@@ -714,12 +761,15 @@ function GroupExerciseModal({
       // Alt/Option+N - Add new exercise
       if (e.altKey && e.key === 'n') {
         e.preventDefault();
-        addExercise();
+        if (!isReadOnly && !isSaving) addExercise();
         return;
       }
 
       // Alt/Option+Backspace - Delete focused row (with confirmation)
-      if (e.altKey && e.key === 'Backspace' && focusedRowIndex !== null) {
+      if (e.altKey && e.key === 'Backspace' && selectedIndices.size) {
+        e.preventDefault(); handleBulkDeleteRequest(); return;
+      }
+      if (e.altKey && e.key === 'Backspace' && !isReadOnly && !isSaving && focusedRowIndex !== null) {
         e.preventDefault();
         if (pendingDeleteIndex === focusedRowIndex) {
           // Already pending confirmation, confirm it
@@ -747,7 +797,7 @@ function GroupExerciseModal({
     // Use capture phase to intercept before modal's handlers
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, initiateSave, handleSave, addExercise, handlePasteRequest, handlePasteConfirm, showPasteConfirm, focusedRowIndex, pendingDeleteIndex, confirmDelete, cancelDelete, requestDelete, cancelClose, handleCloseAttempt, exercises.length, isSaving, showSaveConfirm, showCloseConfirm]);
+  }, [isOpen, initiateSave, handleSave, addExercise, handlePasteRequest, handlePasteConfirm, showPasteConfirm, focusedRowIndex, pendingDeleteIndex, confirmDelete, cancelDelete, requestDelete, cancelClose, handleCloseAttempt, exercises.length, isSaving, showSaveConfirm, showCloseConfirm, showBulkDeleteConfirm, handleBulkDeleteConfirm, selectedIndices, handleCopyExercises, handleBulkDeleteRequest, isReadOnly]);
 
   const sortedSessions = useMemo(
     () => [...sessions].sort((a, b) =>
@@ -807,9 +857,9 @@ function GroupExerciseModal({
       }
       size="lg"
       footer={
-        <div className="flex justify-between items-center gap-3">
-          <span className="text-[11px] font-mono text-gray-500 dark:text-gray-400 hidden sm:inline">
-            Alt+N add · Ctrl+V paste · Alt+⌫ del · Ctrl+↵ save
+        <div className="flex flex-wrap justify-between items-center gap-3">
+          <span className="text-xs text-ink-subtle">
+            {isReadOnly ? "Read-only" : isDirty ? "Unsaved changes" : "Draft"}
           </span>
           <div className="flex gap-3">
             <Button onClick={handleCloseAttempt} disabled={isSaving}>
@@ -826,14 +876,16 @@ function GroupExerciseModal({
         </div>
       }
     >
-      <div className="space-y-4">
+      <div className={cn(styles.modal, "space-y-4")}>
         <ExerciseTutorWarning sessions={sessions} />
         {/* Selected Sessions Header */}
-        <div className="bg-tint rounded-lg p-3">
-          <div className="text-sm font-medium text-gray-600 dark:text-gray-400 mb-2">
-            Assigning {title.toLowerCase()} to {sessions.length} session{sessions.length > 1 ? 's' : ''}:
-          </div>
-          <div className="flex flex-wrap gap-2 max-h-24 overflow-y-auto">
+        <div className={cn(styles.studentHeader, "bg-tint rounded-lg p-3")}>
+          <details open={isSaving || Object.keys(sessionSaveStatus).length > 0 || undefined}>
+          <summary className="cursor-pointer text-sm font-medium text-ink-heading">
+            Assigning {title.toLowerCase()} to {sessions.length} session{sessions.length > 1 ? 's' : ''}
+            <span className="ml-2 text-xs text-accent-ink" aria-live="polite">{exercises.length} exercise{exercises.length === 1 ? "" : "s"}</span>
+          </summary>
+          <div className="mt-2 flex flex-wrap gap-2 max-h-24 overflow-y-auto">
             {sortedSessions.map((s) => {
               const status = sessionSaveStatus[s.id];
               return (
@@ -843,7 +895,7 @@ function GroupExerciseModal({
                     "flex items-center gap-1.5 px-2 py-1 rounded text-xs shadow-sm",
                     status === 'success' ? "bg-green-50 dark:bg-green-900/20" :
                     status === 'error' ? "bg-red-50 dark:bg-red-900/20" :
-                    "bg-white dark:bg-gray-800"
+                    "bg-field-fill"
                   )}
                 >
                   {status === 'saving' && <Loader2 className="h-3 w-3 animate-spin text-amber-700" />}
@@ -858,9 +910,10 @@ function GroupExerciseModal({
               );
             })}
           </div>
+          </details>
         </div>
 
-        {sameGradeAtSchool && (
+        {!isReadOnly && sameGradeAtSchool && (
           <TrendingCoursewareSection
             exerciseType={exerciseType}
             grade={standIn.grade}
@@ -869,77 +922,36 @@ function GroupExerciseModal({
             onAdd={addSuggested}
           />
         )}
-        {sameClassToday && (
+        {!isReadOnly && sameClassToday && (
           <CurriculumSuggestionSection session={standIn} onAdd={addSuggested} forGroup />
         )}
 
         {/* Summer Materials - lang-aware quick assign for same-grade summer sessions */}
         <SummerBulkAssignSection sessions={sessions} exerciseType={exerciseType} />
 
-        {/* Action Buttons */}
-        <div className="flex flex-wrap justify-between items-center gap-2">
-          {/* Print All + Download All Buttons - only show if there are exercises with PDFs */}
-          {exercises.some(ex => ex.pdf_name.trim()) ? (
-            <div className="flex flex-wrap gap-2">
-              <Button
-                onClick={handlePrintAll}
-                loading={printAllState === 'loading'}
-                disabled={downloadAllState === 'loading'}
-                icon={Printer}
-                iconClassName="text-green-700 dark:text-green-400"
-                className="px-2 md:px-3"
-                aria-label="Print all"
-              >
-                <span className="hidden md:inline">Print all</span>
-              </Button>
-              <Button
-                onClick={handleDownloadAll}
-                loading={downloadAllState === 'loading'}
-                disabled={printAllState === 'loading'}
-                aria-label="Download all"
-                icon={Download}
-                iconClassName="text-purple-600 dark:text-purple-400"
-                className="px-2 md:px-3"
-              >
-                <span className="hidden md:inline">Download all</span>
-                <span className="md:hidden">All</span>
-              </Button>
-            </div>
-          ) : (
-            <div /> // Spacer
-          )}
-
-          <div className="flex gap-2">
-            {clipboardData && (
-              <Button
-                icon={Clipboard}
-                iconClassName="text-teal-700 dark:text-teal-400"
-                onClick={handlePasteRequest}
-                className="px-2 md:px-3"
-                title={`Paste ${clipboardData.exercises.length} exercise${clipboardData.exercises.length !== 1 ? 's' : ''} from ${clipboardData.sourceStudentName || 'clipboard'} (Ctrl+V)`}
-              >
-                <span className="hidden md:inline">Paste</span>
-                <CountBadge count={clipboardData.exercises.length} tone="neutral" />
-              </Button>
-            )}
-            <Button
-              onClick={addExercise}
-              icon={Plus}
-              iconClassName={isCW ? "text-red-600 dark:text-red-400" : "text-blue-600 dark:text-blue-400"}
-              className="px-2 md:px-3"
-              aria-label={`Add ${title.toLowerCase()}`}
-            >
-              <span className="hidden md:inline">Add {title.toLowerCase()}</span>
-            </Button>
+        <div className={cn(styles.toolbar, "border-t border-line pt-4")}>
+          <h3 className="text-base font-semibold text-ink-heading">Exercises <span className="ml-1 text-xs font-normal text-ink-subtle">{exercises.length}</span></h3>
+          <div className={styles.toolbarActions}>
+            {exercises.some(ex => ex.pdf_name.trim()) && <div className={styles.outputActions} role="group" aria-label="Exercise files">
+              <Button onClick={handlePrintAll} loading={printAllState === 'loading'} disabled={downloadAllState === 'loading'} icon={Printer} className="w-8 px-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:after:hidden" aria-label="Print all" title="Print all" />
+              <Button onClick={handleDownloadAll} loading={downloadAllState === 'loading'} disabled={printAllState === 'loading'} icon={Download} className="w-8 px-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:after:hidden" aria-label="Download all" title="Download all" />
+            </div>}
+            <Button onClick={addExercise} disabled={isReadOnly || isSaving} icon={Plus} iconClassName="text-accent-ink" aria-label={`Add ${title.toLowerCase()}`}>Add</Button>
           </div>
         </div>
+        <ExerciseSelectionBar total={exercises.length} selected={selectedIndices.size} clipboard={clipboardData} readOnly={isReadOnly} busy={isSaving}
+          onToggleAll={toggleSelectAll} onCopy={handleCopyExercises} onPaste={handlePasteRequest} onDelete={handleBulkDeleteRequest} />
+        {showBulkDeleteConfirm && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3 dark:border-red-800 dark:bg-red-950/50">
+          <span className="text-sm text-red-700 dark:text-red-300">Delete {selectedIndices.size} selected exercises?</span>
+          <div className="flex gap-2"><Button variant="quiet" size="sm" onClick={() => setShowBulkDeleteConfirm(false)}>Cancel</Button><Button variant="danger" size="sm" onClick={handleBulkDeleteConfirm}>Delete</Button></div>
+        </div>}
 
         {/* Paste Confirmation Dialog */}
         {showPasteConfirm && clipboardData && (
-          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-paper border border-line">
             <div className="flex items-center gap-2 min-w-0">
-              <Clipboard className="h-4 w-4 text-teal-700 dark:text-teal-400 flex-shrink-0" />
-              <span className="text-sm text-teal-700 dark:text-teal-300">
+              <Clipboard className="h-4 w-4 text-accent-ink flex-shrink-0" />
+              <span className="text-sm text-foreground">
                 Paste {clipboardData.exercises.length} exercise{clipboardData.exercises.length !== 1 ? 's' : ''}
                 {clipboardData.sourceStudentName ? ` from ${clipboardData.sourceStudentName}` : ''}?
               </span>
@@ -948,7 +960,7 @@ function GroupExerciseModal({
               <Button variant="quiet" size="sm" onClick={() => setShowPasteConfirm(false)}>
                 Cancel
               </Button>
-              <Button size="sm" icon={Clipboard} iconClassName="text-teal-700 dark:text-teal-400" onClick={handlePasteConfirm}>
+              <Button size="sm" icon={Clipboard} iconClassName="text-accent-ink" onClick={handlePasteConfirm}>
                 Paste
               </Button>
             </div>
@@ -958,23 +970,23 @@ function GroupExerciseModal({
         {/* Exercises List */}
         {exercises.length === 0 ? (
           <div className={cn(
-            "text-center py-8 text-sm border-2 border-dashed rounded-lg",
-            isCW
-              ? "text-red-600 dark:text-red-400 border-red-200 dark:border-red-800"
-              : "text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800"
+            "text-center py-8 text-sm border border-dashed border-line rounded-lg text-ink-subtle"
           )}>
-            Click &quot;Add {title.toLowerCase()}&quot; to add exercises for all selected sessions.
+            <p>No exercises in this draft yet.</p>
+            {!isReadOnly && <Button className="mt-3" icon={Plus} onClick={addExercise}>Add exercise</Button>}
           </div>
         ) : (<>
           <Reorder.Group
             axis="y"
             values={exercises.map(ex => ex.clientId)}
             onReorder={(newOrder) => {
+              if (isReadOnly || isSaving) return;
               const reordered = newOrder.map(id => exercises.find(ex => ex.clientId === id)!);
               setExercises(reordered);
               setIsDirty(true);
+              setSelectedIndices(new Set());
             }}
-            className="space-y-3"
+            className="space-y-3 rounded-lg bg-paper p-2 sm:p-3"
           >
             {exercises.map((exercise, index) => (
               <ReorderableItem key={exercise.clientId} value={exercise.clientId}>
@@ -984,33 +996,35 @@ function GroupExerciseModal({
                 onDragLeave={handleDragLeave}
                 onDrop={(e) => handleDrop(e, index)}
                 className={cn(
-                  "p-3 rounded-lg border transition-all select-none",
-                  isCW
-                    ? "bg-red-50 dark:bg-red-900/10 border-red-200 dark:border-red-800"
-                    : "bg-blue-50 dark:bg-blue-900/10 border-blue-200 dark:border-blue-800",
-                  focusedRowIndex === index && "ring-2 ring-amber-400/70 ring-offset-1",
-                  isDraggingOver === index && "ring-2 ring-amber-400 bg-amber-50/50 dark:bg-amber-900/30"
+                  "p-3 rounded-lg border border-line bg-raised transition-colors",
+                  selectedIndices.has(index) && "ring-1 ring-primary border-primary",
+                  isDraggingOver === index && "ring-2 ring-primary border-dashed bg-wash"
                 )}
               >
                 <div className="space-y-2">
                   {/* Row 1: Drag handle, PDF path, action buttons, delete */}
-                  <div className="flex items-center gap-2">
+                  <div className={styles.sourceRow}>
+                    <div className="flex items-center gap-1 shrink-0">
                     {/* Drag handle for reordering */}
-                    <div
+                    {!isReadOnly && <div
                       className="flex-shrink-0 cursor-grab active:cursor-grabbing touch-none p-0.5"
-                      onPointerDown={(e) => dragControls.start(e)}
+                      onPointerDown={(e) => { if (!isSaving) dragControls.start(e); }}
                     >
                       <GripVertical className="h-4 w-4 text-gray-500 dark:text-gray-400" />
-                    </div>
+                    </div>}
 
+                    <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" aria-label="Select exercise" checked={selectedIndices.has(index)} disabled={isSaving}
+                      onChange={() => setSelectedIndices(previous => { const next = new Set(previous); if (next.has(index)) next.delete(index); else next.add(index); return next; })} />
+                    </div>
                     {/* Resource input (PDF path or URL) */}
-                    <div className="relative flex-1 min-w-0">
+                    <div className={cn(styles.source, "relative min-w-0")}>
                       {exercise.url && (
                         <YouTubeThumbnail url={exercise.url} className="absolute left-2 top-[8px]" fallbackIcon={<Globe className="absolute left-2 top-[8px] h-3.5 w-3.5 text-blue-600 dark:text-blue-400 pointer-events-none" />} />
                       )}
-                      <input
+                      <ExerciseSourceField
                         ref={index === exercises.length - 1 ? newExerciseInputRef : undefined}
                         type="text"
+                        readOnly={isReadOnly || isSaving}
                         value={exercise.url || exercise.pdf_name}
                         onChange={(e) => {
                           const val = e.target.value;
@@ -1023,6 +1037,7 @@ function GroupExerciseModal({
                         }}
                         onPaste={(e) => handlePasteConvert(e, index)}
                         onFocus={() => setFocusedRowIndex(index)}
+                        onActivate={() => setFocusedRowIndex(index)}
                         placeholder={isDraggingOver === index ? "Drop PDF here to search..." : "PDF path or URL (drag & drop supported)"}
                         className={cn(
                           inputClass,
@@ -1037,7 +1052,8 @@ function GroupExerciseModal({
                           value={exercise.url_title}
                           onChange={(e) => { updateExercise(index, "url_title", e.target.value); setIsDirty(true); }}
                           placeholder="Title (auto-fetched or type manually)"
-                          className="text-[11px] text-blue-600 dark:text-blue-400 pl-7 mt-0.5 w-full bg-transparent border-none outline-none placeholder:text-gray-400 dark:placeholder:text-gray-600"
+                          aria-label="Link title"
+                          className={cn(inputClass, "mt-1 text-xs")}
                         />
                       )}
                     </div>
@@ -1120,6 +1136,10 @@ function GroupExerciseModal({
                         index={index}
                         radioNamePrefix="bulk-exercise"
                         pdfName={exercise.pdf_name}
+                        exercisePageMode={exercise.page_mode}
+                        exercisePageStart={exercise.page_start}
+                        exercisePageEnd={exercise.page_end}
+                        exerciseComplexPages={exercise.complex_pages}
                         answerPdfName={exercise.answer_pdf_name}
                         answerPageMode={exercise.answer_page_mode}
                         answerPageStart={exercise.answer_page_start}
@@ -1130,6 +1150,13 @@ function GroupExerciseModal({
                         onFocus={() => setFocusedRowIndex(index)}
                         inputClass={inputClass}
                         canBrowseFiles={canBrowseFiles}
+                        autoSearch={isOpen && !(isReadOnly || isSaving)}
+                        readOnly={isReadOnly || isSaving}
+                        onAnswerFound={(source, answerPath) => {
+                          if (isReadOnly || isSaving) return;
+                          setExercises(prev => fillExerciseAnswer(prev, exercise.clientId, source, answerPath));
+                          setIsDirty(true);
+                        }}
                       />
                     </div>
                   </div>
@@ -1144,12 +1171,8 @@ function GroupExerciseModal({
           <button
             type="button"
             onClick={addExercise}
-            className={cn(
-              "w-full flex items-center justify-center gap-1.5 py-2 text-sm rounded-lg border-2 border-dashed transition-colors",
-              isCW
-                ? "text-red-600 dark:text-red-400 border-red-200 dark:border-red-800 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-600 dark:hover:text-red-400"
-                : "text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:text-blue-600 dark:hover:text-blue-400"
-            )}
+            disabled={isReadOnly || isSaving}
+            className="w-full flex items-center justify-center gap-1.5 py-2 text-sm rounded border border-dashed border-line text-accent-ink hover:bg-tint transition-colors"
           >
             <Plus className="h-4 w-4" />
             Add {title.toLowerCase()}

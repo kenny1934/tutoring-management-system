@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useCallback, useRef, type LucideIcon } from "react";
-import { Search, ChevronDown, ChevronRight, ExternalLink, Download, FolderOpen, X, Loader2, XCircle } from "lucide-react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { Search, ChevronDown, ChevronRight, ExternalLink, Download, FolderOpen, X, Loader2, XCircle, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { searchAnswerFile, openAnswerFileWithFallback, downloadAnswerFileWithFallback } from "@/lib/answer-file-utils";
+import { openAnswerFileWithFallback, downloadAnswerFileWithFallback } from "@/lib/answer-file-utils";
 import { convertToAliasPath } from "@/lib/file-system";
 import { getDisplayName } from "@/lib/exercise-utils";
+import { useExerciseAnswerSearch } from "./useExerciseAnswerSearch";
+import { ExerciseSourceField } from "./ExerciseSourceField";
 import { ExercisePageRangeInput } from "./ExercisePageRangeInput";
 import { IconButton, buttonClasses } from "@/components/controls";
 import { useToast } from "@/contexts/ToastContext";
@@ -33,7 +35,7 @@ interface ExerciseAnswerSectionProps {
   answerComplexPages: string;
 
   // Callbacks
-  onAnswerChange: (field: string, value: string) => void;
+  onAnswerChange: (field: "answer_pdf_name" | "answer_page_mode" | "answer_page_start" | "answer_page_end" | "answer_complex_pages", value: string) => void;
   onBrowseAnswer?: () => void;
   onFocus?: () => void;
 
@@ -42,9 +44,11 @@ interface ExerciseAnswerSectionProps {
 
   // Feature flags
   canBrowseFiles: boolean;
+  autoSearch?: boolean;
+  readOnly?: boolean;
+  onAnswerFound?: (source: string, answerPath: string) => void;
 }
 
-type SearchState = 'idle' | 'searching' | 'found' | 'not_found';
 type ActionState = 'idle' | 'loading' | 'error';
 
 /** Shared button for answer open/download actions with loading/error states */
@@ -108,14 +112,34 @@ export function ExerciseAnswerSection({
   onFocus,
   inputClass = "",
   canBrowseFiles,
+  autoSearch = false,
+  readOnly = false,
+  onAnswerFound,
 }: ExerciseAnswerSectionProps) {
   const [expanded, setExpanded] = useState(false);
-  const [searchState, setSearchState] = useState<SearchState>('idle');
   const [openState, setOpenState] = useState<ActionState>('idle');
   const [downloadState, setDownloadState] = useState<ActionState>('idle');
   const [actionMessage, setActionMessage] = useState<string | undefined>();
   const busyRef = useRef(false);
+  const automaticAnswer = useRef<{ source: string; path: string; pages: string[] | null } | null>(null);
   const { showToast } = useToast();
+
+  useEffect(() => {
+    const previous = automaticAnswer.current;
+    if (!previous || readOnly) return;
+    if (answerPdfName && answerPdfName !== previous.path) { automaticAnswer.current = null; return; }
+    if (previous.source === pdfName) return;
+    automaticAnswer.current = null;
+    if (answerPdfName !== previous.path) return;
+    onAnswerChange('answer_pdf_name', '');
+    const pages = [answerPageMode, answerPageStart, answerPageEnd, answerComplexPages];
+    if (previous.pages?.every((value, index) => value === pages[index])) {
+      onAnswerChange('answer_page_mode', 'simple');
+      onAnswerChange('answer_page_start', '');
+      onAnswerChange('answer_page_end', '');
+      onAnswerChange('answer_complex_pages', '');
+    }
+  }, [pdfName, answerPdfName, answerPageMode, answerPageStart, answerPageEnd, answerComplexPages, onAnswerChange, readOnly]);
 
   // Shared helper for open/download actions
   const runAction = useCallback(async (
@@ -154,38 +178,32 @@ export function ExerciseAnswerSection({
     setExpanded(prev => !prev);
   }, []);
 
-  // Search for answer file
-  const handleSearch = useCallback(async () => {
-    if (!pdfName) return;
-
-    setSearchState('searching');
-
-    try {
-      const result = await searchAnswerFile(pdfName);
-      if (result) {
-        setSearchState('found');
-        onAnswerChange('answer_pdf_name', result.path);
-        onAnswerChange('answer_page_mode', exercisePageMode);
-        onAnswerChange('answer_page_start', exercisePageStart);
-        onAnswerChange('answer_page_end', exercisePageEnd);
-        onAnswerChange('answer_complex_pages', exerciseComplexPages);
-        setExpanded(true);
-      } else {
-        setSearchState('not_found');
-        setTimeout(() => {
-          setSearchState(prev => prev === 'not_found' ? 'idle' : prev);
-        }, 2000);
+  const { searchState, search, suppressAuto } = useExerciseAnswerSearch({
+    source: pdfName, answerPath: answerPdfName, autoSearch, readOnly,
+    onFound: (answer, manual) => {
+      automaticAnswer.current = manual ? null : {
+        source: pdfName, path: answer.path,
+        pages: answerPageMode === 'custom' || answerPageStart || answerPageEnd || answerComplexPages
+          ? null : [exercisePageMode, exercisePageStart, exercisePageEnd, exerciseComplexPages],
+      };
+      if (onAnswerFound) onAnswerFound(pdfName, answer.path);
+      else {
+        onAnswerChange('answer_pdf_name', answer.path);
+        if (!answerPageStart && !answerPageEnd && !answerComplexPages) {
+          onAnswerChange('answer_page_mode', exercisePageMode);
+          onAnswerChange('answer_page_start', exercisePageStart);
+          onAnswerChange('answer_page_end', exercisePageEnd);
+          onAnswerChange('answer_complex_pages', exerciseComplexPages);
+        }
       }
-    } catch (err) {
-      setSearchState('not_found');
-      setTimeout(() => {
-        setSearchState(prev => prev === 'not_found' ? 'idle' : prev);
-      }, 2000);
-    }
-  }, [pdfName, exercisePageMode, exercisePageStart, exercisePageEnd, exerciseComplexPages, onAnswerChange]);
+      if (manual) setExpanded(true);
+    },
+  });
 
   // Auto-translate pasted drive letter paths (e.g., V:\... → [Courseware Developer 中學]\...)
   const handleAnswerPaste = useCallback(async (e: React.ClipboardEvent<HTMLInputElement>) => {
+    automaticAnswer.current = null;
+    suppressAuto();
     const pastedText = e.clipboardData.getData('text');
     const driveMatch = pastedText.match(/^["']?([A-Za-z]):[\\\/]/);
     if (!driveMatch) return; // Let default paste happen
@@ -194,22 +212,23 @@ export function ExerciseAnswerSection({
     const cleanPath = pastedText.replace(/^["']|["']$/g, '').replace(/\//g, '\\');
     const convertedPath = await convertToAliasPath(cleanPath);
     onAnswerChange('answer_pdf_name', convertedPath);
-  }, [onAnswerChange]);
+  }, [onAnswerChange, suppressAuto]);
 
   // Clear answer
   const handleClear = useCallback(() => {
+    automaticAnswer.current = null;
+    suppressAuto();
     onAnswerChange('answer_pdf_name', '');
     onAnswerChange('answer_page_mode', 'simple');
     onAnswerChange('answer_page_start', '');
     onAnswerChange('answer_page_end', '');
     onAnswerChange('answer_complex_pages', '');
-    setSearchState('idle');
-  }, [onAnswerChange]);
+  }, [onAnswerChange, suppressAuto]);
 
   const isBusy = openState === 'loading' || downloadState === 'loading';
 
   return (
-    <div className="mt-1 pt-1 border-t border-gray-200 dark:border-gray-700">
+    <div className="mt-1 pt-1 border-t border-line">
       {/* Header row with toggle and action buttons */}
       <div className="flex items-center gap-2">
         <IconButton
@@ -219,7 +238,7 @@ export function ExerciseAnswerSection({
           onClick={toggleExpanded}
           aria-expanded={expanded}
         />
-        <span className="text-xs text-gray-500 dark:text-gray-400">Answer:</span>
+        <span className="text-xs text-ink-subtle">Answers</span>
 
         {answerPdfName ? (
           <>
@@ -237,22 +256,20 @@ export function ExerciseAnswerSection({
         ) : (
           <>
             {/* Answer not set - show "Not set" + Search */}
-            <span className="text-xs text-gray-500 italic">Not set</span>
+            <span className="text-xs text-ink-subtle" role="status">{readOnly ? "Not attached" : searchState === "searching" ? "Finding answer…" : searchState === "not_found" ? "Not found" : searchState === "error" ? "Search unavailable" : "Add"}</span>
             <button
               type="button"
-              onClick={handleSearch}
-              disabled={searchState === 'searching' || !pdfName}
+              onClick={() => { void search(); }}
+              disabled={readOnly || searchState === 'searching' || !pdfName}
               className={cn(
                 buttonClasses({ variant: "secondary", size: "sm" }),
                 "min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 w-7 px-0 shrink-0"
               )}
-              title={!pdfName ? "Set PDF first" : searchState === 'not_found' ? "Answer not found" : "Search for answer file"}
-              aria-label={!pdfName ? "Set PDF first" : searchState === 'not_found' ? "Answer not found" : "Search for answer file"}
+              title={!pdfName ? "Set PDF first" : searchState === 'not_found' ? "No answer found. Search again" : searchState === 'error' ? "Search unavailable. Retry" : "Search for answer file"}
+              aria-label={!pdfName ? "Set PDF first" : searchState === 'not_found' ? "No answer found. Search again" : searchState === 'error' ? "Search unavailable. Retry" : "Search for answer file"}
             >
               {searchState === 'searching' ? (
                 <Loader2 className="h-3.5 w-3.5 text-amber-700 animate-spin" />
-              ) : searchState === 'not_found' ? (
-                <XCircle className="h-3.5 w-3.5 text-red-600" />
               ) : (
                 <Search className="h-3.5 w-3.5 text-ink-subtle" />
               )}
@@ -265,21 +282,23 @@ export function ExerciseAnswerSection({
       {expanded && (
         <div className="pl-5 space-y-1 mt-1">
           {/* Answer path input + buttons */}
-          <div className="flex flex-wrap items-center gap-2">
-            <input
+          <div className="flex flex-wrap items-start gap-2">
+            <ExerciseSourceField
+              label="Answer PDF path"
               type="text"
               value={answerPdfName}
-              onChange={(e) => onAnswerChange('answer_pdf_name', e.target.value)}
+              onChange={(e) => { automaticAnswer.current = null; suppressAuto(); onAnswerChange('answer_pdf_name', e.target.value); }}
+              readOnly={readOnly}
               onPaste={handleAnswerPaste}
               onFocus={onFocus}
               placeholder="Answer PDF path"
-              className={cn(inputClass, "h-7 px-2 text-xs flex-1")}
+              className={cn(inputClass, "h-8 px-2 text-sm")}
             />
             {/* Browse for answer file - right next to path */}
-            {canBrowseFiles && onBrowseAnswer && (
+            {!readOnly && canBrowseFiles && onBrowseAnswer && (
               <button
                 type="button"
-                onClick={onBrowseAnswer}
+                onClick={() => { automaticAnswer.current = null; suppressAuto(); onBrowseAnswer?.(); }}
                 className={cn(
                   buttonClasses({ variant: "secondary", size: "sm" }),
                   "min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 w-7 px-0 shrink-0"
@@ -297,7 +316,7 @@ export function ExerciseAnswerSection({
               </>
             )}
             {/* Clear answer */}
-            {answerPdfName && (
+            {!readOnly && answerPdfName && (
               <IconButton
                 label="Clear answer"
                 icon={X}

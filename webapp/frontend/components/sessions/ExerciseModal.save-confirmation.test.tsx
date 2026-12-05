@@ -138,12 +138,12 @@ it('adds a material draft once without replacing existing classwork or saving be
   const current = { ...session, exercises: [{ id: 9, session_id: 100, exercise_type: 'CW', pdf_name: '[Center]\\existing.pdf' }] } as Session;
   const draft = { pdf_name: '[MSA Staff]\\scan\\new.pdf', pages: '1-2,4' };
   const view = render(<ConfirmProvider><ExerciseModal session={current} exerciseType="CW" isOpen onClose={mocks.close} initialExercise={draft} /></ConfirmProvider>);
-  expect(screen.getByDisplayValue('[Center]\\existing.pdf')).toBeInTheDocument();
-  expect(screen.getByDisplayValue(draft.pdf_name)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Edit existing.pdf' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Edit new.pdf' })).toBeInTheDocument();
   expect(screen.getByDisplayValue('1-2,4')).toBeInTheDocument();
   expect(mocks.save).not.toHaveBeenCalled();
   view.rerender(<ConfirmProvider><ExerciseModal session={{ ...current }} exerciseType="CW" isOpen onClose={mocks.close} initialExercise={{ ...draft }} /></ConfirmProvider>);
-  expect(screen.getAllByDisplayValue(draft.pdf_name)).toHaveLength(1);
+  expect(screen.getAllByRole('button', { name: 'Edit new.pdf' })).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalled());
   const sent = mocks.save.mock.calls[0][2];
@@ -151,3 +151,28 @@ it('adds a material draft once without replacing existing classwork or saving be
   expect(sent[0].pdf_name).toBe('[Center]\\existing.pdf');
   expect(sent[1]).toMatchObject({ pdf_name: draft.pdf_name, remarks: 'Pages: 1-2,4' });
 });
+
+describe("saving filename summaries", () => {
+  it.each(["CW", "HW"] as const)("preserves the full %s source, pages and answers", async (exerciseType) => {
+    mocks.auth.mockReturnValue({ user: { id: 2 }, effectiveRole: "Tutor", isReadOnly: false, impersonatedTutor: null });
+    const path = String.raw`[Courseware]\Secondary\F2\Algebra\Practice worksheet.pdf`;
+    const answer = String.raw`[Courseware]\Secondary\F2\Answers\Practice answers.pdf`;
+    const populated = { ...session, exercises: [{
+      id: 7, exercise_type: exerciseType, pdf_name: path,
+      page_start: 4, page_end: 6, remarks: "Independent practice",
+      answer_pdf_name: answer, answer_page_start: 12, answer_page_end: 13,
+    }] } as Session;
+    render(<ConfirmProvider><ExerciseModal session={populated} exerciseType={exerciseType} isOpen onClose={mocks.close} /></ConfirmProvider>);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit Practice worksheet.pdf" })).toBeVisible());
+    fireEvent.click(screen.getByRole("button", { name: "Show full path" }));
+    expect(screen.getByText(path)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(100, exerciseType, [expect.objectContaining({
+      id: 7, pdf_name: path, page_start: 4, page_end: 6,
+      remarks: "Independent practice", answer_pdf_name: answer,
+      answer_page_start: 12, answer_page_end: 13,
+    })]));
+  });
+});
+
+vi.mock("@/lib/answer-file-utils", () => ({ searchAnswerFile: vi.fn(async () => null), openAnswerFileWithFallback: vi.fn(), downloadAnswerFileWithFallback: vi.fn() }));

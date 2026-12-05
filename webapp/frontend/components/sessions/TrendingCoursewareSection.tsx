@@ -2,7 +2,8 @@
 
 import { useCallback, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronRight, ChevronUp, ExternalLink, Eye, Flame, Info, Loader2, TrendingUp, User } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, ExternalLink, Eye, Flame, Info, Loader2, TrendingUp, User } from "lucide-react";
+import { useExerciseAddFeedback } from "./useExerciseAddFeedback";
 import { cn } from "@/lib/utils";
 import { IconButton } from "@/components/controls";
 import type { CoursewarePopularity } from "@/types";
@@ -36,6 +37,7 @@ export function TrendingCoursewareSection({
   location,
   onAdd,
 }: TrendingCoursewareSectionProps) {
+  const { add, added, announcement } = useExerciseAddFeedback(onAdd);
   const [trendingExpanded, setTrendingExpanded] = useState(false);
   const [trendingPreviewDoc, setTrendingPreviewDoc] = useState<{ path: string; title: string } | null>(null);
   const [detailItem, setDetailItem] = useState<CoursewarePopularity | null>(null);
@@ -65,10 +67,11 @@ export function TrendingCoursewareSection({
 
   return (
     <>
+      <span className="sr-only" role="status">{announcement}</span>
       {/* Trending Section - Loading Skeleton */}
       {trendingLoading && (
         <div className="border border-line rounded-lg overflow-hidden">
-          <div className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-orange-50 to-white dark:from-orange-900/20 dark:to-[#29241e]">
+          <div className="flex items-center gap-2 px-3 py-2 bg-paper">
             <div className="h-3.5 w-3.5 bg-gray-200 dark:bg-gray-700 rounded animate-pulse" />
             <div className="h-3 w-24 bg-gray-200 dark:bg-gray-700 rounded animate-pulse" />
             <div className="h-3 w-16 bg-gray-200 dark:bg-gray-700 rounded animate-pulse" />
@@ -85,11 +88,11 @@ export function TrendingCoursewareSection({
             onClick={() => setTrendingExpanded(!trendingExpanded)}
             className={cn(
               "w-full flex items-center gap-2 px-3 py-2 text-left transition-colors",
-              "bg-gradient-to-r from-orange-50 to-white dark:from-orange-900/20 dark:to-[#29241e]",
-              "hover:from-orange-100 hover:to-white dark:hover:from-orange-900/30 dark:hover:to-[#29241e]"
+              "bg-paper",
+              "hover:bg-tint"
             )}
           >
-            <TrendingUp className="h-3.5 w-3.5 text-orange-700" />
+            <TrendingUp className="h-3.5 w-3.5 text-accent-ink" />
             <span className="text-xs text-gray-600 dark:text-gray-300">
               Trending
               {grade && ` for ${grade}`}
@@ -118,16 +121,19 @@ export function TrendingCoursewareSection({
                         "flex items-center gap-2 px-3 py-1.5 text-sm cursor-pointer transition-colors",
                         "hover:bg-amber-50 dark:hover:bg-amber-900/20",
                         "border-b border-line/30",
+                        added.has(firstPath) && "bg-wash",
                         isExpanded && "border-b-0 bg-amber-50/50 dark:bg-amber-900/10"
                       )}
-                      onClick={() => onAdd(firstPath)}
+                      onClick={() => add(firstPath)}
                       title={`Click to add ${item.filename} as new exercise`}
                     >
-                      {index < 3 && <Flame className="h-3 w-3 text-orange-700 shrink-0" />}
-                      {index >= 3 && <div className="w-3" />}
+                      {added.has(firstPath) && <Check className="h-3 w-3 text-green-700 dark:text-green-400 shrink-0" />}
+                      {!added.has(firstPath) && index < 3 && <Flame className="h-3 w-3 text-accent-ink shrink-0" />}
+                      {!added.has(firstPath) && index >= 3 && <div className="w-3" />}
                       <span className="flex-1 truncate text-gray-700 dark:text-gray-300 text-xs">
                         {item.filename}
                       </span>
+                      <span className="w-10 text-[11px] text-green-700 dark:text-green-400 shrink-0" aria-hidden="true">{added.has(firstPath) ? "Added" : ""}</span>
                       <span className="text-[11px] text-gray-500 dark:text-gray-400 shrink-0 flex items-center gap-1">
                         {item.assignment_count}×
                         <User className="h-2.5 w-2.5" />

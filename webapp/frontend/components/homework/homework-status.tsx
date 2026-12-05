@@ -33,7 +33,7 @@ export const HOMEWORK_STATES: Array<{
     icon: Circle,
     label: "Not checked",
     longLabel: "Not checked",
-    activeClass: "bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200",
+    activeClass: "bg-tint text-foreground ring-1 ring-line-strong",
     glyphClass: "text-gray-300 dark:text-gray-400",
     barClass: "bg-gray-300 dark:bg-gray-600",
   },

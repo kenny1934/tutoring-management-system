@@ -1,9 +1,8 @@
 "use client";
 
-import { useState, useRef, useEffect, type ReactNode } from "react";
-import { Search, FolderOpen, ExternalLink, Printer, Loader2, XCircle, Ellipsis } from "lucide-react";
+import { type ReactNode } from "react";
+import { Search, FolderOpen, ExternalLink, Printer, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/controls";
-import { cn } from "@/lib/utils";
 
 type FileActionState = { open?: 'loading' | 'error'; print?: 'loading' | 'error'; message?: string };
 
@@ -33,33 +32,11 @@ export function ExerciseActionButtons({
   onOpenFile,
   onPrintFile,
 }: ExerciseActionButtonsProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // Close on outside click or Escape
-  useEffect(() => {
-    if (!menuOpen) return;
-    const handleClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [menuOpen]);
-
   // Build actions array (shared between mobile & desktop)
   const actions: ActionItem[] = [
     {
       label: "Search courseware",
-      icon: <Search className="h-4 w-4 text-amber-700 dark:text-amber-400" />,
+      icon: <Search className="h-4 w-4 text-ink-subtle" />,
       onClick: onPaperlessSearch,
     },
   ];
@@ -98,58 +75,19 @@ export function ExerciseActionButtons({
   }
 
   return (
-    <>
-      {/* Desktop: inline icon buttons (md+) */}
-      <div className="hidden md:contents">
-        {actions.map((action, i) => {
-          const showsMessage = action.disabled && action.label !== "Open PDF" && action.label !== "Print PDF";
-          return (
-            <Button
-              key={i}
-              onClick={action.onClick}
-              disabled={action.disabled}
-              className={cn("shrink-0", !showsMessage && "w-8 px-0")}
-              title={action.label}
-              aria-label={action.label}
-            >
-              {action.icon}
-              {showsMessage && (
-                <span className="text-[11px] text-amber-700 dark:text-amber-400 italic whitespace-nowrap max-w-[140px] truncate">
-                  {action.label}
-                </span>
-              )}
-            </Button>
-          );
-        })}
-      </div>
-
-      {/* Mobile: overflow menu (below md) */}
-      <div ref={menuRef} className="relative md:hidden">
+    <div className="flex flex-wrap items-center gap-1">
+      {actions.map((action) => (
         <Button
-          onClick={() => setMenuOpen(prev => !prev)}
-          className="min-w-[44px] min-h-[44px] px-0 shrink-0"
-          title="Actions"
-          aria-label="Actions menu"
+          key={action.label}
+          onClick={action.onClick}
+          disabled={action.disabled}
+          className="w-8 shrink-0 px-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:after:hidden"
+          title={action.label}
+          aria-label={action.label}
         >
-          <Ellipsis className="h-4 w-4 text-ink-subtle" />
+          {action.icon}
         </Button>
-        {menuOpen && (
-          <div className="absolute right-0 top-full mt-1 z-50 min-w-[160px] rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-lg py-1">
-            {actions.map((action, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => { action.onClick(); setMenuOpen(false); }}
-                disabled={action.disabled}
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors disabled:opacity-50"
-              >
-                {action.icon}
-                {action.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    </>
+      ))}
+    </div>
   );
 }
