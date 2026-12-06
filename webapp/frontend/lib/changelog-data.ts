@@ -15,6 +15,17 @@ const changelogData = [
           },
           {
             "description": "**Exercise controls on mobile**: Browse resources alongside consistently sized buttons. Delete confirmations open beside the selected row with a dimmed background and clear cancel and delete choices."
+          },
+          {
+            "description": "**AutoPay reminders**: See unfinished bank runs at the top of AutoPay, including earlier months, and open each run at its next step."
+          }
+        ]
+      },
+      {
+        "title": "Bug Fixes",
+        "items": [
+          {
+            "description": "**AutoPay bank results**: Mark a saved file as uploaded even if payments have changed since download. Import bank results, record eligible payments and see matching payments that were already recorded."
           }
         ]
       }

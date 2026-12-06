@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from auth.dependencies import require_admin_write
 from database import get_db
@@ -62,14 +62,16 @@ def persist(db, user, action):
 
 @router.get('/billing/autopay/runs', response_model=RunList)
 def list_runs(collection_month: str | None = Query(default=None, pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
-              branch: BankBranch | None = None, _user: Tutor = Depends(require_admin_write),
+              branch: BankBranch | None = None, unfinished: bool = False, _user: Tutor = Depends(require_admin_write),
               db: Session = Depends(get_db)):
-    month = _month(collection_month) if collection_month else None
     if not bank_runs.storage_enabled():
         return RunList(storage_available=False, writes_available=False, runs=[])
-    query = db.query(BankRun)
-    if month: query = query.filter(BankRun.collection_month == month)
+    query = db.query(BankRun).options(defer(BankRun.workbook), defer(BankRun.payment_evidence))
+    if collection_month:
+        query = query.filter(BankRun.collection_month == collection_month)
     if branch: query = query.filter(BankRun.branch == branch)
+    if unfinished:
+        query = query.filter(BankRun.status.in_(['prepared', 'submitted', 'needs_attention']))
     rows = query.order_by(BankRun.created_at.desc(), BankRun.id).limit(200).all()
     return translated(lambda: RunList(storage_available=True, writes_available=bank_runs.writes_enabled(),
                                       runs=[bank_runs.summary(row) for row in rows]))
@@ -86,8 +88,7 @@ def prepare_run(data: RunCreate, user: Tutor = Depends(require_admin_write), db:
 @router.get('/billing/autopay/runs/{run_id}', response_model=RunDetail)
 def read_run(run_id: UUID, _user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
     require_storage()
-    return translated(lambda: bank_runs.detail(db, bank_runs.find_run(db, run_id), as_of=today(),
-                                               holidays=holiday_dates(db), policy=POLICY))
+    return translated(lambda: bank_runs.detail(db, bank_runs.find_run(db, run_id), as_of=today(), policy=POLICY))
 
 
 @router.get('/billing/autopay/runs/{run_id}/file')
@@ -107,14 +108,14 @@ def read_run_file(run_id: UUID, _user: Tutor = Depends(require_admin_write), db:
 def submit_run(run_id: UUID, data: RunSubmit, user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
     require_writes()
     return persist(db, user, lambda actor: bank_runs.change_run(db, str(run_id), data, actor, kind='submitted',
-        as_of=today(), holidays=holiday_dates(db), policy=POLICY))
+        as_of=today(), policy=POLICY))
 
 
 @router.post('/billing/autopay/runs/{run_id}/discard', response_model=RunDetail)
 def discard_run(run_id: UUID, data: RunDiscard, user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
     require_writes()
     return persist(db, user, lambda actor: bank_runs.change_run(db, str(run_id), data, actor, kind='discarded',
-        as_of=today(), holidays=holiday_dates(db), policy=POLICY))
+        as_of=today(), policy=POLICY))
 
 
 @router.post('/billing/autopay/runs/{run_id}/results', response_model=ResultReview)

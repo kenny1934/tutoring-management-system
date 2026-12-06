@@ -80,7 +80,7 @@ def test_submitted_follow_up_preserves_changed_preference_and_source_problems(ru
 
 
 @pytest.mark.parametrize('change', ['version', 'school_id', 'profile_branch'])
-def test_stale_prepared_file_is_attention_without_changing_raw_readiness(run_env, change):
+def test_stale_prepared_file_needs_attention_but_upload_can_be_recorded(run_env, change):
     client, db, _, payment = run_env
     saved, _ = prepared(client)
     if change == 'version':
@@ -95,7 +95,7 @@ def test_stale_prepared_file_is_attention_without_changing_raw_readiness(run_env
     assert row['stage'] == 'attention' and row['bank_run']['follow_up'] == 'review'
     assert row['bank_run']['id'] == saved['id']
     detail = client.get(f"/api/billing/autopay/runs/{saved['id']}").json()
-    assert not detail['can_submit']
+    assert detail['can_submit']
 
 
 @pytest.mark.parametrize('corruption', ['missing_operation', 'operation_account', 'applied_key',

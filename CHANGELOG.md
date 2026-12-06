@@ -7,6 +7,11 @@
 * **Playground activities**: Browse and preview interactive maths activities when assigning exercises to one student or a group. Suggestions combine students’ grades and available school curriculum topics, with the remaining activities listed separately. Select several activities at once and open them directly in lesson mode.
 * **Playground in lessons**: Activities follow your light or dark theme and lesson colours, with a focused view and controls to reload or open separately when needed.
 * **Exercise controls on mobile**: Browse resources alongside consistently sized buttons. Delete confirmations open beside the selected row with a dimmed background and clear cancel and delete choices.
+* **AutoPay reminders**: See unfinished bank runs at the top of AutoPay, including earlier months, and open each run at its next step.
+
+### Bug Fixes
+
+* **AutoPay bank results**: Mark a saved file as uploaded even if payments have changed since download. Import bank results, record eligible payments and see matching payments that were already recorded.
 
 ## [2.4.23](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.22...v2.4.23) (2026-12-06)
 

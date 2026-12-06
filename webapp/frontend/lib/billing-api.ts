@@ -47,7 +47,7 @@ export const billingAPI = {
     fetchAPI<BillingAutopayExportPreview>('/billing/autopay/export-preview', { method: 'POST', body: JSON.stringify(data), signal }),
   autopayExport: (data: BillingAutopayExportScope & { expected_content_hash: string }, signal?: AbortSignal) =>
     fetchResponse('/billing/autopay/export', { method: 'POST', body: JSON.stringify(data), signal }),
-  bankRuns: (scope: BillingAutopayExportScope, signal?: AbortSignal) =>
+  bankRuns: (scope: Partial<BillingAutopayExportScope> & { unfinished?: boolean }, signal?: AbortSignal) =>
     fetchAPI<BillingBankRunList>(`/billing/autopay/runs?${queryString({ ...scope })}`, { signal }),
   saveBankRun: (data: BillingAutopayExportScope & { expected_content_hash: string; idempotency_key: string }, signal?: AbortSignal) =>
     fetchAPI<BillingBankRunDetail>('/billing/autopay/runs', { method: 'POST', body: JSON.stringify(data), signal }),

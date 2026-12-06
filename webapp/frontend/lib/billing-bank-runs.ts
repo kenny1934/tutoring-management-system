@@ -2,10 +2,10 @@ import type { BillingAutopayExportScope, BillingBankResultReview, BillingBankRun
 import { checkBankExportPreview } from './billing-bank-export';
 import { mutate } from 'swr';
 
-export const bankRunStatus = { prepared: 'Prepared', submitted: 'Uploaded', processed: 'Results recorded', needs_attention: 'Needs attention', discarded: 'Discarded' };
+export const bankRunStatus = { prepared: 'File saved', submitted: 'Uploaded to bank', processed: 'Payments recorded', needs_attention: 'Needs attention', discarded: 'Discarded' };
 
 export function refreshAutopayViews() {
-  void mutate(key => Array.isArray(key) && ['billing-autopay', 'billing-renewal-queue', 'renewal-queue-counts'].includes(key[0]));
+  void mutate(key => Array.isArray(key) && ['billing-autopay', 'billing-unfinished-bank-runs', 'billing-renewal-queue', 'renewal-queue-counts'].includes(key[0]));
 }
 
 export function checkBankRun(run: BillingBankRunDetail, id: string | null, scope: BillingAutopayExportScope) {

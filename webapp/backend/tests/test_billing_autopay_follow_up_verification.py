@@ -11,7 +11,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
 from billing.autopay import build_autopay_run
-from billing.bank_run_models import BankResultIdentity, BankRunClaim
+from billing.bank_run_models import BankResultIdentity, BankRun, BankRunClaim
 from billing.models import BillingOperation, BillingPayment, BillingPreference
 from tests.test_billing_autopay_export_verification import bank_records, draft_env, workflow_env, records, preview
 from tests.test_billing_autopay_verification import add_source, move_source, payment, record_paid, run, payment_row
@@ -157,6 +157,22 @@ def test_paid_elsewhere_retains_possible_duplicate_collection_but_settles_reject
     assert result['ready_total'] == 0
     if outcome != 'rejected':
         assert row['bank_run']['follow_up'] == 'review'
+
+
+def test_existing_matching_collection_allows_upload_and_reconciles_without_second_payment(run_env):
+    client, db, _actor, clock = run_env
+    value = payment(client)
+    saved, _ = prepare(client)
+    paid = record_paid(client, value)
+    saved, _ = uploaded(client, saved)
+    clock[0] = date(2026, 11, 22)
+    debit_date = paid['payment_date'].replace('-', '/')
+    reviewed = import_result(client, saved, source(saved, date=debit_date))
+    assert reviewed['recorded_count'] == 1 and not reviewed['can_confirm']
+    result, row = annotated(client, value, saved, 'recorded')
+    assert row['stage'] == 'skipped' and result['ready_total'] == 0
+    assert db.get(BankRun, saved['id']).status == 'processed'
+    assert db.query(BillingOperation).filter_by(kind='paid').count() == 1
 
 
 def test_exact_recorded_result_is_skipped_without_a_second_financial_effect(run_env):

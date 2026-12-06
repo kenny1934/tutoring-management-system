@@ -84,7 +84,7 @@ describe('autopay collection review', () => {
     fireEvent.click(within(details).getByRole('button', { name: 'Bank file & results' }));
     const bank = await screen.findByRole('dialog', { name: 'Bank file & results' });
     expect(screen.queryByRole('dialog', { name: 'Payment' })).not.toBeInTheDocument();
-    expect(within(bank).getByLabelText('Profile branch')).toHaveValue('MSA');
+    expect(within(bank).getByLabelText('Home branch')).toHaveValue('MSA');
     await waitFor(() => expect(mocks.bankRuns).toHaveBeenCalledWith({ collection_month: '2026-11', branch: 'MSA' }, expect.any(AbortSignal)));
     expect(mocks.bankRun).not.toHaveBeenCalled();
   });
@@ -116,6 +116,31 @@ describe('autopay collection review', () => {
     expect(mocks.savePreferences).not.toHaveBeenCalled();
   });
 
+  it('shows unfinished runs across months and branches and opens the exact run', async () => {
+    mocks.autopay.mockResolvedValue(response([], { collection_month: '2026-12' }));
+    mocks.location.mockReturnValue({ selectedLocation: 'MSB', locations: ['MSA', 'MSB'], setSelectedLocation: mocks.setLocation });
+    const saved = { id: 'november', branch: 'MSA', collection_month: '2026-11', payment_count: 21,
+      created_at: '2026-11-28T12:55:00Z', status: 'prepared' };
+    const uploaded = { ...saved, id: 'uploaded', branch: 'MSB', status: 'submitted', submitted_at: '2026-11-29T10:00:00Z' };
+    mocks.bankRuns.mockImplementation(async scope => ({ storage_available: true, writes_available: true,
+      runs: scope.unfinished ? [saved, uploaded, { ...uploaded, id: 'review', latest_import_id: 'report' },
+        { ...uploaded, id: 'check', status: 'needs_attention', latest_import_id: 'check-report' },
+        { ...uploaded, id: 'closed', status: 'processed' }] : [] }));
+
+    show('2026-12');
+    const panel = await screen.findByRole('region', { name: '4 bank runs to finish' });
+    expect(panel.compareDocumentPosition(screen.getByLabelText('Collection month')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(panel).getAllByRole('listitem')).toHaveLength(4);
+    expect(within(panel).getByRole('button', { name: /Import bank results for MSB/ })).toBeVisible();
+    expect(within(panel).getByRole('button', { name: /Review and record payments/ })).toBeVisible();
+    expect(within(panel).getByRole('button', { name: /Check bank results/ })).toBeVisible();
+    fireEvent.click(within(panel).getByRole('button', { name: /Mark as uploaded for MSA.*Nov 2026/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Bank file & results' });
+    await waitFor(() => expect(within(dialog).getByText('November 2026')).toBeVisible());
+    expect(within(dialog).getByLabelText('Home branch')).toHaveValue('MSA');
+    await waitFor(() => expect(mocks.bankRun).toHaveBeenCalledWith('november', expect.any(AbortSignal)));
+  });
+
   it('opens the exact saved run month and profile branch while preserving the familiar Details action', async () => {
     mocks.location.mockReturnValue({ selectedLocation: 'MSB', locations: ['All Locations', 'MSA', 'MSB', 'Various'], setSelectedLocation: mocks.setLocation });
     mocks.autopay.mockResolvedValue(response([row({ stage: 'attention', bank_run: { id: 'earlier-run', branch: 'MSA', collection_month: '2026-11', follow_up: 'awaiting_results', reason: 'Awaiting bank results' } })], { collection_month: '2026-12', ready_total: 0 }));
@@ -123,7 +148,7 @@ describe('autopay collection review', () => {
     expect(within(card).getByRole('button', { name: 'Bank file & results for Synthetic Student' })).toHaveTextContent('Bank file & results');
     expect(within(card).queryByText('Open run')).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Bank file & results for Synthetic Student' })); const dialog = await screen.findByRole('dialog', { name: 'Bank file & results' });
-    await within(dialog).findByText('Synthetic selected run.'); expect(within(dialog).getByLabelText('Profile branch')).toHaveValue('MSA'); expect(within(dialog).getByText('November 2026')).toBeInTheDocument();
+    await within(dialog).findByText('Synthetic selected run.'); expect(within(dialog).getByLabelText('Home branch')).toHaveValue('MSA'); expect(within(dialog).getByText('November 2026')).toBeInTheDocument();
     expect(mocks.bankRuns).toHaveBeenCalledWith({ collection_month: '2026-11', branch: 'MSA' }, expect.any(AbortSignal)); expect(mocks.bankRun).toHaveBeenCalledWith('earlier-run', expect.any(AbortSignal)); expect(mocks.autopay.mock.calls[0][0].location).toBe('MSB');
   });
 
@@ -131,8 +156,8 @@ describe('autopay collection review', () => {
     ['prepared', 'File saved'],
     ['awaiting_results', 'Awaiting bank results'],
     ['rejected', 'Not collected'],
-    ['review', 'Needs checking'],
-    ['record_payment', 'To record'],
+    ['review', 'Needs review'],
+    ['record_payment', 'Ready to record'],
     ['recorded', 'Recorded'],
   ] as const)('keeps the bank-file-and-results action and current progress visible for %s', async (followUp, label) => {
     mocks.autopay.mockResolvedValue(response([row({ stage: 'attention', bank_run: {
