@@ -1,0 +1,14 @@
+.toolbar { display: contents; }
+.immersive > [role="dialog"] { max-width: min(1440px, calc(100vw - 3rem)); }
+@media (max-width: 1099px), (max-height: 499px) {
+  .immersive { padding: 0; }
+  .immersive > [role="dialog"] {
+    height: 100dvh;
+    max-height: 100dvh;
+    max-width: none;
+    border: 0;
+    border-radius: 0;
+  }
+  .immersive > [role="dialog"] > header,
+  .immersive .toolbar { display: none; }
+}

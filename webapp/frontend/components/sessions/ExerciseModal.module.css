@@ -72,3 +72,41 @@
 @container (max-width: 480px) {
   .source { flex-basis: calc(100% - 4rem); }
 }
+
+/* The veil belongs to one exercise; the confirmation remains in its portal. */
+.exerciseRow {
+  position: relative;
+  isolation: isolate;
+}
+.deleteVeil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--color-raised) 64%, transparent);
+  cursor: pointer;
+}
+.deleteTriggerActive {
+  position: relative;
+  z-index: 2;
+  background: var(--color-paper);
+  color: var(--color-red-600, #dc2626);
+  box-shadow: inset 0 0 0 1px var(--color-line-strong);
+}
+:global(.dark) .deleteTriggerActive { color: var(--color-red-400, #f87171); }
+.deleteVeil,
+.deleteConfirmation {
+  animation: deleteReveal 120ms ease-out both;
+}
+@keyframes deleteReveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .deleteVeil,
+  .deleteConfirmation { animation: none; }
+}

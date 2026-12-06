@@ -70,3 +70,16 @@ it("still removes an ordinary closed sheet and ignores modified clicks", () => {
   expect(window.history.back).toHaveBeenCalledOnce();
   link.remove();
 });
+
+
+it("clears a non-navigating preview entry before the next preview can open", () => {
+  const { rerender } = renderHook(({ open }) => useBackToClose(open, vi.fn(), { settleMs: 0 }), { initialProps: { open: true } });
+  rerender({ open: false });
+  act(() => vi.advanceTimersByTime(0));
+  expect(window.history.back).toHaveBeenCalledOnce();
+  vi.mocked(window.history.back).mockClear();
+  window.history.replaceState({}, "");
+  rerender({ open: true });
+  act(() => vi.advanceTimersByTime(350));
+  expect(window.history.back).not.toHaveBeenCalled();
+});

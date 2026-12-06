@@ -1,9 +1,11 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { toEmbedUrl } from "@/lib/exercise-utils";
+import { playgroundFrameUrl } from "@/lib/playground";
+import { usePlaygroundFrame } from "./usePlaygroundFrame";
+import { isPlaygroundActivityUrl, toEmbedUrl } from "@/lib/exercise-utils";
 
 interface UrlExerciseViewProps {
   /** The exercise's link. */
@@ -25,7 +27,11 @@ interface UrlExerciseViewProps {
  * button to open it in a new tab.
  */
 export function UrlExerciseView({ url, title, isMobile, toolbarStart }: UrlExerciseViewProps) {
+  const [reloadKey, setReloadKey] = useState(0);
+  const isPlayground = isPlaygroundActivityUrl(url);
+  const { frame, send } = usePlaygroundFrame(isPlayground);
   const embedUrl = toEmbedUrl(url);
+  const frameUrl = isPlayground && typeof window !== "undefined" ? playgroundFrameUrl(url, window.location.origin) : embedUrl;
   const isGoogleDoc = url.includes("docs.google.com");
 
   return (
@@ -38,16 +44,19 @@ export function UrlExerciseView({ url, title, isMobile, toolbarStart }: UrlExerc
       {embedUrl ? (
         <>
           <iframe
-            src={embedUrl}
+            key={`${url}:${reloadKey}`}
+            ref={frame}
+            onLoad={send}
+            src={frameUrl || undefined}
             className="w-full border-0 rounded"
             style={{ flex: 1, minHeight: 0 }}
             allow="autoplay; fullscreen"
             allowFullScreen
             title={title}
           />
-          {(isMobile || isGoogleDoc) && (
+          {(isMobile || isGoogleDoc || isPlayground) && (
             <div className="flex items-center justify-center gap-3 py-1.5 text-xs flex-shrink-0">
-              {isMobile && (
+              {(isMobile || isPlayground) && (
                 <a
                   href={url}
                   target="_blank"
@@ -55,8 +64,17 @@ export function UrlExerciseView({ url, title, isMobile, toolbarStart }: UrlExerc
                   className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:underline"
                 >
                   <ExternalLink className="h-3 w-3" />
-                  Open in app
+                  {isPlayground ? "Open Playground" : "Open in app"}
                 </a>
+              )}
+              {isPlayground && (
+                <button
+                  type="button"
+                  onClick={() => setReloadKey(value => value + 1)}
+                  className="text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  Reload activity
+                </button>
               )}
               {isGoogleDoc && (
                 <span className="text-ink-subtle">

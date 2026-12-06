@@ -1,6 +1,9 @@
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { UrlExerciseView } from "./UrlExerciseView";
+
+const theme = vi.hoisted(() => ({ value: "light" }));
+vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: theme.value }) }));
 
 const VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 const DOC = "https://docs.google.com/document/d/abc123/edit";
@@ -39,4 +42,33 @@ describe("UrlExerciseView", () => {
     );
     expect(screen.getByRole("button", { name: "Leave focus mode" })).toBeInTheDocument();
   });
+});
+
+
+describe("Playground sign-in recovery", () => {
+  it.each([false, true])("offers sign-in and reload with mobile=%s", isMobile => {
+    const url = "https://playground.mathconcept.workers.dev/activities/base-ten/";
+    render(<UrlExerciseView url={url} title="Base-ten blocks" isMobile={isMobile} />);
+    const original = screen.getByTitle("Base-ten blocks");
+    expect(new URL(original.getAttribute("src")!).searchParams.get("embed")).toBe("csm");
+    const link = screen.getByRole("link", { name: "Open Playground" });
+    expect(link).toHaveAttribute("href", url);
+    expect(link).toHaveAttribute("target", "_blank");
+    fireEvent.click(screen.getByRole("button", { name: "Reload activity" }));
+    expect(screen.getByTitle("Base-ten blocks")).not.toBe(original);
+    expect(new URL(screen.getByTitle("Base-ten blocks").getAttribute("src")!).pathname).toBe("/activities/base-ten/");
+  });
+});
+
+
+it("updates the embedded theme without replacing the live activity", () => {
+  const url = "https://playground.mathconcept.workers.dev/activities/base-ten/";
+  const { rerender } = render(<UrlExerciseView url={url} title="Blocks" isMobile={false} />);
+  const original = screen.getByTitle("Blocks") as HTMLIFrameElement;
+  const post = vi.spyOn(original.contentWindow!, "postMessage");
+  theme.value = "dark";
+  rerender(<UrlExerciseView url={url} title="Blocks" isMobile={false} />);
+  expect(screen.getByTitle("Blocks")).toBe(original);
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "csm:context", theme: "dark" }), "https://playground.mathconcept.workers.dev");
+  theme.value = "light";
 });

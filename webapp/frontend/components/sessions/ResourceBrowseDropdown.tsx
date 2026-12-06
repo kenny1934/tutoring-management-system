@@ -7,6 +7,14 @@ import { buttonClasses } from "@/components/controls";
 
 const RESOURCES = [
   {
+    name: "MathConcept Playground",
+    url: "https://playground.mathconcept.workers.dev/",
+    color: "#ec0000",
+    embed: true,
+    linkFormat: "playground.mathconcept.workers.dev/activities/.../",
+    hint: "Embeds activity inline",
+  },
+  {
     name: "YouTube",
     url: "https://www.youtube.com",
     color: "#ef4444",
@@ -80,7 +88,7 @@ const RESOURCES = [
   },
 ];
 
-export function ResourceBrowseDropdown() {
+export function ResourceBrowseDropdown({ onPlayground }: { onPlayground?: () => void }) {
   const [open, setOpen] = useState(false);
   const [visible, setVisible] = useState(false); // controls mount/unmount with exit delay
   const [closing, setClosing] = useState(false);
@@ -150,7 +158,7 @@ export function ResourceBrowseDropdown() {
         onClick={toggle}
         aria-expanded={open}
         aria-haspopup="true"
-        className={`${buttonClasses({ variant: "secondary" })} gap-0.5 px-1.5 flex-shrink-0`}
+        className={`${buttonClasses({ variant: "secondary" })} gap-0.5 px-1.5 flex-shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:after:hidden`}
         title="Browse educational resources"
         aria-label="Browse educational resources"
       >
@@ -186,7 +194,14 @@ export function ResourceBrowseDropdown() {
                 href={r.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={doClose}
+                onClick={(event) => {
+                  if (r.name === "MathConcept Playground" && onPlayground) {
+                    event.preventDefault();
+                    btnRef.current?.focus();
+                    onPlayground();
+                  }
+                  doClose();
+                }}
                 className="flex items-center gap-2.5 px-3 py-2 hover:bg-wash transition-colors group"
               >
                 <span
