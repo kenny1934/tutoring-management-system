@@ -25,9 +25,11 @@ export function MaterialWorkControls({ material, scope, canAssign, heading, answ
   const restoreReader = () => { onExpandedChange?.(false); requestAnimationFrame(() => expandButton.current?.focus()); };
   const assignButton = useRef<HTMLButtonElement>(null);
   const [showOriginal, setShowOriginal] = useState(reading.showOriginal), [assigning, setAssigning] = useState(false), [selectingSessions, setSelectingSessions] = useState(false);
-  const [count, setCount] = useState(material.page_count), [range, setRange] = useState(material.page_count === 1 ? '1' : '');
+  const [count, setCount] = useState(material.page_count), [range, setRange] = useState(!onPick && material.page_count === 1 ? '1' : '');
   const [notice, setNotice] = useState('');
   const selected = materialPages(range, count);
+  const wholeFile = !!onPick && !range.trim();
+  const valid = wholeFile || selected !== null;
   const switchView = () => {
     if (!showOriginal) {
       reading.textTop = textScroll.current?.scrollTop ?? 0;
@@ -58,13 +60,13 @@ export function MaterialWorkControls({ material, scope, canAssign, heading, answ
     {notice && <p role="status">{notice}</p>}
     {children}
     </div>
-    {canAssign && assigning && <Modal isOpen title={onPick ? "Add courseware" : "Assign courseware"} size="sm" onClose={closePages} footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={closePages}>Cancel</Button><Button disabled={!selected} loading={selectingSessions} onClick={() => { if (onPick && count) { onPick([{ path: materialAliasPath(material.nas_path), pages: range, pageCount: count, title: material.filename }]); closePages(); } else setSelectingSessions(true); }}>{onPick ? "Add to lesson" : "Choose sessions"}</Button></div>}>
+    {canAssign && assigning && <Modal isOpen title={onPick ? "Add courseware" : "Assign courseware"} size="sm" onClose={closePages} footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={closePages}>Cancel</Button><Button disabled={!valid} loading={selectingSessions} onClick={() => { if (onPick) { onPick([{ path: materialAliasPath(material.nas_path), pages: wholeFile ? '' : range, pageCount: count ?? undefined, title: material.filename }]); closePages(); } else setSelectingSessions(true); }}>{onPick ? "Add to lesson" : "Choose sessions"}</Button></div>}>
       <p className="text-sm font-medium text-ink-heading mb-4 break-words">{material.filename}</p>
       <div className="flex items-end gap-3">
-        <label className="flex-1 text-sm text-ink-heading">Pages<input className="mt-1 w-full rounded border border-line bg-paper px-3 py-2 text-ink-heading" aria-label="Courseware pages" value={range} placeholder="e.g. 1-3, 5" onChange={event => setRange(event.target.value)} /></label>
-        <Button variant="quiet" disabled={!count} onClick={() => setRange(count === 1 ? '1' : `1-${count}`)}>All pages{count ? ` (${count})` : ''}</Button>
+        <label className="flex-1 text-sm text-ink-heading">Pages<input className="mt-1 w-full rounded border border-line bg-paper px-3 py-2 text-ink-heading" aria-label="Courseware pages" value={range} placeholder={onPick ? "All pages" : "e.g. 1-3, 5"} onChange={event => setRange(event.target.value)} /></label>
+        <Button variant="quiet" disabled={!onPick && !count} onClick={() => setRange(onPick ? '' : count === 1 ? '1' : `1-${count}`)}>All pages{count ? ` (${count})` : ''}</Button>
       </div>
-      {range && !selected && <p role="alert">Enter page numbers within this PDF{count ? ` (1–${count})` : ', after checking its page count'}.</p>}
+      {range && !valid && <p role="alert">Enter page numbers within this PDF{count ? ` (1–${count})` : ', after checking its page count'}.</p>}
     </Modal>}
     {selectingSessions && selected && canAssign && <SessionSelectorModal isOpen onReady={calendarReady}
       files={[{ path: materialAliasPath(material.nas_path), pages: range, pageCount: count ?? undefined }]}

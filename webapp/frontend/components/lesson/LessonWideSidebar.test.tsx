@@ -20,7 +20,7 @@ const sessions = ["Chan Tai Man", "Wong Siu Ming"].map((name, i) => ({
 const allEntries = sessions.flatMap((session) => (session.exercises ?? []).map((exercise) => ({
   session, exercise, studentName: session.student_name, studentId: session.school_student_id, grade: "F2", langStream: null,
 }))) as unknown as StudentExerciseEntry[];
-const fileGroups: FileGroup[] = [{ pdfName: PDF, displayName: "Linear equations 3", exerciseType: "CW", entries: allEntries }];
+const fileGroups: FileGroup[] = [{ key: `CW:pdf:${PDF}`, displayName: "Linear equations 3", exerciseType: "CW", entries: allEntries }];
 
 function renderSidebar(
   sidebarMode: "by-student" | "by-file",

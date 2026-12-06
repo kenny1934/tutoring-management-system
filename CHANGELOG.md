@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.4.23](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.22...v2.4.23) (2026-12-06)
+
+### Improvements
+
+* **Lesson navigation**: Use the header arrows to switch students or files, including in focus mode. Returning to a student restores their last-opened exercise. In Files mode, tap the student’s name to choose another copy of the same worksheet when available.
+
+### Bug Fixes
+
+* **Whole PDFs from search**: Leave Pages blank when adding courseware to an exercise to use the whole PDF, including when adding several files.
+
 ## [2.4.22](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.21...v2.4.22) (2026-12-06)
 
 ### Improvements

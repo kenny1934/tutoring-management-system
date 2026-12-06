@@ -103,6 +103,24 @@ it('adds the exact physical page selection to the current lesson without opening
 });
 
 
+it('adds the whole PDF with blank pages even when its page count is unknown', () => {
+  const pick = vi.fn();
+  render(<MaterialWorkControls material={{ ...file, page_count: null }} scope="fixture" canAssign onPick={pick} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Add to lesson' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add courseware' }));
+  const pages = dialog.getByLabelText('Courseware pages');
+  expect(pages).toHaveValue('');
+  fireEvent.change(pages, { target: { value: '1' } });
+  expect(dialog.getByRole('button', { name: 'Add to lesson' })).toBeDisabled();
+  fireEvent.click(dialog.getByRole('button', { name: 'All pages' }));
+  expect(pages).toHaveValue('');
+  fireEvent.click(dialog.getByRole('button', { name: 'Add to lesson' }));
+  expect(pick).toHaveBeenCalledWith([{
+    path: '[Center]\\Year 9\\Fixture.pdf', pages: '', pageCount: undefined, title: 'Fixture.pdf',
+  }]);
+});
+
+
 it('leaves the expanded PDF in place when Escape closes an assignment dialog', async () => {
   const expand = vi.fn();
   render(<MaterialWorkControls material={file} scope="expanded-portal" canAssign expanded onExpandedChange={expand} />);
