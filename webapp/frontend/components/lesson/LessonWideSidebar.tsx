@@ -65,7 +65,6 @@ interface LessonWideSidebarProps {
 }
 
 /** A file's block is the file and its type, because one file can be both classwork and homework. */
-const fileGroupKey = (group: FileGroup) => `${group.exerciseType}:${group.pdfName}`;
 
 /** A copy of the folded blocks with one block folded away or opened. */
 function withFolded<K>(folded: ReadonlySet<K>, key: K, fold: boolean): ReadonlySet<K> {
@@ -606,10 +605,10 @@ export function LessonWideSidebar({
   const blockCount = sidebarMode === "by-student" ? students.length : fileGroups.length;
   const anyOpen = sidebarMode === "by-student"
     ? students.some((s) => !foldedStudents.has(s.id))
-    : fileGroups.some((g) => !foldedFiles.has(fileGroupKey(g)));
+    : fileGroups.some((g) => !foldedFiles.has(g.key));
   const foldAll = () => {
     if (sidebarMode === "by-student") setFoldedStudents(anyOpen ? new Set(students.map((s) => s.id)) : new Set());
-    else setFoldedFiles(anyOpen ? new Set(fileGroups.map(fileGroupKey)) : new Set());
+    else setFoldedFiles(anyOpen ? new Set(fileGroups.map(group => group.key)) : new Set());
   };
 
   // Group file groups by type for by-file view
@@ -832,10 +831,10 @@ export function LessonWideSidebar({
                 <div className="flex flex-col gap-0.5">
                   {cwFileGroups.map((group) => (
                     <FileGroupItem
-                      key={group.pdfName}
+                      key={group.key}
                       group={group}
-                      expanded={!foldedFiles.has(fileGroupKey(group))}
-                      onExpandedChange={(open) => setFoldedFiles((folded) => withFolded(folded, fileGroupKey(group), !open))}
+                      expanded={!foldedFiles.has(group.key)}
+                      onExpandedChange={(open) => setFoldedFiles((folded) => withFolded(folded, group.key, !open))}
                       selectedEntry={selectedEntry}
                       onEntrySelect={onEntrySelect}
                       hasAnnotations={hasAnnotations}
@@ -859,10 +858,10 @@ export function LessonWideSidebar({
                 <div className="flex flex-col gap-0.5">
                   {hwFileGroups.map((group) => (
                     <FileGroupItem
-                      key={group.pdfName}
+                      key={group.key}
                       group={group}
-                      expanded={!foldedFiles.has(fileGroupKey(group))}
-                      onExpandedChange={(open) => setFoldedFiles((folded) => withFolded(folded, fileGroupKey(group), !open))}
+                      expanded={!foldedFiles.has(group.key)}
+                      onExpandedChange={(open) => setFoldedFiles((folded) => withFolded(folded, group.key, !open))}
                       selectedEntry={selectedEntry}
                       onEntrySelect={onEntrySelect}
                       hasAnnotations={hasAnnotations}

@@ -861,6 +861,38 @@ describe("The one-student view", () => {
 // --- The multi-student view ---
 
 describe("The multi-student view", () => {
+  it("reopens each student's last exercise even when both students have the file on screen", async () => {
+    const { container } = renderSlot();
+    await opened("Linear equations 3");
+    fireEvent.click(container.querySelector('[data-native-lesson-exercise="1002"]')!);
+    await opened("Quadratics 1");
+    fireEvent.click(screen.getByRole("button", { name: "Next student" }));
+    await opened("Stamped for Wong Siu Ming");
+    await opened("Linear equations 3");
+    fireEvent.click(screen.getByRole("button", { name: "Previous student" }));
+    await opened("Stamped for Chan Tai Man");
+    await opened("Quadratics 1");
+  });
+
+  it("steps through files in focus mode and keeps the selected copy's stamp", async () => {
+    renderSlot();
+    await opened("Linear equations 3");
+    fireEvent.click(screen.getByRole("button", { name: "Files" }));
+    await act(async () => { press("f"); });
+    expect(screen.getByText("File 1 of 3")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Student copy" }), { target: { value: "2001" } });
+    await opened("Stamped for Wong Siu Ming");
+    fireEvent.click(screen.getByRole("button", { name: "Previous file" }));
+    await opened("Factorising 2");
+    await opened("Stamped for Wong Siu Ming");
+    fireEvent.click(screen.getByRole("button", { name: "Previous file" }));
+    await opened("Quadratics 1");
+    await opened("Stamped for Chan Tai Man");
+    fireEvent.click(screen.getByRole("button", { name: "Next file" }));
+    await opened("Factorising 2");
+    await opened("Stamped for Chan Tai Man");
+  });
+
   it("keeps an embedded lesson open for unsaved ink and tells its host to close only after the tutor accepts", async () => {
     const prior = window.location.href;
     const parent = { postMessage: vi.fn() } as unknown as Window;

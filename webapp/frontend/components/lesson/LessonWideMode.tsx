@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
-  Calendar, MapPin, Users,
+  Calendar, Files, MapPin, Users,
   LayoutList, Home, MoreHorizontal, Download, Sigma, Printer,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -77,9 +77,9 @@ export interface StudentExerciseEntry {
   langStream: string | null;
 }
 
-/** A file group: one PDF shared by one or more students */
+/** The assignments for one PDF or link within classwork or homework. */
 export interface FileGroup {
-  pdfName: string;
+  key: string;
   displayName: string;
   exerciseType: "CW" | "HW";
   entries: StudentExerciseEntry[];
@@ -118,6 +118,7 @@ interface LessonWideModeProps {
 }
 
 const SHORTCUTS = lessonShortcuts("multi-student");
+const FILE_SHORTCUTS = SHORTCUTS.filter(([key]) => key !== "Tab");
 const NO_UNLISTED_LESSONS: UnlistedLesson[] = [];
 
 export function LessonWideMode(props: LessonWideModeProps) {
@@ -305,16 +306,18 @@ function LessonWideWorkspace({
 
   // --- Computed data structures ---
 
-  // File groups: exercises grouped by pdf_name + exercise_type
+  // Group copies of the same PDF or link within classwork or homework.
   const fileGroups = useMemo<FileGroup[]>(() => {
     const map = new Map<string, FileGroup>();
     for (const entry of allEntries) {
       const type = exerciseKind(entry.exercise);
-      const key = `${type}:${entry.exercise.pdf_name}`;
+      const { pdf_name, url, id } = entry.exercise;
+      const key = pdf_name ? `${type}:pdf:${pdf_name}`
+        : url ? `${type}:link:${url}` : `${type}:exercise:${id}`;
       let group = map.get(key);
       if (!group) {
         group = {
-          pdfName: entry.exercise.pdf_name,
+          key,
           displayName: getExerciseDisplayName(entry.exercise),
           exerciseType: type,
           entries: [],
@@ -520,40 +523,32 @@ function LessonWideWorkspace({
   };
   useEffect(() => connectLessonFrame(() => frameExit.current(), nativeStage.current, () => frameNavigate.current()), []);
 
-  // --- Moving between students ---
-  // Each student remembers the worksheet they were last on, so going back to
-  // them takes one tap and lands where the tutor left off.
-  const lastEntryBySessionRef = useRef<Map<number, StudentExerciseEntry>>(new Map());
-  useEffect(() => {
-    if (selectedEntry && !isPreviewExercise(selectedEntry.exercise)) {
-      lastEntryBySessionRef.current.set(selectedEntry.session.id, selectedEntry);
-    }
-  }, [selectedEntry]);
+  // Each student and file group remember the exercise copy last opened there.
+  const lastEntryBySession = useRef(new Map<number, number>());
+  const lastEntryByFile = useRef(new Map<string, number>());
+  const fileIndex = selectedEntry && !isPreviewExercise(selectedEntry.exercise)
+    ? fileGroups.findIndex(group => group.entries.some(entry => entry.exercise.id === selectedEntry.exercise.id))
+    : -1;
+  const currentFile = fileGroups[fileIndex];
 
-  // The students with something to show, in the order the sidebar lists them.
-  // These are the ones the student strip steps through.
+  useEffect(() => {
+    if (!selectedEntry || isPreviewExercise(selectedEntry.exercise)) return;
+    lastEntryBySession.current.set(selectedEntry.session.id, selectedEntry.exercise.id);
+    if (currentFile) lastEntryByFile.current.set(currentFile.key, selectedEntry.exercise.id);
+  }, [selectedEntry, currentFile]);
+
   const studentsWithWork = useMemo(
     () => students.filter(s => allEntries.some(e => e.session.id === s.id)),
     [students, allEntries]
   );
 
-  /**
-   * The worksheet to open for a student. It's the file the tutor is on now if
-   * that student has it too, so a class working on one sheet can be gone
-   * round in turn. Otherwise it's the worksheet they were last on, and
-   * failing that, their first.
-   */
-  const entryForStudent = (session: Session): StudentExerciseEntry | null => {
-    const theirs = allEntries.filter(e => e.session.id === session.id);
-    if (theirs.length === 0) return null;
-    const current = selectedEntry?.exercise;
-    const sameFile = current?.pdf_name
-      ? theirs.find(e => e.exercise.pdf_name === current.pdf_name && exerciseKind(e.exercise) === exerciseKind(current))
-      : undefined;
-    if (sameFile) return sameFile;
-    const last = lastEntryBySessionRef.current.get(session.id)
-      ?? theirs.find(e => e.exercise.id === resume.last.get(session.id)?.exerciseId);
-    return (last && theirs.find(e => e.exercise.id === last.exercise.id)) || theirs[0];
+  const entryForStudent = (session: Session): StudentExerciseEntry | undefined => {
+    const entries = allEntries.filter(e => e.session.id === session.id);
+    const last = lastEntryBySession.current.get(session.id);
+    const saved = resume.last.get(session.id)?.exerciseId;
+    return entries.find(e => e.exercise.id === last)
+      ?? entries.find(e => e.exercise.id === saved)
+      ?? entries[0];
   };
 
   const openStudent = (session: Session) => {
@@ -561,73 +556,52 @@ function LessonWideWorkspace({
     if (entry) setSelectedEntry(entry);
   };
 
-  // The strip's arrows and Tab step through the students in the order the
-  // pane lists them, going round from the last back to the first. With the
-  // pane grouped by file, that's the students under the worksheet on screen,
-  // so the whole class can be gone round on one sheet. Grouped by student,
-  // it's every student with work, each on the worksheet entryForStudent picks.
-  const fileGroupOnScreen = sidebarMode === "by-file" && selectedEntry
-    ? fileGroups.find(g => g.entries.some(e => e.exercise.id === selectedEntry.exercise.id))
-    : undefined;
-  const stepCount = fileGroupOnScreen ? fileGroupOnScreen.entries.length : studentsWithWork.length;
-  // A preview isn't anyone's, so it has no place in the list, and from a
-  // preview the next arrow goes to the first student.
-  const stepIndex = !selectedEntry || isPreviewExercise(selectedEntry.exercise) ? -1
-    : fileGroupOnScreen ? fileGroupOnScreen.entries.findIndex(e => e.exercise.id === selectedEntry.exercise.id)
-    : studentsWithWork.findIndex(s => s.id === selectedEntry.session.id);
-  const canStep = loopStep(stepIndex, stepCount, 1) !== null;
+  const byFile = sidebarMode === "by-file";
+  const studentIndex = selectedEntry && !isPreviewExercise(selectedEntry.exercise)
+    ? studentsWithWork.findIndex(s => s.id === selectedEntry.session.id)
+    : -1;
+  const stepIndex = byFile ? fileIndex : studentIndex;
+  const stepCount = byFile ? fileGroups.length : studentsWithWork.length;
 
-  const stepEntry = (direction: 1 | -1): StudentExerciseEntry | null => {
-    const i = loopStep(stepIndex, stepCount, direction);
-    if (i === null) return null;
-    return fileGroupOnScreen ? fileGroupOnScreen.entries[i] : entryForStudent(studentsWithWork[i]);
+  const studentStep = (direction: 1 | -1) => {
+    const index = loopStep(studentIndex, studentsWithWork.length, direction);
+    return index === null ? undefined : entryForStudent(studentsWithWork[index]);
   };
 
-  const navigateStudent = (direction: 1 | -1) => {
-    const target = stepEntry(direction);
-    if (target) setSelectedEntry(target);
+  const fileStep = (direction: 1 | -1) => {
+    const index = loopStep(fileIndex, fileGroups.length, direction);
+    if (index === null) return undefined;
+    const group = fileGroups[index];
+    const last = lastEntryByFile.current.get(group.key);
+    const remembered = group.entries.find(entry => entry.exercise.id === last);
+    return (remembered?.session.id === selectedEntry?.session.id ? remembered : undefined)
+      ?? group.entries.find(entry => entry.session.id === selectedEntry?.session.id)
+      ?? remembered
+      ?? group.entries[0];
   };
 
-  // Once a worksheet has loaded, fetch the two a tutor is most likely to open
-  // next: the next one in the list, and the next student's. Switching is what
-  // this view is for, so the first switch shouldn't sit on a loading screen.
-  const nextStudentEntry = stepEntry(1);
+  const previousEntry = (byFile ? fileStep : studentStep)(-1);
+  const nextEntry = (byFile ? fileStep : studentStep)(1);
+  const nextPdfName = nextEntry?.exercise.pdf_name;
   useEffect(() => {
     if (!selectedEntry || !pdfData) return;
-    const index = allEntries.findIndex(
-      e => e.exercise.id === selectedEntry.exercise.id && e.session.id === selectedEntry.session.id
-    );
-    const names = [allEntries[index + 1]?.exercise.pdf_name, nextStudentEntry?.exercise.pdf_name]
+    const index = allEntries.findIndex(e => e.exercise.id === selectedEntry.exercise.id);
+    const names = [nextPdfName, allEntries[index + 1]?.exercise.pdf_name]
       .filter((name): name is string => !!name);
     return prefetchPdfs(pdfCache, PDF_CACHE_SIZE, names);
-  }, [selectedEntry, pdfData, allEntries, nextStudentEntry, pdfCache]);
+  }, [selectedEntry, pdfData, allEntries, nextPdfName, pdfCache]);
 
-  // Navigate between exercises (j/k)
-  const navigateExercise = useCallback((direction: 1 | -1) => {
-    if (!selectedEntry || allEntries.length === 0) return;
-
-    if (sidebarMode === "by-file") {
-      // Navigate between file groups
-      const groupIdx = fileGroups.findIndex(g =>
-        g.pdfName === selectedEntry.exercise.pdf_name &&
-        g.entries.some(e => e.exercise.id === selectedEntry.exercise.id)
-      );
-      const nextGroupIdx = groupIdx + direction;
-      if (nextGroupIdx >= 0 && nextGroupIdx < fileGroups.length) {
-        const nextGroup = fileGroups[nextGroupIdx];
-        setSelectedEntry(nextGroup.entries[0]);
-      }
-    } else {
-      // Navigate linearly through all entries
-      const currentIdx = allEntries.findIndex(
-        e => e.exercise.id === selectedEntry.exercise.id && e.session.id === selectedEntry.session.id
-      );
-      const nextIdx = currentIdx + direction;
-      if (nextIdx >= 0 && nextIdx < allEntries.length) {
-        setSelectedEntry(allEntries[nextIdx]);
-      }
+  const navigateExercise = (direction: 1 | -1) => {
+    if (byFile) {
+      const target = direction === 1 ? nextEntry : previousEntry;
+      if (target) setSelectedEntry(target);
+      return;
     }
-  }, [selectedEntry, allEntries, fileGroups, sidebarMode, setSelectedEntry]);
+    if (!selectedEntry) return;
+    const index = allEntries.findIndex(e => e.exercise.id === selectedEntry.exercise.id);
+    const target = allEntries[index + direction];
+    if (target) setSelectedEntry(target);
+  };
 
   // --- Keys ---
   // The key table is shared with the one-student view, in useLessonKeys. An
@@ -657,9 +631,8 @@ function LessonWideWorkspace({
       toggleFocus: isMobile ? undefined : toggleFocusMode,
       next: () => navigateExercise(1),
       previous: () => navigateExercise(-1),
-      // Tab and Shift+Tab step through the students, like the strip's arrows.
-      nextStudent: canStep ? () => navigateStudent(1) : undefined,
-      previousStudent: canStep ? () => navigateStudent(-1) : undefined,
+      nextStudent: !byFile && nextEntry ? () => setSelectedEntry(nextEntry) : undefined,
+      previousStudent: !byFile && previousEntry ? () => setSelectedEntry(previousEntry) : undefined,
       pen: () => tools.toggleFromKey("pen"),
       eraser: () => tools.toggleFromKey("eraser"),
       lasso: () => tools.toggleFromKey("lasso"),
@@ -746,7 +719,7 @@ function LessonWideWorkspace({
   // go at the start of the worksheet's toolbar, or of the slot's Draft's bar.
   const focusButtons = focusMode && !entryShown && !recordShown ? (
     <>
-      <FocusSidebarButton icon={Users} label="Students" open={hoverSidebar} onOpen={() => setHoverSidebar(true)} />
+      <FocusSidebarButton icon={byFile ? Files : Users} label={byFile ? "Files" : "Students"} open={hoverSidebar} onOpen={() => setHoverSidebar(true)} />
       <LeaveFocusButton onLeave={exitFocusMode} />
     </>
   ) : null;
@@ -823,7 +796,7 @@ function LessonWideWorkspace({
       {!focusMode && renderHeader()}
 
       {/* Shortcut help panel */}
-      <ShortcutHelpPanel open={panels.helpOpen} onClose={panels.closeHelp} rows={SHORTCUTS} />
+      <ShortcutHelpPanel open={panels.helpOpen} onClose={panels.closeHelp} rows={byFile ? FILE_SHORTCUTS : SHORTCUTS} />
 
       {/* Split pane: sidebar + PDF viewer */}
       <div className="flex flex-1 min-h-0">
@@ -839,7 +812,7 @@ function LessonWideWorkspace({
           readingState={preview ? resume : undefined}
           isMobile={isMobile}
           contextRevealed={(focusMode && hoverSidebar) || mobileExerciseListOpen || phoneToolsOpen}
-          // Whose worksheet this is, in large letters, with arrows to the next student.
+          // The worksheet owner and navigation for the current sidebar mode.
           // The slot's own Draft is nobody's, so it has no strip.
           top={recordShown ? (
             <StudentStrip
@@ -848,7 +821,7 @@ function LessonWideWorkspace({
               caption="Not in CSM yet"
               selectedLocation={selectedLocation}
               start={focusMode ? (
-                <FocusSidebarButton icon={Users} label="Students" open={hoverSidebar} onOpen={() => setHoverSidebar(true)} labelClass={stripLabel} />
+                <FocusSidebarButton icon={byFile ? Files : Users} label={byFile ? "Files" : "Students"} open={hoverSidebar} onOpen={() => setHoverSidebar(true)} labelClass={stripLabel} />
               ) : undefined}
               end={focusMode ? <LeaveFocusButton onLeave={exitFocusMode} labelClass={stripLabel} /> : undefined}
             />
@@ -856,11 +829,14 @@ function LessonWideWorkspace({
             <StudentStrip
               entry={entryShown}
               position={stepIndex >= 0 ? { index: stepIndex + 1, total: stepCount } : null}
-              onPrevious={canStep ? () => navigateStudent(-1) : undefined}
-              onNext={canStep ? () => navigateStudent(1) : undefined}
+              navigation={byFile ? "file" : "student"}
+              onPrevious={previousEntry ? () => setSelectedEntry(previousEntry) : undefined}
+              onNext={nextEntry ? () => setSelectedEntry(nextEntry) : undefined}
+              fileCopies={byFile ? currentFile?.entries : undefined}
+              onCopySelect={setSelectedEntry}
               selectedLocation={selectedLocation}
               start={focusMode ? (
-                <FocusSidebarButton icon={Users} label="Students" open={hoverSidebar} onOpen={() => setHoverSidebar(true)} labelClass={stripLabel} />
+                <FocusSidebarButton icon={byFile ? Files : Users} label={byFile ? "Files" : "Students"} open={hoverSidebar} onOpen={() => setHoverSidebar(true)} labelClass={stripLabel} />
               ) : undefined}
               end={focusMode ? <LeaveFocusButton onLeave={exitFocusMode} labelClass={stripLabel} /> : undefined}
             />
