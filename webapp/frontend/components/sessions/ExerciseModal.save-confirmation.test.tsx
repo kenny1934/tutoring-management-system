@@ -16,7 +16,11 @@ vi.mock("@/lib/session-cache", () => ({ updateSessionInCache: mocks.cache }));
 vi.mock("@/lib/file-system", () => ({ isFileSystemAccessSupported: () => false }));
 vi.mock("@/lib/paperless-utils", () => ({ searchPaperlessByPath: vi.fn() }));
 vi.mock("@/components/ui/folder-tree-modal", () => ({ FolderTreeModal: () => null }));
-vi.mock("@/components/ui/paperless-search-modal", () => ({ PaperlessSearchModal: () => null }));
+vi.mock("@/components/ui/paperless-search-modal", () => ({
+  PaperlessSearchModal: ({ isOpen, onMultiSelect, onClose }: {
+    isOpen: boolean; onMultiSelect: (selections: { path: string }[]) => void; onClose: () => void;
+  }) => isOpen && <button onClick={() => { onMultiSelect([{ path: "Whole.pdf" }]); onClose(); }}>Pick whole PDF</button>,
+}));
 vi.mock("@/components/ui/file-search-modal", () => ({ FileSearchModal: () => null }));
 vi.mock("./ExerciseHistoryPanel", () => ({ ExerciseHistoryPanel: () => null }));
 vi.mock("./TrendingCoursewareSection", () => ({ TrendingCoursewareSection: () => null }));
@@ -150,6 +154,21 @@ it('adds a material draft once without replacing existing classwork or saving be
   expect(sent).toHaveLength(2);
   expect(sent[0].pdf_name).toBe('[Center]\\existing.pdf');
   expect(sent[1]).toMatchObject({ pdf_name: draft.pdf_name, remarks: 'Pages: 1-2,4' });
+});
+
+it("clears the old page selection when adding a whole PDF from search", async () => {
+  mocks.auth.mockReturnValue({ user: { id: 2 }, effectiveRole: "Tutor", isReadOnly: false, impersonatedTutor: null });
+  const current = { ...session, exercises: [{
+    id: 7, exercise_type: "CW", pdf_name: "Previous.pdf", remarks: "Pages: 1,3 || For revision",
+  }] } as Session;
+  render(<ConfirmProvider><ExerciseModal session={current} exerciseType="CW" isOpen onClose={mocks.close} /></ConfirmProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Edit Previous.pdf" }));
+  fireEvent.click(screen.getByRole("button", { name: "Search courseware" }));
+  fireEvent.click(screen.getByRole("button", { name: "Pick whole PDF" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(100, "CW", [expect.objectContaining({
+    pdf_name: "Whole.pdf", page_start: null, page_end: null, remarks: "For revision",
+  })]));
 });
 
 describe("saving filename summaries", () => {

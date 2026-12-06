@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CoursewarePicker, coursewarePageSelection } from './CoursewarePicker';
 const files = [
   { path: '[Center]\\First.pdf', pages: '2-4', title: 'First.pdf', pageCount: 4 },
+  { path: '[Center]\\Whole.pdf', pages: '', title: 'Whole.pdf' },
   { path: '[MSA Staff]\\scan\\Second.pdf', pages: '1, 3', title: 'Second.pdf', pageCount: 3 },
 ];
 vi.mock('./CoursewareWorkspace', () => ({ CoursewareWorkspace: ({ onPick, multiple }: { onPick: (selected: typeof files) => void; multiple: boolean }) => <button onClick={() => onPick(multiple ? files : files.slice(0, 1))}>Pick courseware</button> }));
@@ -13,7 +14,8 @@ describe('Courseware picker handoff', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pick courseware' }));
     expect(multi).toHaveBeenCalledWith([
       { path: files[0].path, pageSelection: { pageStart: 2, pageEnd: 4 } },
-      { path: files[1].path, pageSelection: { complexRange: '1, 3' } },
+      { path: files[1].path, pageSelection: undefined },
+      { path: files[2].path, pageSelection: { complexRange: '1, 3' } },
     ]);
     expect(select).not.toHaveBeenCalled(); expect(close).toHaveBeenCalledOnce();
   });

@@ -30,15 +30,15 @@ it('validates each PDF separately and preserves per-file ranges when returning f
 });
 
 
-it('returns separate page ranges to a lesson draft without opening the session calendar', () => {
+it('adds a whole PDF alongside a custom range to a lesson draft without opening the session calendar', () => {
   const pick = vi.fn(), change = vi.fn();
   const material = { file_id: 1, filename: 'First.pdf', nas_path: '[Center]\\First.pdf', page_count: 4 } as MaterialBasketEntry['material'];
-  render(<MaterialBasket entries={[{ material, pages: '1, 3' }, { material: { ...material, file_id: 2, filename: 'Second.pdf', nas_path: '[Center]\\Second.pdf', page_count: 2 }, pages: '1-2' }]} onChange={change} onPick={pick} />);
+  render(<MaterialBasket entries={[{ material, pages: '1, 3' }, { material: { ...material, file_id: 2, filename: 'Second.pdf', nas_path: '[Center]\\Second.pdf', page_count: null }, pages: '' }]} onChange={change} onPick={pick} />);
   fireEvent.click(screen.getByRole('button', { name: 'Review selection' }));
   fireEvent.click(screen.getByRole('button', { name: 'Add to lesson' }));
   expect(pick).toHaveBeenCalledWith([
     { path: '[Center]\\First.pdf', pages: '1, 3', pageCount: 4, title: 'First.pdf' },
-    { path: '[Center]\\Second.pdf', pages: '1-2', pageCount: 2, title: 'Second.pdf' },
+    { path: '[Center]\\Second.pdf', pages: '', pageCount: undefined, title: 'Second.pdf' },
   ]);
   expect(change).toHaveBeenCalledWith([]);
   expect(screen.queryByRole('dialog', { name: 'Shared calendar' })).toBeNull();

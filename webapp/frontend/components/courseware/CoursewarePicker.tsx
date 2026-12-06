@@ -5,8 +5,10 @@ import { CoursewareWorkspace, type CoursewareSelection } from './CoursewareWorks
 import type { PageSelection } from '@/types';
 import styles from './CoursewareWorkspace.module.css';
 
-export function coursewarePageSelection(pages: string): PageSelection {
-  const contiguous = pages.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+export function coursewarePageSelection(pages: string): PageSelection | undefined {
+  const range = pages.trim();
+  if (!range) return undefined;
+  const contiguous = range.match(/^(\d+)(?:\s*-\s*(\d+))?$/);
   return contiguous ? { pageStart: Number(contiguous[1]), pageEnd: Number(contiguous[2] ?? contiguous[1]) } : { complexRange: pages };
 }
 export interface CoursewarePickerProps {

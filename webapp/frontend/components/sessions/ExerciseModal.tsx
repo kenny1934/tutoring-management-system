@@ -770,11 +770,10 @@ export function ExerciseModal({
 
   // Apply page fields from a selection to an exercise row
   const applyPageFields = (index: number, pageFields: ReturnType<typeof getPageFieldsFromSelection>) => {
-    if (!pageFields) return;
-    updateExercise(index, "page_mode", pageFields.page_mode);
-    updateExercise(index, "page_start", pageFields.page_start);
-    updateExercise(index, "page_end", pageFields.page_end);
-    updateExercise(index, "complex_pages", pageFields.complex_pages);
+    updateExercise(index, "page_mode", pageFields?.page_mode ?? "simple");
+    updateExercise(index, "page_start", pageFields?.page_start ?? "");
+    updateExercise(index, "page_end", pageFields?.page_end ?? "");
+    updateExercise(index, "complex_pages", pageFields?.complex_pages ?? "");
   };
 
   // Check if a field has validation error
