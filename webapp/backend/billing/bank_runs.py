@@ -1,5 +1,5 @@
 """Immutable bank-run history and explicit, atomic result reconciliation."""
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal
 import hashlib
@@ -233,10 +233,42 @@ def _paid_key(import_id, payment_id):
     return digest({'bank_import': import_id, 'payment': payment_id})
 
 
-def matches_recorded_collection(payment, saved, debit_date):
-    return (payment.status == 'Paid' and payment.received_method == 'autopay'
-            and payment.payment_date == debit_date
-            and payment.received_amount == Decimal(saved.amount))
+def recorded_payment_operations(db, payment_ids):
+    operations = defaultdict(list)
+    if payment_ids:
+        for operation in db.query(BillingOperation).filter(
+                BillingOperation.payment_id.in_(payment_ids), BillingOperation.kind == 'paid'):
+            operations[operation.payment_id].append(operation)
+    return operations
+
+
+def matches_recorded_collection(payment, saved, debit_date, imported, operations):
+    if (payment.status != 'Paid' or payment.received_method != 'autopay'
+            or payment.payment_date != debit_date
+            or payment.received_amount != Decimal(saved.amount)):
+        return False
+    key = _paid_key(imported.id, payment.id)
+    applications = imported.applied or {}
+    if not isinstance(applications, dict):
+        return False
+    operations = [op for op in operations if op.account_id == payment.account_id]
+    if payment.id in applications:
+        applied = applications[payment.id]
+        return (isinstance(applied, dict) and applied.get('operation_key') == key
+                and applied.get('payment_date') == debit_date.isoformat() and applied.get('amount') == saved.amount
+                and isinstance(applied.get('version'), int)
+                and saved.payment_version < applied['version'] <= payment.version
+                and any(op.idempotency_key == key for op in operations))
+    if any(op.idempotency_key == key for op in operations):
+        return False  # An import's own audit evidence cannot fall back to an independent match.
+    return any(
+        isinstance(op.result, dict) and op.result.get('id') == payment.id
+        and op.result.get('status') == 'Paid' and op.result.get('received_method') == 'autopay'
+        and op.result.get('payment_date') == debit_date.isoformat()
+        and isinstance(op.result.get('version'), int)
+        and saved.payment_version < op.result['version'] <= payment.version
+        for op in operations
+    )
 
 
 def review_result(db, run, imported, *, as_of, policy=POLICY):
@@ -288,10 +320,7 @@ def review_result(db, run, imported, *, as_of, policy=POLICY):
         BillingAccount.id.in_({p.account_id for p in payments.values()})).all())
     lines, claims, sessions = _payment_evidence(db, payment_ids)
     owners = claimed_payments(db, payment_ids)
-    applications = imported.applied or {}
-    operations = {op.idempotency_key: op for op in db.query(BillingOperation).filter(
-        BillingOperation.payment_id.in_(payment_ids), BillingOperation.kind == 'paid',
-        BillingOperation.idempotency_key.in_([_paid_key(imported.id, pid) for pid in applications])).all()} if applications else {}
+    operations = recorded_payment_operations(db, [p.id for p in payments.values() if p.status == 'Paid'])
     rows = []
     for raw in actual_rows:
         saved = saved_by_contract.get(raw.get('contract_no'))
@@ -320,12 +349,10 @@ def review_result(db, run, imported, *, as_of, policy=POLICY):
                              preloaded_claims=claims[payment.id], preloaded_sessions=sessions[payment.id]))
             except BAD_EVIDENCE:
                 valid = False
-            recorded = applications.get(payment.id)
-            op = operations.get(_paid_key(imported.id, payment.id))
             if (valid and not issues and outcome == 'collected'
-                    and matches_recorded_collection(payment, saved, debit_date)):
+                    and matches_recorded_collection(payment, saved, debit_date, imported, operations[payment.id])):
                 row.record_status = 'recorded'
-                row.reason = ('Payment already recorded from this bank result' if recorded and op
+                row.reason = ('Payment already recorded from this bank result' if payment.id in (imported.applied or {})
                               else 'Bank result matches an existing Autopay payment')
             elif payment.status == 'Paid' and outcome == 'collected':
                 row.reason = 'Payment is already marked paid. Check it against the bank result'

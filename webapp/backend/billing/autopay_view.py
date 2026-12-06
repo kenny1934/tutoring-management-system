@@ -13,7 +13,7 @@ from .bank_export import bank_amount
 from .bank_export_schemas import BankExportPreview
 from .bank_results import REJECTIONS, _issues as report_issues, _row as normalise_result_row
 from .bank_run_models import BankResultIdentity, BankRun, BankRunClaim, BankRunImport
-from .bank_runs import matches_recorded_collection, storage_enabled
+from .bank_runs import matches_recorded_collection, recorded_payment_operations, storage_enabled
 from .calculator import BillingPolicy
 from .drafts import digest
 from .models import BillingAccount, BillingPayment
@@ -128,6 +128,10 @@ def apply_bank_run_follow_up(db, rows, *, as_of, policy=BillingPolicy()):
         BankResultIdentity.bank_identity_hash.in_(identity_hashes)).all()} if identity_hashes else {}
     payments = {p.id: (p, sid) for p, sid in db.query(BillingPayment, BillingAccount.student_id).join(
         BillingAccount, BillingAccount.id == BillingPayment.account_id).filter(BillingPayment.id.in_(by_payment)).all()}
+    operations = recorded_payment_operations(db, [
+        pid for pid, (payment, _) in payments.items()
+        if payment.status == 'Paid' and by_payment[pid].latest_import_id in imports
+    ])
     evidence = {}
     for run in by_run.values():
         frozen = _saved_export(run)
@@ -178,7 +182,8 @@ def apply_bank_run_follow_up(db, rows, *, as_of, policy=BillingPolicy()):
             _annotate(row, run, 'review', 'Review the changed payment', attention=True, import_id=import_id)
             continue
         payment = current[0]
-        if outcome == 'collected' and matches_recorded_collection(payment, saved, debit_date):
+        if outcome == 'collected' and matches_recorded_collection(
+                payment, saved, debit_date, imported, operations[payment.id]):
             _annotate(row, run, 'recorded', 'Payment recorded', import_id=import_id)
         elif payment.status == 'Paid' and outcome == 'rejected':
             # Rejection is historical once an independent payment settled debt.
