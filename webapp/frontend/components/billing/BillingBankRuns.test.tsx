@@ -49,6 +49,7 @@ describe('saved bank file lifecycle', () => {
   it('saves the exact reviewed scope before downloading its immutable file and keeps the verified copy total', async () => {
     show(); const dialog = await open(); await ready(); fireEvent.click(screen.getByRole('button', { name: 'Save and download' }));
     const snapshot = await screen.findByRole('region', { name: 'Downloaded bank file' });
+    expect(within(dialog).getByText(/Upload the file in the bank portal/)).toBeInTheDocument();
     expect(mocks.saveBankRun).toHaveBeenCalledWith({ collection_month: '2026-11', branch: 'MSA', expected_content_hash: preview().content_hash, idempotency_key: expect.any(String) }, expect.any(AbortSignal));
     expect(mocks.bankRunFile).toHaveBeenCalledWith('run-one', expect.any(AbortSignal)); expect(mocks.autopayExport).not.toHaveBeenCalled();
     expect(mocks.saveBankRun.mock.invocationCallOrder[0]).toBeLessThan(mocks.bankRunFile.mock.invocationCallOrder[0]);
@@ -96,10 +97,10 @@ describe('saved bank file lifecycle', () => {
 
   it('records actual bank upload only after an explicit check with the exact run version and optional batch', async () => {
     const next = submitted(); mocks.submitBankRun.mockResolvedValue(next); const saved = await openHistory();
-    expect(within(saved).queryByRole('button', { name: 'Copy total' })).not.toBeInTheDocument(); fireEvent.click(within(saved).getByRole('button', { name: 'Record bank upload' }));
-    const confirm = screen.getByRole('button', { name: 'Confirm bank upload' }); expect(confirm).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Bank batch number (optional)'), { target: { value: ' 00012 ' } }); fireEvent.click(screen.getByRole('checkbox', { name: 'I uploaded this file to the bank.' })); fireEvent.click(confirm);
-    const notice = await screen.findByText('Bank upload recorded.'); expect(notice).toHaveFocus(); expect(mocks.submitBankRun).toHaveBeenCalledWith('run-one', { expected_version: 1, bank_batch_no: '00012', idempotency_key: expect.any(String) }, expect.any(AbortSignal));
+    expect(within(saved).queryByRole('button', { name: 'Copy total' })).not.toBeInTheDocument(); fireEvent.click(within(saved).getByRole('button', { name: 'Mark as uploaded' }));
+    const confirm = screen.getByRole('button', { name: 'Save upload confirmation' }); expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Bank batch number (optional)'), { target: { value: ' 00012 ' } }); fireEvent.click(screen.getByRole('checkbox', { name: 'I uploaded this file in the bank portal.' })); fireEvent.click(confirm);
+    const notice = await screen.findByText('Upload confirmed.'); expect(notice).toHaveFocus(); expect(mocks.submitBankRun).toHaveBeenCalledWith('run-one', { expected_version: 1, bank_batch_no: '00012', idempotency_key: expect.any(String) }, expect.any(AbortSignal));
     expect(mocks.confirmBankResult).not.toHaveBeenCalled(); expect(mocks.previewBankResult).not.toHaveBeenCalled(); expect(screen.queryByRole('button', { name: 'Discard run' })).not.toBeInTheDocument();
     const upload = screen.getByRole('region', { name: 'Bank result review' }); const fileDetails = screen.getByText('File details').closest('details')!;
     expect(fileDetails).not.toHaveAttribute('open'); expect(upload.compareDocumentPosition(fileDetails) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -158,7 +159,7 @@ describe('reviewed bank results', () => {
     const value = review({ payment_count: 4, review_count: 1, failed_count: 1, recorded_count: 1 });
     value.rows = (['ready', 'recorded', 'unpaid', 'review'] as const).map((status, index) => ({ ...value.rows[0], contract_no: `MSA0210${index}`, record_status: status, outcome: status === 'unpaid' ? 'rejected' : 'collected', reason: `Reason ${status}`, student: null }));
     results({ ...submitted(), latest_import: value });
-    for (const [group, reason] of [['To record', 'ready'], ['Recorded', 'recorded'], ['Not collected', 'unpaid'], ['Needs checking', 'review']]) {
+    for (const [group, reason] of [['Ready to record', 'ready'], ['Recorded', 'recorded'], ['Not collected', 'unpaid'], ['Needs review', 'review']]) {
       fireEvent.click(screen.getByRole('button', { name: `${group} (1)` })); expect(screen.getAllByRole('article')).toHaveLength(1); expect(screen.getByText(`Reason ${reason}`)).toBeInTheDocument();
       expect(screen.getByText('Bank status and code').closest('details')).not.toHaveAttribute('open');
     }
@@ -170,15 +171,15 @@ describe('reviewed bank results', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel import' })); expect(screen.getByRole('button', { name: 'Import another file' })).toHaveFocus(); expect(screen.getByRole('checkbox', { name: 'I checked the collected payments and debit date.' })).not.toBeChecked();
   });
   it('previews the uploaded evidence without recording money and shows actual debit date and original status on demand', async () => {
-    results(); const selected = chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Preview results' })); await screen.findByText('Actual debit date');
+    results(); const selected = chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Import bank results' })); await screen.findByText('Actual debit date');
     expect(mocks.previewBankResult).toHaveBeenCalledWith('run-one', selected, 2, expect.any(AbortSignal)); expect(mocks.confirmBankResult).not.toHaveBeenCalled(); expect(screen.getByText(formatShortDate('2026-11-20'))).toBeInTheDocument(); expect(screen.getByText('Successed')).toBeInTheDocument(); expect(mocks.refresh).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: 'Record 1 payment' })).toBeDisabled();
   });
 
-  it('shows a collected but changed payment in Needs checking and selects the first nonempty failure group', async () => {
+  it('shows a collected but changed payment in Needs review and selects the first nonempty failure group', async () => {
     const held = review(); held.rows[0].record_status = 'review'; held.rows[0].reason = 'Payment changed.'; held.ready_count = 0; held.ready_amount = '0.00'; held.review_count = 1; held.can_confirm = false;
-    const view = results(submitted()); mocks.previewBankResult.mockResolvedValueOnce(held); chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Preview results' }));
-    const checking = await screen.findByRole('button', { name: 'Needs checking (1)' }); fireEvent.click(checking); expect(screen.getByText('Payment changed.')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: /Record \d/ })).not.toBeInTheDocument();
+    const view = results(submitted()); mocks.previewBankResult.mockResolvedValueOnce(held); chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Import bank results' }));
+    const checking = await screen.findByRole('button', { name: 'Needs review (1)' }); fireEvent.click(checking); expect(screen.getByText('Payment changed.')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: /Record \d/ })).not.toBeInTheDocument();
     view.unmount(); const rejected = review(); rejected.rows[0].outcome = 'rejected'; rejected.rows[0].record_status = 'unpaid'; rejected.rows[0].reason = 'Account closed.'; rejected.success_count = 0; rejected.failed_count = 1; rejected.ready_count = 0; rejected.can_confirm = false;
     results({ ...submitted(), latest_import: rejected }); expect(screen.getByRole('button', { name: 'Not collected (1)' })).toHaveAttribute('aria-pressed', 'true'); expect(screen.getByText('Account closed.')).toBeInTheDocument();
   });
@@ -201,17 +202,17 @@ describe('reviewed bank results', () => {
     mocks.confirmBankResult.mockRejectedValueOnce(Object.assign(new Error('Payment changed.'), { status: 409 })); const already = review({ ready_count: 0, recorded_count: 1, recorded_amount: '1600.00', can_confirm: false }); already.rows[0].record_status = 'recorded'; mocks.bankResult.mockResolvedValueOnce(already);
     results({ ...submitted(), latest_import: review() }); fireEvent.click(screen.getByRole('checkbox', { name: 'I checked the collected payments and debit date.' })); fireEvent.click(screen.getByRole('button', { name: 'Record 1 payment' })); await screen.findByText('Refresh the results before recording payments.');
     expect(screen.getByRole('button', { name: 'Record 1 payment' })).toBeDisabled(); chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Cancel import' })); expect(screen.getByRole('button', { name: 'Record 1 payment' })).toBeDisabled(); expect(screen.getByText('Refresh the results before recording payments.')).toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: 'Refresh results' })); await screen.findByText('These results are already recorded.'); expect(mocks.confirmBankResult).toHaveBeenCalledOnce();
-    mocks.previewBankResult.mockResolvedValueOnce({ ...already, source_format: 'txt' }); chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Preview results' })); await screen.findByText('These results are already recorded.'); expect(mocks.confirmBankResult).toHaveBeenCalledOnce();
+    mocks.previewBankResult.mockResolvedValueOnce({ ...already, source_format: 'txt' }); chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Import bank results' })); await screen.findByText('These results are already recorded.'); expect(mocks.confirmBankResult).toHaveBeenCalledOnce();
   });
 
   it('rejects a late report from another run before exposing any record action', async () => {
-    mocks.previewBankResult.mockResolvedValueOnce(review({ run_id: 'different-run' })); results(); chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Preview results' }));
+    mocks.previewBankResult.mockResolvedValueOnce(review({ run_id: 'different-run' })); results(); chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Import bank results' }));
     await screen.findByText('The bank result changed. Refresh the run before continuing.'); expect(screen.queryByRole('button', { name: 'Record 1 payment' })).not.toBeInTheDocument(); expect(mocks.confirmBankResult).not.toHaveBeenCalled();
   });
 
   it('keeps unresolved rows visible after a partial replay without describing the whole report as recorded', async () => {
     const partial = review({ ready_count: 0, recorded_count: 1, recorded_amount: '1600.00', payment_count: 2, failed_count: 1, can_confirm: false }); partial.rows[0].record_status = 'recorded'; partial.rows.push({ ...partial.rows[0], contract_no: 'MSA02101', outcome: 'rejected', record_status: 'unpaid', reason: 'Account closed.' });
-    mocks.previewBankResult.mockResolvedValueOnce(partial); results(); chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Preview results' })); await screen.findByText('No new payments to record.');
+    mocks.previewBankResult.mockResolvedValueOnce(partial); results(); chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Import bank results' })); await screen.findByText('No new payments to record.');
     expect(screen.queryByText('These results are already recorded.')).not.toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: 'Not collected (1)' })); expect(screen.getByText('Account closed.')).toBeInTheDocument(); expect(mocks.confirmBankResult).not.toHaveBeenCalled();
   });
 });

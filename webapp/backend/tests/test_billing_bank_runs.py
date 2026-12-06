@@ -117,6 +117,19 @@ def test_discard_releases_only_unsubmitted_claim_and_retains_file(env):
     assert client.post(f"/api/billing/autopay/runs/{run['id']}/discard", json=body).json() == discarded
 
 
+def test_unfinished_run_list_excludes_discarded_runs(env):
+    client, _, _, _ = env
+    discarded, _ = prepared(client)
+    response = client.post(f"/api/billing/autopay/runs/{discarded['id']}/discard", json={
+        'expected_version': discarded['version'], 'idempotency_key': 'discard-list', 'reason': 'Test replacement.'})
+    assert response.status_code == 200
+    active, _ = prepared(client, key='replacement-list')
+    all_runs = client.get('/api/billing/autopay/runs').json()['runs']
+    assert {run['id'] for run in all_runs} == {discarded['id'], active['id']}
+    unfinished = client.get('/api/billing/autopay/runs?unfinished=true').json()['runs']
+    assert [run['id'] for run in unfinished] == [active['id']]
+
+
 def test_submitted_is_factual_and_never_paid_or_discardable(env):
     client, db, _, payment = env
     run, _ = prepared(client)
@@ -155,6 +168,24 @@ def test_actual_collected_results_apply_once_and_keep_kms_followup(env, monkeypa
     translated = uploaded(client, current, report_for(run, language='zh'))
     assert translated['id'] == review['id'] and translated['recorded_count'] == 1
     assert db.query(BankRunImport).count() == 1 and db.query(BankResultIdentity).count() == 1
+
+
+def test_stale_prepared_payment_does_not_block_upload_or_other_payments(env, monkeypatch):
+    client, db, _, payment = env
+    unchanged = clone_payment_for_student(db, payment, 201)
+    run, _ = prepared(client)
+    assert run['payment_count'] == 2
+    payment.status = 'Cancelled'
+    payment.version += 1
+    db.commit()
+    run, _ = submitted(client, run)
+    monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 23))
+    review = uploaded(client, run, report_for(run))
+    assert review['can_confirm'] and review['ready_count'] == review['review_count'] == 1
+    response, _ = confirm(client, review)
+    assert response.status_code == 200, response.text
+    assert payment.status == 'Cancelled' and unchanged.status == 'Paid'
+    assert db.query(BillingOperation).filter_by(kind='paid').count() == 1
 
 
 @pytest.mark.parametrize('change', ['cancelled', 'changed', 'paid_elsewhere'])

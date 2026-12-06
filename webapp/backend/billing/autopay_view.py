@@ -1,7 +1,7 @@
 """Present saved bank follow-up without changing financial collection readiness.
 
 The public list calls this after its normal authorisation and source filtering.
-Exports and prepared-file validation deliberately use the raw builder instead.
+Exports use the raw builder.
 All lookups are batched and restricted to payment IDs already in that scoped list.
 """
 from datetime import date
@@ -13,10 +13,10 @@ from .bank_export import bank_amount
 from .bank_export_schemas import BankExportPreview
 from .bank_results import REJECTIONS, _issues as report_issues, _row as normalise_result_row
 from .bank_run_models import BankResultIdentity, BankRun, BankRunClaim, BankRunImport
-from .bank_runs import _paid_key, storage_enabled
+from .bank_runs import matches_recorded_collection, storage_enabled
 from .calculator import BillingPolicy
 from .drafts import digest
-from .models import BillingAccount, BillingOperation, BillingPayment
+from .models import BillingAccount, BillingPayment
 from .schemas import BillingDraftReview
 
 INVALID = BAD_EVIDENCE + (DecimalException,)
@@ -88,21 +88,6 @@ def _current_matches(raw, payment, owner, saved, run, policy):
         return False
 
 
-def _recorded(payment, imported, saved, debit_date, operation):
-    """Paid alone is insufficient: require this import's applied audit evidence."""
-    try:
-        applied = imported.applied[payment.id]
-        key = _paid_key(imported.id, payment.id)
-        return (operation is not None and operation.account_id == payment.account_id
-                and applied['operation_key'] == key and operation.idempotency_key == key
-                and applied['payment_date'] == debit_date.isoformat() and applied['amount'] == saved.amount
-                and isinstance(applied['version'], int) and saved.payment_version < applied['version'] <= payment.version
-                and payment.status == 'Paid' and payment.received_method == 'autopay'
-                and payment.payment_date == debit_date and bank_amount(payment.received_amount) == bank_amount(saved.amount))
-    except INVALID:
-        return False
-
-
 def _annotate(row, run, follow_up, label, *, attention=False, import_id=None):
     row.bank_run = AutopayBankRun(id=run.id, branch=run.branch, collection_month=run.collection_month,
         follow_up=follow_up, import_id=import_id, reason=label)
@@ -143,12 +128,6 @@ def apply_bank_run_follow_up(db, rows, *, as_of, policy=BillingPolicy()):
         BankResultIdentity.bank_identity_hash.in_(identity_hashes)).all()} if identity_hashes else {}
     payments = {p.id: (p, sid) for p, sid in db.query(BillingPayment, BillingAccount.student_id).join(
         BillingAccount, BillingAccount.id == BillingPayment.account_id).filter(BillingPayment.id.in_(by_payment)).all()}
-    keys = {_paid_key(imported.id, pid) for pid, run in by_payment.items()
-            if (imported := imports.get(run.latest_import_id)) is not None
-            and isinstance(imported.applied, dict) and imported.applied.get(pid)}
-    operations = {(op.payment_id, op.idempotency_key): op for op in db.query(BillingOperation).filter(
-        BillingOperation.payment_id.in_(by_payment), BillingOperation.kind == 'paid',
-        BillingOperation.idempotency_key.in_(keys)).all()} if keys else {}
     evidence = {}
     for run in by_run.values():
         frozen = _saved_export(run)
@@ -199,8 +178,7 @@ def apply_bank_run_follow_up(db, rows, *, as_of, policy=BillingPolicy()):
             _annotate(row, run, 'review', 'Review the changed payment', attention=True, import_id=import_id)
             continue
         payment = current[0]
-        if outcome == 'collected' and _recorded(payment, imported, saved, debit_date,
-                operations.get((payment.id, _paid_key(imported.id, payment.id)))):
+        if outcome == 'collected' and matches_recorded_collection(payment, saved, debit_date):
             _annotate(row, run, 'recorded', 'Payment recorded', import_id=import_id)
         elif payment.status == 'Paid' and outcome == 'rejected':
             # Rejection is historical once an independent payment settled debt.

@@ -366,7 +366,7 @@ def test_history_artifact_and_mutations_have_effective_admin_boundaries(run_env,
         json={'expected_version': run['version'], 'idempotency_key': 'denied-upload'}).status_code == 403
 
 
-def test_profile_edits_are_checked_before_upload_and_frozen_identity_is_used_after_upload(run_env):
+def test_profile_edits_allow_upload_and_result_review_uses_frozen_identity(run_env):
     client, db, _actor, clock = run_env
     value = payment(client)
     run, _ = prepare(client)
@@ -374,9 +374,7 @@ def test_profile_edits_are_checked_before_upload_and_frozen_identity_is_used_aft
     student.school_student_id = '9999'
     db.commit()
     stale = client.get(f"/api/billing/autopay/runs/{run['id']}").json()
-    assert not stale['can_submit'] and stale['issues']
-    student.school_student_id = '2100'
-    db.commit()
+    assert stale['can_submit'] and not stale['issues']
     run, _ = uploaded(client, run)
     original = client.get(f"/api/billing/autopay/runs/{run['id']}/file").content
     student.school_student_id, student.home_location = '9999', 'MSB'

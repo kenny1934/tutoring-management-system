@@ -38,10 +38,10 @@ describe('reviewed bank file', () => {
     show('All Locations'); const dialog = await open();
     expect(within(dialog).getByRole('heading', { name: 'Bank file & results' })).toBeInTheDocument();
     expect(mocks.preview).not.toHaveBeenCalled(); expect(screen.queryByRole('button', { name: 'Copy total' })).not.toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText('Profile branch'), { target: { value: 'MSB' } }); await ready();
+    fireEvent.change(within(dialog).getByLabelText('Home branch'), { target: { value: 'MSB' } }); await ready();
     expect(mocks.preview).toHaveBeenCalledWith({ collection_month: '2026-11', branch: 'MSB' }, expect.any(AbortSignal));
     expect(within(dialog).getByText('MSB02100')).toBeInTheDocument();
-    expect(within(dialog).getByText('The file includes all Ready payments for this profile branch. Search and list filters do not apply.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Includes every payment ready to collect for this home branch, regardless of the student filters.')).toBeInTheDocument();
     mocks.export.mockResolvedValueOnce(file(preview('MSB')));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Download Excel' }));
     await screen.findByRole('region', { name: 'Downloaded bank file' });

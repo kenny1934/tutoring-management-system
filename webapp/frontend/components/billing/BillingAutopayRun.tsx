@@ -18,7 +18,7 @@ import { billingAPI } from '@/lib/billing-api';
 import { formatMOP, formatShortDate, plural } from '@/lib/formatters';
 import { useDebouncedValue, usePageTitle, useVisibilityAwareInterval } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
-import type { BillingAutopayRow, BillingAutopayStage, BillingQueueRow } from '@/types/billing';
+import type { BillingAutopayRow, BillingAutopayStage, BillingBankRunSummary, BillingQueueRow } from '@/types/billing';
 import { BillingDraftFocus, billingDraftAuthScope } from './BillingDraftReview';
 import { BillingPayments } from './BillingPayments';
 import { BillingChecks } from './BillingChecks';
@@ -89,7 +89,7 @@ function onlyAuthorisation(row: BillingAutopayRow) {
   return row.stage === 'attention' && row.recorded_payment_method === 'autopay' && !row.mandate_ready && row.reasons.length > 0 && row.reasons.every(reason => reason.code === 'MANDATE_NOT_READY');
 }
 
-const BANK_FOLLOW_UP = { prepared: 'File saved', awaiting_results: 'Awaiting bank results', rejected: 'Not collected', review: 'Needs checking', record_payment: 'To record', recorded: 'Recorded' };
+const BANK_FOLLOW_UP = { prepared: 'File saved', awaiting_results: 'Awaiting bank results', rejected: 'Not collected', review: 'Needs review', record_payment: 'Ready to record', recorded: 'Recorded' };
 
 function AutopayRow({ row, onOpen, onOpenRun, onAuthorisation, onPrepare, onReview }: { row: BillingAutopayRow; onOpen: (trigger: HTMLButtonElement) => void; onOpenRun?: (trigger: HTMLButtonElement) => void; onAuthorisation?: (trigger: HTMLButtonElement) => void; onPrepare?: (trigger: HTMLButtonElement) => void; onReview?: (trigger: HTMLButtonElement) => void }) {
   const student = row.student;
@@ -153,6 +153,12 @@ function AutopayDetails({ row, trigger, onClose, checking, checkError, onRetry, 
   </Modal>;
 }
 
+function nextBankAction(run: BillingBankRunSummary) {
+  if (!run.submitted_at) return 'Mark as uploaded';
+  if (!run.latest_import_id) return 'Import bank results';
+  return run.status === 'needs_attention' ? 'Check bank results' : 'Review and record payments';
+}
+
 export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialCollectionMonth?: string }) {
   usePageTitle('Autopay');
   const auth = useAuth();
@@ -197,6 +203,11 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
   const runScope = JSON.stringify([billingDraftAuthScope(auth), location, requestedMonth]);
   const [runSelection, setRunSelection] = useState<{ scope: string; run: { id?: string; branch: string; collection_month: string } } | null>(null);
   const canOpenRun = auth.isAdmin && !auth.isReadOnly;
+  const bankRuns = useSWR(enabled && canOpenRun ? ['billing-unfinished-bank-runs', billingDraftAuthScope(auth)] : null,
+    () => billingAPI.bankRuns({ unfinished: true }), { refreshInterval });
+  const unfinishedRuns = bankRuns.data?.storage_available
+    ? bankRuns.data.runs.filter(run => run.status !== 'processed' && run.status !== 'discarded')
+    : [];
   const canPrepare = !!canOpenRun && !options.error && !!options.data?.workflow_writes_available;
   useEffect(() => { if (!canPrepare) setRenewal(previous => previous?.reviewingRecords ? previous : null); }, [canPrepare]);
   function prepareAvailable(row: BillingAutopayRow) {
@@ -244,7 +255,10 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
   function openBank(row: BillingAutopayRow, element: HTMLButtonElement) {
     const target = bankTarget(row);
     if (!canOpenRun || !current || !target) return;
-    runTrigger.current = element; setSelection(null); setRunSelection({ scope: runScope, run: target });
+    openBankRun(target, element);
+  }
+  function openBankRun(run: { id?: string; branch: string; collection_month: string }, element: HTMLButtonElement) {
+    runTrigger.current = element; setSelection(null); setRunSelection({ scope: runScope, run });
   }
   function authorisationSaved() {
     closeDetails();
@@ -290,9 +304,29 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
           Renewals
         </Link>
         <span aria-hidden="true" className="mx-1 h-4 border-l border-line" />
-        <IconButton size="sm" label="Refresh autopay" title="Refresh" icon={RefreshCw} iconClassName={state.isValidating ? 'animate-spin' : undefined} disabled={!rangeReady || !!monthError || state.isValidating || searchPending} onClick={() => { void state.mutate(); }} />
+        <IconButton size="sm" label="Refresh autopay" title="Refresh" icon={RefreshCw} iconClassName={state.isValidating ? 'animate-spin' : undefined} disabled={!rangeReady || !!monthError || state.isValidating || searchPending} onClick={() => { void state.mutate(); void bankRuns.mutate(); }} />
       </div>
     } />
+    {(unfinishedRuns.length > 0 || bankRuns.error) && <section aria-labelledby={`${id}-bank-runs`} className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 sm:px-4 dark:border-amber-900 dark:bg-amber-950/30">
+      <h2 id={`${id}-bank-runs`} className="py-1.5 text-base font-semibold">
+        {bankRuns.error ? 'Bank runs to finish' : `${plural(unfinishedRuns.length, 'bank run')} to finish`}
+      </h2>
+      {bankRuns.error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+        <p>Could not load unfinished bank runs.</p>
+        <Button size="sm" variant="quiet" onClick={() => { void bankRuns.mutate(); }}>Retry</Button>
+      </div> : <ul className="divide-y divide-amber-200/70 dark:divide-amber-900/70">{unfinishedRuns.map(run => {
+        const action = bankRuns.data?.writes_available ? nextBankAction(run) : 'View bank run';
+        const label = `${run.branch} · ${monthLabel(run.collection_month)}`;
+        const savedDate = formatShortDate(run.created_at);
+        return <li key={run.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+          <div className="text-sm"><p className="flex items-center gap-1.5 font-semibold">
+              {run.status === 'needs_attention' && <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />}
+              {label}
+            </p><p className="text-xs text-ink-subtle">{plural(run.payment_count, 'payment')} · Saved {savedDate}</p></div>
+          <Button size="sm" variant={bankRuns.data?.writes_available ? "primary" : "secondary"} aria-label={`${action} for ${label}, saved ${savedDate}`} onClick={event => openBankRun(run, event.currentTarget)}>{action}</Button>
+        </li>;
+      })}</ul>}
+    </section>}
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-[11rem_11rem_minmax(0,1fr)]"><Field label="Collection month" id={`${id}-month`} error={monthError || undefined}><Input type="month" min={firstMonth} max={lastMonth} disabled={!rangeReady} value={requestedMonth} onChange={event => setMonth(event.target.value)} /></Field><Field label="Branch" id={`${id}-branch`}><Select value={branch} onChange={event => setSelectedLocation(event.target.value)}><option>All Locations</option>{branches.map(value => <option key={value}>{value}</option>)}</Select></Field><Field label="Find a student" id={`${id}-search`} className="col-span-2 lg:col-span-1"><Input value={search} placeholder="Name or student number" onChange={event => setSearch(event.target.value)} /></Field></div>
     {options.isLoading && <p role="status" className="text-sm text-ink-subtle">Loading collection dates…</p>}
     {(options.error || (!options.isLoading && !rangeReady)) && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><p>{options.error instanceof Error ? options.error.message : 'Autopay collection dates are unavailable.'}</p><Button size="sm" onClick={() => { void options.mutate(); }}>Retry collection dates</Button></div>}

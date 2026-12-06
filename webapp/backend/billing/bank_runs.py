@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from models import Student
 from . import workflow
-from .autopay import BAD_EVIDENCE, build_autopay_run
+from .autopay import BAD_EVIDENCE
 from .bank_export import bank_amount, preview_export, workbook_bytes
 from .bank_export_schemas import BankExportIssue, BankExportPreview
 from .bank_run_models import BankRun, BankRunClaim, BankRunImport, BankResultIdentity, BankRunOperation
@@ -132,37 +132,15 @@ def _file_issues(run):
     return []
 
 
-def _prepared_issues(db, run, *, as_of, holidays, policy=POLICY):
-    if run.status != 'prepared':
-        return []
-    ready = {r.payment_id: r for r in build_autopay_run(db, as_of=as_of,
-        month=date.fromisoformat(run.collection_month + '-01'), holidays=holidays, policy=policy) if r.stage == 'ready'}
-    issues = []
-    frozen = _preview(run)
-    payments = {p.id: p for p in db.query(BillingPayment).filter(
-        BillingPayment.id.in_([r.payment_id for r in frozen.rows])).all()}
-    owners = claimed_payments(db, list(payments))
-    for row in frozen.rows:
-        current = ready.get(row.payment_id)
-        if (current is None or current.payment_version != row.payment_version
-                or current.student.id != row.student.id or current.student.home_location != row.student.home_location
-                or current.student.school_student_id != row.student.school_student_id
-                or format(bank_amount(current.total_fee), '.2f') != row.amount
-                or row.payment_id not in payments or owners.get(row.payment_id) != run.id
-                or digest(payments[row.payment_id].snapshot) != run.payment_evidence.get(row.payment_id, {}).get('snapshot_hash')):
-            issues.append(_issue('PAYMENT_CHANGED', 'Review this payment before recording bank upload.', row.student.id))
-    return issues
-
-
-def detail(db, run, *, as_of, holidays, policy=POLICY):
-    issues = _file_issues(run) + _prepared_issues(db, run, as_of=as_of, holidays=holidays, policy=policy)
+def detail(db, run, *, as_of, policy=POLICY):
+    issues = _file_issues(run)
     latest = db.query(BankRunImport).filter_by(id=run.latest_import_id, run_id=run.id).first() if run.latest_import_id else None
     history = [RunHistory(kind=row.kind, actor_name=row.actor_name, created_at=utc(row.created_at))
                for row in db.query(BankRunOperation).filter_by(run_id=run.id).order_by(BankRunOperation.id).all()]
     return RunDetail(**summary(run).model_dump(), export_preview=_preview(run), issues=issues,
         can_submit=writes_enabled() and run.status == 'prepared' and not issues,
         can_discard=writes_enabled() and run.status == 'prepared' and not run.submitted_at,
-        can_download=not _file_issues(run), can_import_results=writes_enabled() and bool(run.submitted_at) and run.status != 'discarded',
+        can_download=not issues, can_import_results=writes_enabled() and bool(run.submitted_at) and run.status != 'discarded',
         latest_import=review_result(db, run, latest, as_of=as_of, policy=policy) if latest else None, history=history)
 
 
@@ -206,12 +184,12 @@ def create_run(db, data, actor, *, as_of, holidays, policy=POLICY):
     for row in preview.rows:
         db.add(BankRunClaim(payment_id=row.payment_id, run_id=run.id))
     db.flush()
-    result = detail(db, run, as_of=as_of, holidays=holidays, policy=policy)
+    result = detail(db, run, as_of=as_of, policy=policy)
     _audit(db, run, actor, 'prepared', result, key=data.idempotency_key, payload_hash=payload_hash)
     return result
 
 
-def change_run(db, run_id, data, actor, *, kind, as_of, holidays, policy=POLICY):
+def change_run(db, run_id, data, actor, *, kind, as_of, policy=POLICY):
     if not writes_enabled():
         raise DraftConflict('Changing Autopay runs is not enabled yet.')
     run = _lock_run(db, run_id)
@@ -224,9 +202,10 @@ def change_run(db, run_id, data, actor, *, kind, as_of, holidays, policy=POLICY)
     if kind == 'submitted':
         if run.status != 'prepared' or run.submitted_at:
             raise DraftConflict('Only a prepared file can be recorded as uploaded.')
-        checks = _file_issues(run) + _prepared_issues(db, run, as_of=as_of, holidays=holidays, policy=policy)
-        if checks:
-            raise DraftConflict('Review the saved file and its payments before recording bank upload.')
+        # Submission records an upload that already happened. Reconcile
+        # current payment changes against the bank report when it arrives.
+        if _file_issues(run):
+            raise DraftConflict('Review the saved file before recording bank upload.')
         run.submitted_at, run.submitted_by_name = utc_now(), _actor(actor)
         run.bank_batch_no, run.status = data.bank_batch_no, 'submitted'
     elif kind == 'discarded':
@@ -238,7 +217,7 @@ def change_run(db, run_id, data, actor, *, kind, as_of, holidays, policy=POLICY)
         raise ValueError('Unknown run action.')
     run.version += 1
     db.flush()
-    result = detail(db, run, as_of=as_of, holidays=holidays, policy=policy)
+    result = detail(db, run, as_of=as_of, policy=policy)
     _audit(db, run, actor, kind, result, key=data.idempotency_key, payload_hash=payload_hash)
     return result
 
@@ -252,6 +231,12 @@ def _result_import(db, run, import_id):
 
 def _paid_key(import_id, payment_id):
     return digest({'bank_import': import_id, 'payment': payment_id})
+
+
+def matches_recorded_collection(payment, saved, debit_date):
+    return (payment.status == 'Paid' and payment.received_method == 'autopay'
+            and payment.payment_date == debit_date
+            and payment.received_amount == Decimal(saved.amount))
 
 
 def review_result(db, run, imported, *, as_of, policy=POLICY):
@@ -293,6 +278,10 @@ def review_result(db, run, imported, *, as_of, policy=POLICY):
         issues.append(_issue('CONTRACT_SET', 'The report does not contain exactly this saved run’s contracts.'))
     if report.get('payment_count') != frozen.payment_count or report.get('total_amount') != frozen.total_amount:
         issues.append(_issue('RUN_TOTAL', 'The bank count or total differs from the saved file.'))
+    for raw in actual_rows:
+        saved = saved_by_contract.get(raw.get('contract_no'))
+        if saved and raw.get('amount') != saved.amount:
+            issues.append(_issue('ROW_AMOUNT', 'A bank amount differs from the saved file.', saved.student.id))
     payment_ids = [r.payment_id for r in frozen.rows]
     payments = {p.id: p for p in db.query(BillingPayment).filter(BillingPayment.id.in_(payment_ids)).all()}
     accounts = dict(db.query(BillingAccount.id, BillingAccount.student_id).filter(
@@ -317,7 +306,6 @@ def review_result(db, run, imported, *, as_of, policy=POLICY):
             row.reason = 'Contract not found in this saved file'
         elif raw.get('amount') != saved.amount:
             row.reason = 'Amount differs from the saved file'
-            issues.append(_issue('ROW_AMOUNT', 'A bank amount differs from the saved file.', saved.student.id))
         elif (payment is None or accounts.get(payment.account_id) != saved.student.id
               or owners.get(saved.payment_id) != run.id):
             row.reason = 'The saved payment is missing or belongs to another student'
@@ -334,10 +322,13 @@ def review_result(db, run, imported, *, as_of, policy=POLICY):
                 valid = False
             recorded = applications.get(payment.id)
             op = operations.get(_paid_key(imported.id, payment.id))
-            if (valid and recorded and op and payment.status == 'Paid' and outcome == 'collected'
-                    and payment.received_method == 'autopay' and payment.payment_date == debit_date
-                    and payment.received_amount == int(Decimal(saved.amount))):
-                row.record_status, row.reason = 'recorded', 'Payment already recorded from this bank result'
+            if (valid and not issues and outcome == 'collected'
+                    and matches_recorded_collection(payment, saved, debit_date)):
+                row.record_status = 'recorded'
+                row.reason = ('Payment already recorded from this bank result' if recorded and op
+                              else 'Bank result matches an existing Autopay payment')
+            elif payment.status == 'Paid' and outcome == 'collected':
+                row.reason = 'Payment is already marked paid. Check it against the bank result'
             elif not valid or payment.version != saved.payment_version or payment.status != 'Pending Payment':
                 row.reason = 'The payment changed. Review it before recording the bank result'
             elif Decimal(saved.amount) != Decimal(saved.amount).to_integral_value():
@@ -398,6 +389,9 @@ def upload_results(db, run_id, report, expected_version, actor, *, as_of, policy
     run.version += 1
     if checked.issues or any(row.record_status in {'review', 'unpaid'} for row in checked.rows):
         run.status = 'needs_attention'
+    elif checked.rows and all(row.record_status == 'recorded' for row in checked.rows):
+        run.bank_batch_no = run.bank_batch_no or checked.bank_batch_no
+        run.status = 'processed'
     db.flush()
     result = review_result(db, run, imported, as_of=as_of, policy=policy)
     _audit(db, run, actor, 'results_uploaded', result)
