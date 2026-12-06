@@ -25,6 +25,8 @@ import { ExerciseSourceField } from "./ExerciseSourceField";
 import { ExercisePageRangeInput } from "./ExercisePageRangeInput";
 import { ExerciseActionButtons } from "./ExerciseActionButtons";
 import { ResourceBrowseDropdown } from "./ResourceBrowseDropdown";
+import { PlaygroundPicker } from "./PlaygroundPicker";
+import type { PlaygroundSelection } from "@/lib/playground";
 import { YouTubeThumbnail } from "@/components/ui/url-badge";
 import { ExerciseDeleteButton } from "./ExerciseDeleteButton";
 import { ExerciseAnswerSection } from "./ExerciseAnswerSection";
@@ -105,6 +107,29 @@ function GroupExerciseModal({
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
   const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
+  const [playgroundTarget, setPlaygroundTarget] = useState<string | null>(null);
+  useEffect(() => { if (!isOpen) setPlaygroundTarget(null); }, [isOpen]);
+
+  const addPlaygroundActivities = (activities: PlaygroundSelection[]) => {
+    if (isReadOnly || isSaving) return;
+    setExercises(prev => {
+      const index = prev.findIndex(ex => ex.clientId === playgroundTarget);
+      if (index < 0) return prev;
+      const additions = activities.map(activity => ({ ...createExercise(exerciseType), url: activity.url, url_title: activity.title }));
+      const next = [...prev];
+      if (!hasExerciseSource(next[index])) {
+        additions[0] = { ...additions[0], clientId: next[index].clientId, remarks: next[index].remarks };
+        next.splice(index, 1, ...additions);
+      }
+      else next.splice(index + 1, 0, ...additions);
+      return next;
+    });
+    setSelectedIndices(new Set());
+    setFocusedRowIndex(null);
+    setIsDirty(true);
+    setPlaygroundTarget(null);
+  };
+
   const [canBrowseFiles, setCanBrowseFiles] = useState(false);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const [browsingForIndex, setBrowsingForIndex] = useState<number | null>(null);
@@ -680,6 +705,14 @@ function GroupExerciseModal({
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // The anchored confirmation owns its buttons and keyboard focus.
+      if (document.querySelector('[data-exercise-delete-confirmation]')) return;
+
+      if (playgroundTarget !== null) {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); }
+        return;
+      }
+
       // Handle close confirmation with Escape - MUST be at TOP
       if (showCloseConfirm) {
         if (e.key === 'Escape') {
@@ -796,7 +829,7 @@ function GroupExerciseModal({
     // Use capture phase to intercept before modal's handlers
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, initiateSave, handleSave, addExercise, handlePasteRequest, handlePasteConfirm, showPasteConfirm, focusedRowIndex, pendingDeleteIndex, confirmDelete, cancelDelete, requestDelete, cancelClose, handleCloseAttempt, exercises.length, isSaving, showSaveConfirm, showCloseConfirm, showBulkDeleteConfirm, handleBulkDeleteConfirm, selectedIndices, handleCopyExercises, handleBulkDeleteRequest, isReadOnly]);
+  }, [isOpen, playgroundTarget, initiateSave, handleSave, addExercise, handlePasteRequest, handlePasteConfirm, showPasteConfirm, focusedRowIndex, pendingDeleteIndex, confirmDelete, cancelDelete, requestDelete, cancelClose, handleCloseAttempt, exercises.length, isSaving, showSaveConfirm, showCloseConfirm, showBulkDeleteConfirm, handleBulkDeleteConfirm, selectedIndices, handleCopyExercises, handleBulkDeleteRequest, isReadOnly]);
 
   const sortedSessions = useMemo(
     () => [...sessions].sort((a, b) =>
@@ -991,11 +1024,13 @@ function GroupExerciseModal({
               <ReorderableItem key={exercise.clientId} value={exercise.clientId}>
                 {(dragControls) => (
               <div
+                data-exercise-row=""
                 onDragOver={(e) => handleDragOver(e, index)}
                 onDragLeave={handleDragLeave}
                 onDrop={(e) => handleDrop(e, index)}
                 className={cn(
                   "p-3 rounded-lg border border-line bg-raised transition-colors",
+                  styles.exerciseRow,
                   selectedIndices.has(index) && "ring-1 ring-primary border-primary",
                   isDraggingOver === index && "ring-2 ring-primary border-dashed bg-wash"
                 )}
@@ -1078,7 +1113,8 @@ function GroupExerciseModal({
                           onOpenFile={() => handleOpenFile(exercise.clientId, exercise.pdf_name)}
                           onPrintFile={() => handlePrintFile(exercise)}
                         />
-                        {!exercise.pdf_name && <ResourceBrowseDropdown />}
+                        {!exercise.pdf_name && <ResourceBrowseDropdown onPlayground={isReadOnly || isSaving ? undefined : () => setPlaygroundTarget(exercise.clientId)} />}
+                        {isOpen && playgroundTarget === exercise.clientId && <PlaygroundPicker sessions={sessions} onSelect={addPlaygroundActivities} onClose={() => setPlaygroundTarget(null)} />}
                       </>
                     )}
 

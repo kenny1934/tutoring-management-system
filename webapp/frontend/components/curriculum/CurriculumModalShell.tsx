@@ -9,6 +9,7 @@ import { useAsSheet } from "@/hooks/usePopoverSheet";
 import { useBackToClose } from "@/hooks/useBackToClose";
 import { cn } from "@/lib/utils";
 import styles from "./CurriculumJourney.module.css";
+import previewStyles from "./CurriculumModalShell.module.css";
 
 /**
  * Dialog focus management shared by the curriculum overlays (modal shell,
@@ -26,9 +27,9 @@ export function useDialogFocus(panelRef: RefObject<HTMLDivElement | null>) {
     if (e.key !== "Tab") return;
     const root = panelRef.current;
     if (!root) return;
-    const focusables = root.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-    );
+    const focusables = Array.from(root.querySelectorAll<HTMLElement>(
+      'button, [href], input, select, textarea, iframe, [tabindex]:not([tabindex="-1"])'
+    )).filter(element => !element.hasAttribute('disabled') && element.getClientRects().length > 0);
     if (focusables.length === 0) return;
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
@@ -50,6 +51,8 @@ interface CurriculumModalShellProps {
   /** Header row contents (icon, title, spinner); the shell adds the close
    *  button after them. */
   header: ReactNode;
+  /** Compact recovery/actions beside the title, without an extra toolbar row. */
+  headerActions?: ReactNode;
   /** Muted one-liner pinned under the header. */
   subtitle?: ReactNode;
   /** Rows pinned between the subtitle and the scrollable body. */
@@ -60,6 +63,8 @@ interface CurriculumModalShellProps {
   onClose: () => void;
   children: ReactNode;
   inspector?: boolean;
+  wide?: boolean;
+  immersive?: boolean;
   bodyRef?: RefObject<HTMLDivElement | null>;
 }
 
@@ -73,12 +78,15 @@ export function CurriculumModalShell({
   ariaLabel,
   closeLabel,
   header,
+  headerActions,
   subtitle,
   beforeBody,
   previewOpen = false,
   onClose,
   children,
   inspector = false,
+  wide = false,
+  immersive = false,
   bodyRef,
 }: CurriculumModalShellProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -107,7 +115,7 @@ export function CurriculumModalShell({
   return createPortal(
     <div
       data-curriculum-overlay=""
-      className={cn("fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-6 bg-black/50", inspector && styles.inspectorBackdrop)}
+      className={cn("fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-6 bg-black/50", inspector && styles.inspectorBackdrop, immersive && previewStyles.immersive)}
       onClick={onClose}
     >
       <div
@@ -117,12 +125,14 @@ export function CurriculumModalShell({
         aria-label={ariaLabel}
         tabIndex={-1}
         onKeyDown={trapTab}
-        className={cn("bg-paper border-2 border-line-strong rounded-lg shadow-xl w-full max-w-lg max-h-[75vh] flex flex-col overflow-hidden focus:outline-none", inspector && styles.inspectorPanel)}
+        className={cn("bg-paper border-2 border-line-strong rounded-lg shadow-xl w-full max-w-lg max-h-[75vh] flex flex-col overflow-hidden focus:outline-none", inspector && styles.inspectorPanel, wide && "max-w-5xl h-[85dvh] max-h-[calc(100dvh-1rem)]")}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-center gap-2 px-4 py-2.5 border-b border-line-strong/40 dark:border-line-strong/60 bg-gradient-to-r from-teal-50 to-paper dark:from-teal-900/20">
           <div data-curriculum-topic-heading={inspector ? "inspector" : undefined} className={styles.inspectorHeading}>{header}</div>
-          <IconButton icon={X} size="sm" label={closeLabel} onClick={onClose} className="ml-auto" />
+          {headerActions}
+          <IconButton icon={X} size="sm" label={closeLabel} onClick={onClose}
+            className={cn("ml-auto", headerActions && "pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:after:hidden")} />
         </header>
 
         {subtitle && (
@@ -131,9 +141,9 @@ export function CurriculumModalShell({
           </p>
         )}
 
-        {beforeBody}
+        {beforeBody && <div className={previewStyles.toolbar}>{beforeBody}</div>}
 
-        <div ref={bodyRef} data-curriculum-list-scroll className="flex-1 min-h-0 overflow-y-auto"><div className="flow-root">{children}</div></div>
+        <div ref={bodyRef} data-curriculum-list-scroll className="flex-1 min-h-0 overflow-y-auto"><div className={wide ? "h-full flex flex-col min-h-0" : "flow-root"}>{children}</div></div>
       </div>
     </div>,
     document.body

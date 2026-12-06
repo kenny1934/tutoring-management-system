@@ -29,6 +29,8 @@ import { ExerciseSourceField } from "./ExerciseSourceField";
 import { ExercisePageRangeInput } from "./ExercisePageRangeInput";
 import { ExerciseActionButtons } from "./ExerciseActionButtons";
 import { ResourceBrowseDropdown } from "./ResourceBrowseDropdown";
+import { PlaygroundPicker } from "./PlaygroundPicker";
+import type { PlaygroundSelection } from "@/lib/playground";
 import { YouTubeThumbnail } from "@/components/ui/url-badge";
 import { ExerciseDeleteButton } from "./ExerciseDeleteButton";
 import { ExerciseAnswerSection } from "./ExerciseAnswerSection";
@@ -136,6 +138,7 @@ export function ExerciseModal({
   // Filter existing exercises to only show the relevant type
   const [exercises, setExercises] = useState<ExerciseFormItem[]>([]);
   const [focusedRowIndex, setFocusedRowIndex] = useState<number | null>(null);
+  const [playgroundTarget, setPlaygroundTarget] = useState<string | null>(null);
   const [canBrowseFiles, setCanBrowseFiles] = useState(false);
   const [folderTreeOpen, setFolderTreeOpen] = useState(false);
   const [browsingForIndex, setBrowsingForIndex] = useState<number | null>(null);
@@ -148,6 +151,28 @@ export function ExerciseModal({
   const [downloadAllState, setDownloadAllState] = useState<'idle' | 'loading' | 'error'>('idle');
   const [downloadAllAnswersState, setDownloadAllAnswersState] = useState<'idle' | 'loading' | 'error'>('idle');
   const [downloadAllAnswersMessage, setDownloadAllAnswersMessage] = useState<string | undefined>();
+
+  useEffect(() => { if (!isOpen) setPlaygroundTarget(null); }, [isOpen]);
+
+  const addPlaygroundActivities = (activities: PlaygroundSelection[]) => {
+    if (readOnly) return;
+    setExercises(prev => {
+      const index = prev.findIndex(ex => ex.clientId === playgroundTarget);
+      if (index < 0) return prev;
+      const additions = activities.map(activity => ({ ...createExercise(exerciseType), url: activity.url, url_title: activity.title }));
+      const next = [...prev];
+      if (!hasExerciseSource(next[index])) {
+        additions[0] = { ...additions[0], clientId: next[index].clientId, remarks: next[index].remarks };
+        next.splice(index, 1, ...additions);
+      }
+      else next.splice(index + 1, 0, ...additions);
+      return next;
+    });
+    setSelectedIndices(new Set());
+    setFocusedRowIndex(null);
+    setIsDirty(true);
+    setPlaygroundTarget(null);
+  };
 
   // Drag-drop file search state
   const [isDraggingOver, setIsDraggingOver] = useState<number | null>(null);
@@ -615,6 +640,9 @@ export function ExerciseModal({
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // The anchored confirmation owns its buttons and keyboard focus.
+      if (document.querySelector('[data-exercise-delete-confirmation]')) return;
+
       // A curriculum overlay (PDF preview, revision pack, topic browser) is
       // stacked above this modal. Its own capture-phase listener closes it;
       // swallow Escape here so it cannot also close this modal, and keep the
@@ -1402,11 +1430,13 @@ export function ExerciseModal({
               <ReorderableItem key={exercise.clientId} value={exercise.clientId} disabled={readOnly}>
                 {(dragControls) => (
               <div
+                data-exercise-row=""
                 onDragOver={(e) => handleDragOver(e, index)}
                 onDragLeave={handleDragLeave}
                 onDrop={(e) => handleDrop(e, index)}
                 className={cn(
                   "p-3 rounded-lg border border-line bg-raised transition-colors",
+                  styles.exerciseRow,
                   selectedIndices.has(index) && "ring-1 ring-primary border-primary",
                   isDraggingOver === index && "ring-2 ring-primary border-dashed bg-wash"
                 )}
@@ -1510,7 +1540,8 @@ export function ExerciseModal({
                           onOpenFile={() => handleOpenFile(exercise.clientId, exercise.pdf_name)}
                           onPrintFile={() => handlePrintFile(exercise)}
                         />
-                        {!exercise.pdf_name && <ResourceBrowseDropdown />}
+                        {!exercise.pdf_name && <ResourceBrowseDropdown onPlayground={readOnly ? undefined : () => setPlaygroundTarget(exercise.clientId)} />}
+                        {isOpen && playgroundTarget === exercise.clientId && <PlaygroundPicker sessions={[session]} onSelect={addPlaygroundActivities} onClose={() => setPlaygroundTarget(null)} />}
                       </>
                     )}
 

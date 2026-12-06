@@ -595,6 +595,7 @@ export function extractUrlFromPaste(text: string): string {
  * Other → hostname
  */
 const URL_NAME_MAP: Record<string, string> = {
+  'playground.mathconcept.workers.dev': 'MathConcept Playground',
   'youtube.com': 'YouTube',
   'm.youtube.com': 'YouTube',
   'youtu.be': 'YouTube',
@@ -630,6 +631,18 @@ export function getUrlDisplayName(url: string, title?: string): string {
   }
 }
 
+/** Only direct HTTPS activity links from the protected Playground can embed. */
+export function isPlaygroundActivityUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.origin === 'https://playground.mathconcept.workers.dev'
+      && !u.username && !u.password
+      && /^\/activities\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Convert a Google Slides/Docs URL to an embeddable URL.
  * Returns null if not a known embeddable format.
@@ -642,6 +655,8 @@ export function toEmbedUrl(url: string): string | null {
   try {
     const u = new URL(url);
     const host = u.hostname.replace(/^www\./, '');
+
+    if (isPlaygroundActivityUrl(url)) return url;
 
     // Google Docs/Slides/Sheets
     if (host === 'docs.google.com') {

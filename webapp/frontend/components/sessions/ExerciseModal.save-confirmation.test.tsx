@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmProvider } from "@/contexts/ConfirmContext";
 import { ExerciseModal } from "./ExerciseModal";
@@ -29,6 +29,11 @@ vi.mock("./SummerMaterialsSection", () => ({ SummerMaterialsSection: () => null,
 vi.mock("@/components/homework/useHomeworkMarked", () => ({ useHomeworkMarked: () => vi.fn() }));
 vi.mock("@/components/homework/HomeworkCheckList", () => ({ HomeworkCheckList: () => null }));
 vi.mock("./RecapExerciseItem", () => ({ RecapExerciseItem: () => null }));
+
+vi.mock("./PlaygroundPicker", () => ({ PlaygroundPicker: ({ sessions, onSelect }: { sessions: Session[]; onSelect: (items: { url: string; title: string }[]) => void }) => <button onClick={() => onSelect([
+  { url: "https://playground.mathconcept.workers.dev/activities/base-ten/", title: "Base-ten blocks" },
+  { url: "https://playground.mathconcept.workers.dev/activities/fraction-strips/", title: "Fraction strips" },
+])}>Choose activities for {sessions.length} students</button> }));
 
 const session = {
   id: 100, tutor_id: 2, tutor_name: "Assigned Tutor", student_id: 1,
@@ -195,3 +200,62 @@ describe("saving filename summaries", () => {
 });
 
 vi.mock("@/lib/answer-file-utils", () => ({ searchAnswerFile: vi.fn(async () => null), openAnswerFileWithFallback: vi.fn(), downloadAnswerFileWithFallback: vi.fn() }));
+
+
+it.each([false, true])("adds multiple Playground activities to a draft with bulk=%s", async bulk => {
+  render(<ConfirmProvider>{bulk
+    ? <BulkExerciseModal sessions={[session, { ...session, id: 101, student_id: 2 }]} exerciseType="CW" isOpen onClose={mocks.close} />
+    : <ExerciseModal session={session} exerciseType="CW" isOpen onClose={mocks.close} />}
+  </ConfirmProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Add classwork" }));
+  fireEvent.click(screen.getByRole("button", { name: "Browse educational resources" }));
+  fireEvent.click(screen.getByRole("link", { name: /MathConcept Playground/ }));
+  if (bulk) fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  expect(screen.queryByText("Confirm bulk assignment")).toBeNull();
+  assertNotSaved();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: `Choose activities for ${bulk ? 2 : 1} students` })); });
+  expect(screen.getByDisplayValue("https://playground.mathconcept.workers.dev/activities/base-ten/")).toBeInTheDocument();
+  expect(screen.getByDisplayValue("https://playground.mathconcept.workers.dev/activities/fraction-strips/")).toBeInTheDocument();
+  expect(screen.getAllByPlaceholderText("PDF path or URL (drag & drop supported)")).toHaveLength(2);
+  assertNotSaved();
+});
+
+
+it.each([false, true])("keeps delete confirmation separate from row layout and handles cancel with bulk=%s", async bulk => {
+  render(<ConfirmProvider>{bulk
+    ? <BulkExerciseModal sessions={[session, { ...session, id: 101, student_id: 2 }]} exerciseType="CW" isOpen onClose={mocks.close} />
+    : <ExerciseModal session={session} exerciseType="CW" isOpen onClose={mocks.close} />}
+  </ConfirmProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Add classwork" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove exercise" }));
+  const cancel = screen.getByRole("button", { name: "Cancel delete" });
+  await waitFor(() => expect(cancel).toHaveFocus());
+  fireEvent.keyDown(cancel, { key: "Enter" });
+  expect(screen.getByLabelText("Remove exercise")).toBeInTheDocument();
+  fireEvent.keyDown(cancel, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm delete" })).toBeNull());
+  expect(screen.getByRole("button", { name: "Remove exercise" })).toBeInTheDocument();
+  expect(screen.queryByText("You have unsaved changes. Discard them?")).toBeNull();
+  assertNotSaved();
+});
+
+
+it.each([false, true])("dims only the selected exercise and cancels through its veil with bulk=%s", async bulk => {
+  render(<ConfirmProvider>{bulk
+    ? <BulkExerciseModal sessions={[session, { ...session, id: 101, student_id: 2 }]} exerciseType="CW" isOpen onClose={mocks.close} />
+    : <ExerciseModal session={session} exerciseType="CW" isOpen onClose={mocks.close} />}
+  </ConfirmProvider>);
+  await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Add classwork" })[0]); });
+  await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: "Add classwork" })[0]); });
+  const bins = screen.getAllByRole("button", { name: "Remove exercise" });
+  const firstRow = bins[0].closest('[data-exercise-row]')!, secondRow = bins[1].closest('[data-exercise-row]')!;
+  fireEvent.click(bins[0]);
+  const veil = screen.getByLabelText("Cancel exercise deletion");
+  expect(firstRow).toContainElement(veil);
+  expect(secondRow.querySelector('[data-exercise-delete-veil]')).toBeNull();
+  fireEvent.pointerDown(veil);
+  fireEvent.click(veil);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm delete" })).toBeNull());
+  expect(screen.getAllByRole("button", { name: "Remove exercise" })).toHaveLength(2);
+  assertNotSaved();
+});

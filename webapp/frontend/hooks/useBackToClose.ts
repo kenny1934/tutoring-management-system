@@ -80,7 +80,11 @@ function skipStaleEntries() {
  *   changes can, and stays open, its entry goes back so the next back asks
  *   again.
  */
-export function useBackToClose(open: boolean, onBack: () => void) {
+export function useBackToClose(
+  open: boolean,
+  onBack: () => void,
+  { settleMs = SETTLE_MS }: { settleMs?: number } = {},
+) {
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
   const openRef = useRef(open);
@@ -131,7 +135,7 @@ export function useBackToClose(open: boolean, onBack: () => void) {
       window.setTimeout(() => {
         document.removeEventListener("click", onLink, true);
         if (!navigating && window.location.href === openedAt && entryId() === id && !currentEntryIsProtected()) window.history.back();
-      }, SETTLE_MS);
+      }, settleMs);
     };
-  }, [open]);
+  }, [open, settleMs]);
 }

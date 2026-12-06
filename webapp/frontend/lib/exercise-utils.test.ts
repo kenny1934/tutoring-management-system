@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  isPlaygroundActivityUrl,
+  toEmbedUrl,
+  getUrlDisplayName,
   parsePageInput,
   parseExerciseRemarks,
   combineExerciseRemarks,
@@ -318,5 +321,27 @@ describe('duplicate detection', () => {
 
   it('returns empty for empty name', () => {
     expect(findDuplicatesFromIndex('', 1, 5)).toEqual([]);
+  });
+});
+
+
+describe('Playground activity links', () => {
+  it('preserves direct activity URLs including query and fragment', () => {
+    const url = 'https://playground.mathconcept.workers.dev/activities/base-ten/?mode=explore#task';
+    expect(toEmbedUrl(url)).toBe(url);
+    expect(getUrlDisplayName(url)).toBe('MathConcept Playground');
+  });
+  it.each([
+    'http://playground.mathconcept.workers.dev/activities/base-ten/',
+    'https://playground.mathconcept.workers.dev.evil.example/activities/base-ten/',
+    'https://user:pass@playground.mathconcept.workers.dev/activities/base-ten/',
+    'https://playground.mathconcept.workers.dev:444/activities/base-ten/',
+    'https://playground.mathconcept.workers.dev/',
+    'https://playground.mathconcept.workers.dev/activities/base-ten/activity.js',
+    'https://playground.mathconcept.workers.dev/cdn-cgi/access/login',
+    'invalid',
+  ])('does not embed %s', url => {
+    expect(isPlaygroundActivityUrl(url)).toBe(false);
+    expect(toEmbedUrl(url)).toBeNull();
   });
 });
