@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Session } from "@/types";
@@ -23,7 +23,7 @@ vi.mock("@/components/homework/HomeworkCountsProvider", () => ({
 vi.mock("@/components/homework/HomeworkCheckBadge", () => ({ HomeworkCheckBadge: () => null }));
 vi.mock("@/components/ui/action-buttons", () => ({ SessionActionButtons: () => null }));
 vi.mock("@/components/sessions/SessionDetailPopover", () => ({
-  SessionDetailPopover: ({ returnFocusTo }: { returnFocusTo: HTMLElement }) => <div role="dialog" aria-label={returnFocusTo.getAttribute("aria-label") ?? ""} />,
+  SessionDetailPopover: ({ returnFocusTo, dockTarget, session, onClose }: { onClose: () => void; returnFocusTo: HTMLElement; dockTarget?: HTMLElement; session: Session }) => <div role={dockTarget ? "region" : "dialog"} aria-label={dockTarget ? "Session details" : returnFocusTo.getAttribute("aria-label") ?? ""}>{session.student_name}<button onClick={onClose}>Close details</button></div>,
 }));
 vi.mock("@/components/sessions/WeeklyGridView", () => ({ WeeklyGridView: () => <div>Week grid fixture</div> }));
 vi.mock("@/components/sessions/DailyGridView", () => ({ DailyGridView: () => <div>Day grid fixture</div> }));
@@ -52,6 +52,8 @@ afterEach(() => {
   sessions.weekly = "ready";
   sessions.rows = [];
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  localStorage.removeItem("sessions-workspace");
   retry.mockClear();
   window.history.replaceState({}, "", "/");
 });
@@ -117,5 +119,57 @@ it("supports J/K and lets Enter and Space operate the focused disclosure, checkb
 
   screen.getByRole("button", { name: "Open session for Student 1" }).focus();
   await user.keyboard("{Enter}");
-  expect(screen.getByRole("dialog", { name: "Open session for Student 1" })).toBeInTheDocument();
+  expect(await screen.findByRole("dialog", { name: "Open session for Student 1" })).toBeInTheDocument();
+});
+
+it("keeps selection, row identity and keyboard navigation while docking and changing columns", async () => {
+  let width = 4864;
+  const resizeCallbacks = new Set<() => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resizeCallbacks.add(callback); }
+    observe() {} disconnect() {} unobserve() {}
+  });
+  const measure = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute("data-session-workspace") ? { ...measure.call(this), width } as DOMRect : measure.call(this);
+  });
+  sessions.rows = [1, 2, 3, 4].map(id => ({
+    id, student_id: id, student_name: `Student ${id}`, tutor_id: id <= 2 ? 1 : 2, tutor_name: id <= 2 ? "Tutor One" : "Tutor Two",
+    session_date: "2026-11-05", time_slot: "14:00 - 15:00", session_status: "Scheduled", enrollment_payment_status: "Paid",
+  } as Session));
+  const user = userEvent.setup();
+  const { container } = render(<SessionsPage />);
+  Object.defineProperty(container.querySelector('[data-native-scroll="sessions-list"]'), "scrollTo", { value: vi.fn() });
+  const opener = screen.getByRole("button", { name: "Open session for Student 1" });
+  const checkbox = screen.getByRole("checkbox", { name: "Select session for Student 1" });
+  await user.click(checkbox);
+  await user.click(opener);
+  expect(await screen.findByRole("region", { name: "Session details" })).toHaveTextContent("Student 1");
+  expect(screen.getByRole("heading", { name: "Tutor One" })).toBeInTheDocument();
+  await user.keyboard("j");
+  expect(screen.getByRole("region", { name: "Session details" })).toHaveTextContent("Student 2");
+  await user.click(screen.getByRole("button", { name: "Tutor columns", pressed: true }));
+  expect(screen.queryByRole("heading", { name: "Tutor One" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open session for Student 1" })).toBe(opener);
+  expect(checkbox).toBeChecked();
+  const resizer = screen.getByRole("separator", { name: "Resize session details" });
+  resizer.focus();
+  await user.keyboard("{End}");
+  expect(resizer).toHaveAttribute("aria-valuenow", "640");
+  await user.keyboard("{Home}");
+  expect(resizer).toHaveAttribute("aria-valuenow", "480");
+  act(() => { width = 1100; resizeCallbacks.forEach(callback => callback()); });
+  expect(screen.queryByRole("complementary", { name: "Session details pane" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open session for Student 1" })).toBe(opener);
+  expect(checkbox).toBeChecked();
+  expect(screen.getByRole("dialog")).toHaveTextContent("Student 2");
+  act(() => { width = 2300; resizeCallbacks.forEach(callback => callback()); });
+  expect(screen.getByRole("region", { name: "Session details" })).toHaveTextContent("Student 2");
+  expect(screen.getByRole("button", { name: "Tutor columns", pressed: false })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Close details" }));
+  expect(screen.getByRole("button", { name: "Open session for Student 2" })).toHaveFocus();
+  await user.click(screen.getByRole("button", { name: "Open session for Student 2" }));
+  await user.click(screen.getByRole("button", { name: "The day after" }));
+  expect(screen.queryByRole("region", { name: "Session details" })).not.toBeInTheDocument();
+  expect(screen.getByText("Select a session to see its details.")).toBeInTheDocument();
 });

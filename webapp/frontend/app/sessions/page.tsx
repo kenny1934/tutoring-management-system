@@ -1,5 +1,10 @@
 "use client";
 
+import workspaceStyles from "@/components/sessions/SessionWorkspace.module.css";
+import { useSessionWorkspace } from "@/components/sessions/useSessionWorkspace";
+import { SessionLayoutControls } from "@/components/sessions/SessionLayoutControls";
+import { SessionTutorGroups } from "@/components/sessions/SessionTutorGroups";
+
 import { sameTimeSlot } from "@/lib/time-slots";
 
 import { NativeRequestError } from "@/components/design-preview/NativeRequestError";
@@ -527,6 +532,14 @@ function SessionsPageContent() {
     [proposalsForSlots, tutorFilter, selectedLocation, effectiveSummerFilter]
   );
 
+  const workspace = useSessionWorkspace();
+  const compactRows = workspace.compact && workspace.width >= 1400;
+  const docked = viewMode === "list" && workspace.width >= 1400 && workspace.dock;
+  const tutorColumns = !tutorFilter && !isPendingMakeupsView && workspace.columns && workspace.width >= 2200
+    ? Math.max(1, Math.min(4, Math.floor((workspace.width - (docked ? workspace.detailWidth : 0) - 80) / 600)))
+    : 1;
+  const [dockTarget, setDockTarget] = useState<HTMLDivElement | null>(null);
+
   // Popover state for list view
   const [popoverSession, setPopoverSession] = useState<Session | null>(null);
   const [popoverClickPosition, setPopoverClickPosition] = useState<{ x: number; y: number } | null>(null);
@@ -799,6 +812,7 @@ function SessionsPageContent() {
       ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
       : { x: event.clientX, y: event.clientY });
     setPopoverSession(session);
+    if (docked) setFocusedSessionId(session.id);
   };
 
   // The groups the list renders, and what tells one from another.
@@ -1014,7 +1028,7 @@ function SessionsPageContent() {
       return groupedByUrgencyTier.flatMap(([_, tierSessions]) => tierSessions.map(s => s.id));
     }
     // For normal view, use groupedSessions order (by date and time slot)
-    return groupedSessions.flatMap((group) => group.sessions.map(s => s.id));
+    return groupedSessions.flatMap((group) => flattenSummerClusters(group.sessions).map(({ session }) => session.id));
   }, [groupedSessions, groupedByUrgencyTier]);
 
   // Visible session IDs - excludes sessions in collapsed time slots
@@ -1027,7 +1041,7 @@ function SessionsPageContent() {
     }
     return groupedSessions
       .filter((group) => !collapsedSlots.has(group.key))
-      .flatMap((group) => group.sessions.map(s => s.id));
+      .flatMap((group) => flattenSummerClusters(group.sessions).map(({ session }) => session.id));
   }, [allSessionIds, groupedSessions, groupedByUrgencyTier, collapsedSlots]);
 
   const selectedSessions = useMemo(() => {
@@ -1467,7 +1481,7 @@ function SessionsPageContent() {
       if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
       const control = target?.closest("button, a[href], [role='button'], [role='tab']");
       if (control && (e.key === "Enter" || e.key === " ")) return;
-      if (popoverSession || bulkExerciseType || bulkRateModalOpen || bulkTutorModalOpen || quickActionSession || isCommandPaletteOpen) return;
+      if ((popoverSession && !docked) || target?.closest("[data-session-details], [role='dialog']") || bulkExerciseType || bulkRateModalOpen || bulkTutorModalOpen || quickActionSession || isCommandPaletteOpen) return;
 
       // Read latest values from refs (avoids needing these as effect deps)
       const currentSessions = sessionsRef.current;
@@ -1551,10 +1565,12 @@ function SessionsPageContent() {
           // Move down
           const nextIndex = currentIndex < visibleSessionIds.length - 1 ? currentIndex + 1 : 0;
           setFocusedSessionId(visibleSessionIds[nextIndex]);
+          if (docked && popoverSession) setPopoverSession(currentSessions.find(s => s.id === visibleSessionIds[nextIndex]) ?? null);
         } else {
           // Move up
           const prevIndex = currentIndex > 0 ? currentIndex - 1 : visibleSessionIds.length - 1;
           setFocusedSessionId(visibleSessionIds[prevIndex]);
+          if (docked && popoverSession) setPopoverSession(currentSessions.find(s => s.id === visibleSessionIds[prevIndex]) ?? null);
         }
       } else if (key === 'enter' && focusedSessionId) {
         e.preventDefault();
@@ -1677,7 +1693,7 @@ function SessionsPageContent() {
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [viewMode, isPendingMakeupsView, visibleSessionIds, focusedSessionId, popoverSession, bulkExerciseType, bulkRateModalOpen, bulkTutorModalOpen, quickActionSession, isCommandPaletteOpen, clearSelection, toggleSelect]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [viewMode, docked, isPendingMakeupsView, visibleSessionIds, focusedSessionId, popoverSession, bulkExerciseType, bulkRateModalOpen, bulkTutorModalOpen, quickActionSession, isCommandPaletteOpen, clearSelection, toggleSelect]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll focused card into view
   useEffect(() => {
@@ -1703,6 +1719,7 @@ function SessionsPageContent() {
   // Clear focus when filters change
   useEffect(() => {
     setFocusedSessionId(null);
+    setPopoverSession(null);
   }, [selectedDate, statusFilter, tutorFilter, selectedLocation, summerFilter]);
 
   // Mark visible time slots as "seen" after initial render (to skip stagger on re-expand)
@@ -2164,6 +2181,11 @@ function SessionsPageContent() {
         </div>
       )}
       </div>
+      {viewMode === "list" && workspace.width >= 1400 && (
+        <SessionLayoutControls compact={workspace.compact} columns={workspace.columns} dock={workspace.dock}
+          showColumns={!tutorFilter && !isPendingMakeupsView && workspace.width >= 2200}
+          onChange={workspace.save} />
+      )}
       </div>
     </PageHeader>
   );
@@ -2488,7 +2510,7 @@ function SessionsPageContent() {
                                     )}
                                   >
                                     {/* Main content */}
-                                    <div className="flex-1 p-2 sm:p-3 min-w-0">
+                                    <div data-session-row-body className="flex-1 p-2 sm:p-3 min-w-0">
                                       <div className="flex items-start justify-between gap-2">
                                         <div data-native-session-identity className="space-y-1 flex-1 min-w-0">
                                           {/* Student name + badges */}
@@ -2496,7 +2518,7 @@ function SessionsPageContent() {
                                             <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">
                                               {selectedLocation === "All Locations" && session.location && `${session.location}-`}{session.school_student_id}
                                             </span>
-                                            <button type="button" data-session-open aria-haspopup="dialog"
+                                            <button type="button" data-session-open aria-haspopup={docked ? undefined : "dialog"}
                                               aria-label={`Open session for ${session.student_name}`}
                                               onClick={(e) => { e.stopPropagation(); handleCardClick(session, e); }}
                                               className="truncate rounded-sm text-start text-sm font-bold text-foreground hover:underline">
@@ -2712,7 +2734,7 @@ function SessionsPageContent() {
                           </div>
 
                           {/* Center: time slot label */}
-                          <div className="flex-1 flex items-center sm:justify-center gap-1 sm:gap-2">
+                          <div className={cn("flex-1 flex items-center gap-1 sm:gap-2", workspace.width < 1400 && "sm:justify-center")}>
                             <h3 className="text-base font-semibold text-foreground sm:text-lg">
                               <button type="button" aria-expanded={!isCollapsed} aria-controls={`session-group-${slotKey}`}
                                 onClick={() => toggleSlot(slotKey)}
@@ -2816,7 +2838,7 @@ function SessionsPageContent() {
                           className="overflow-hidden"
                         >
                           <div className="space-y-2 ml-0 sm:ml-4 p-1">
-                            {flattenSummerClusters(sessionsInSlot).map(({ session, classHeader }, sessionIndex, flatRows) => {
+                            <SessionTutorGroups sessions={sessionsInSlot} columns={tutorColumns}>{({ session, classHeader }, sessionIndex, flatRows) => {
                         const displayStatus = getDisplayStatus(session);
                         const statusConfig = getSessionStatusConfig(displayStatus);
                         const StatusIcon = statusConfig.Icon;
@@ -2824,7 +2846,7 @@ function SessionsPageContent() {
                         const isNewTutor = prevSession && prevSession.tutor_name !== session.tutor_name;
                         return (
                           <div key={session.id}>
-                            {isNewTutor && (
+                            {isNewTutor && tutorColumns === 1 && (
                               <div className="border-t-2 border-dashed border-line-strong my-3" />
                             )}
                             {classHeader && <SummerClassHeader classInfo={classHeader} />}
@@ -2874,8 +2896,8 @@ function SessionsPageContent() {
                               </button>
 
                               {/* Main content */}
-                              <div className="flex-1 p-2 sm:p-3 min-w-0">
-                                <div className="flex items-start justify-between gap-2" style={{ opacity: statusConfig.opacity ?? 1 }}>
+                              <div data-session-row-body className="flex-1 p-2 sm:p-3 min-w-0">
+                                <div data-session-row-content className="flex items-start justify-between gap-2" style={{ opacity: statusConfig.opacity ?? 1 }}>
                                   {/* Left side - Session info */}
                                   <div data-native-session-identity className="space-y-1 flex-1 min-w-0">
                                     <div className="flex items-center gap-2 flex-wrap">
@@ -2889,7 +2911,7 @@ function SessionsPageContent() {
                                         )}>
                                           {selectedLocation === "All Locations" && session.location && `${session.location}-`}{session.school_student_id}
                                         </span>
-                                        <button type="button" data-session-open aria-haspopup="dialog"
+                                        <button type="button" data-session-open aria-haspopup={docked ? undefined : "dialog"}
                                           aria-label={`Open session for ${session.student_name}`}
                                           onClick={(e) => { e.stopPropagation(); handleCardClick(session, e); }}
                                           className={cn(
@@ -2930,7 +2952,7 @@ function SessionsPageContent() {
                                   </div>
 
                                   {/* Right side - Status text + Proposal Indicator */}
-                                  <div className="flex flex-col items-end gap-0.5 flex-shrink-0 text-right">
+                                  <div data-session-status className="flex flex-col items-end gap-0.5 flex-shrink-0 text-right">
                                     <p className={cn("text-sm font-medium truncate max-w-[80px] sm:max-w-none", statusConfig.textClass)}>
                                       {displayStatus}
                                     </p>
@@ -2979,7 +3001,7 @@ function SessionsPageContent() {
                                   }
                                   onLoadingChange={handleActionLoadingChange}
                                   loadingActionId={loadingSessionActions.get(session.id) || null}
-                                  className="mt-1.5 mx-2 sm:mx-3 -mb-2 sm:-mb-3 px-2 sm:px-3 py-1.5 bg-black/[0.03] dark:bg-white/[0.04] rounded-t"
+                                  className={cn("session-row-actions mt-1.5 mx-2 sm:mx-3 -mb-2 sm:-mb-3 px-2 sm:px-3 py-1.5 bg-black/[0.03] dark:bg-white/[0.04] rounded-t", compactRows && "!mx-0 !mb-0 !mt-1 !py-1")}
                                 />
                               </div>
 
@@ -2994,7 +3016,7 @@ function SessionsPageContent() {
                             </motion.div>
                           </div>
                         );
-                            })}
+                            }}</SessionTutorGroups>
 
                             {/* Proposed Sessions for this time slot */}
                             {proposedSessions
@@ -3039,8 +3061,17 @@ function SessionsPageContent() {
         {popoverSession && (
           <SessionDetailPopover
             session={popoverSession}
+            dockTarget={docked ? dockTarget : null}
+            showLocationPrefix={selectedLocation === "All Locations"}
             isOpen={!!popoverSession}
-            onClose={() => setPopoverSession(null)}
+            onClose={() => {
+              if (docked) {
+                const card = cardRefsMap.current.get(popoverSession.id);
+                const trigger = card?.querySelector<HTMLElement>("[data-session-open]");
+                (trigger ?? card ?? popoverTrigger.current)?.focus({ preventScroll: true });
+              }
+              setPopoverSession(null);
+            }}
             clickPosition={popoverClickPosition}
             transitionSource={cardRefsMap.current.get(popoverSession.id) ?? null}
             returnFocusTo={popoverTrigger.current}
@@ -3274,24 +3305,50 @@ function SessionsPageContent() {
     <NativeSessionsPresentation>
       <PageSurface fullHeight>
         {isList && <SessionsDaySwipe containerRef={scrollContainerRef} enabled={!isDatelessView && !loading} onPrevious={() => shiftDay(-1)} onNext={() => shiftDay(1)} />}
+        <div ref={workspace.ref} data-session-workspace className={cn(workspaceStyles.workspace, isList && compactRows && workspaceStyles.compact)}>
         <div
           ref={isList ? scrollContainerRef : undefined}
           data-native-scroll={isList ? "sessions-list" : undefined}
-          className={cn("min-h-0 flex-1", isList ? "overflow-y-auto" : "overflow-hidden")}
+          className={cn(workspaceStyles.scroll, "min-h-0 flex-1", isList ? "overflow-y-auto" : "overflow-hidden")}
         >
-          <div className={cn("flex flex-col gap-2 p-4 sm:gap-3 sm:p-6", !isList && "h-full")}>
+          <div className={cn("flex flex-col gap-2 p-4 sm:gap-3 sm:p-6", isList && workspaceStyles.list, !isList && "h-full")}>
             <div ref={setToolbarElement} className={cn("shrink-0", isList && "sticky top-0 z-30")}>
-              <div className="surface-bar pt-1.5 sm:pt-2">
+              <div className={cn("surface-bar pt-1.5 sm:pt-2", isList && workspaceStyles.toolbar)}>
                 {toolbarContent}
               </div>
             </div>
+            <div className={cn(isList ? workspaceStyles.listContent : "contents", isList && tutorColumns > 1 && workspaceStyles.columns)}>
             {!showSkeleton && !showLoadError && afterLastDayBanner}
             {loadingContent}
             {loadErrorContent}
             {listContent}
             {calendarContent}
+            </div>
           </div>
           {isList && !showSkeleton && !showLoadError && <ScrollToTopButton />}
+        </div>
+        {docked && <aside className={workspaceStyles.details} style={{ width: workspace.detailWidth }} aria-label="Session details pane">
+          <div role="separator" aria-label="Resize session details" aria-orientation="vertical" aria-valuemin={480} aria-valuemax={640} aria-valuenow={workspace.detailWidth} tabIndex={0}
+            className={workspaceStyles.resize}
+            onKeyDown={event => {
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
+                event.preventDefault();
+                workspace.save({ detailWidth: event.key === "Home" ? 480 : event.key === "End" ? 640 : workspace.detailWidth + (event.key === "ArrowLeft" ? 16 : -16) });
+              }
+            }}
+            onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); }}
+            onPointerMove={event => {
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                const right = workspace.ref.current?.getBoundingClientRect().right;
+                if (right !== undefined) workspace.save({ detailWidth: right - event.clientX });
+              }
+            }}
+            onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }}
+          />
+          <div ref={setDockTarget} className={workspaceStyles.detailScroll}>
+            {!popoverSession && <div className={workspaceStyles.empty}><h2 className={workspaceStyles.paneSectionTitle}>Session details</h2><p>Select a session to see its details.</p></div>}
+          </div>
+        </aside>}
         </div>
         {listDialogs}
         {!isList && !showSkeleton && !showLoadError && (
