@@ -236,7 +236,7 @@ const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(w
 const worksheet = () => screen.getByTestId("worksheet");
 const opened = (name: string) => waitFor(() => expect(worksheet()).toHaveTextContent(name));
 /** Drawing waits until the lesson's ink has loaded, which the header reports. */
-const inkLoaded = () => screen.findByText("Saved");
+const inkLoaded = () => screen.findByText("Ink saved");
 const drawAStroke = () => fireEvent.click(within(worksheet()).getByRole("button", { name: "Draw a stroke" }));
 const strokesShown = () => within(worksheet()).getByText(/Strokes on the first page/).textContent;
 
