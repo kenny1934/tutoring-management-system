@@ -28,7 +28,7 @@ import { getTutorSortName } from "@/components/zen/utils/sessionSorting";
 import { CategoryDropdown } from "@/components/terminations/CategoryDropdown";
 import { GradeBadge } from "@/components/ui/grade-label";
 import { isHomeBranch } from "@/lib/employment";
-import { Button, Input, PageHeader, Segmented } from "@/components/controls";
+import { Button, Input, PageHeader, Segmented, SegmentedSkeleton, type SegmentedOption } from "@/components/controls";
 
 // Lazy load chart components to keep Recharts (~40KB) out of initial bundle
 const TerminationTrendChart = dynamic(
@@ -1314,18 +1314,21 @@ function SortToggle({ sortBy, onChange }: { sortBy: StatDetailSort; onChange: (v
   );
 }
 
+const STAT_VIEW_OPTIONS: SegmentedOption<'list' | 'grid'>[] = [
+  { value: 'list', label: 'List', icon: LayoutList },
+  { value: 'grid', label: 'Grid', icon: Grid3X3 },
+];
+
 function ViewToggle({ viewMode, onChange }: { viewMode: 'list' | 'grid'; onChange: (v: 'list' | 'grid') => void }) {
   return (
     <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
       <span>View:</span>
       <Segmented
+        appearance="expressive"
         label="View"
         value={viewMode}
         onChange={onChange}
-        options={[
-          { value: 'list', label: 'List', icon: LayoutList },
-          { value: 'grid', label: 'Grid', icon: Grid3X3 },
-        ]}
+        options={STAT_VIEW_OPTIONS}
       />
     </div>
   );
@@ -1394,15 +1397,26 @@ function StatDetailContent({
     };
   }, [enrollTransferData, filterStudents]);
 
+  const viewMode = gridViewActive ? 'grid' : 'list';
+
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-10">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      <div>
+        <div aria-hidden="true" className="mb-2 flex items-center gap-2">
+          <span className="h-8 flex-1 rounded-md bg-tint" />
+          <span className="h-8 w-24 rounded-md bg-tint" />
+          <div className="flex items-center gap-1 text-[11px]">
+            <span className="invisible">View:</span>
+            <SegmentedSkeleton options={STAT_VIEW_OPTIONS} value={viewMode} />
+          </div>
+        </div>
+        <div role="status" className="flex items-center justify-center py-10">
+          <Loader2 aria-hidden="true" className="h-6 w-6 animate-spin text-muted-foreground motion-reduce:animate-none" />
+          <span className="sr-only">Loading student details...</span>
+        </div>
       </div>
     );
   }
-
-  const viewMode = gridViewActive ? 'grid' : 'list';
 
   // Toolbar: search + sort + view toggle
   const toolbar = (

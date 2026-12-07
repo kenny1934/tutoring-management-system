@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useId, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useNativeSessionsHref } from "@/components/design-preview/NativeNavigationMemory";
 import Link from "next/link";
@@ -51,6 +51,10 @@ const SLIDE_MS = 350;
  * width, which only worked while the sidebar's frosted background happened
  * to make the sidebar the box fixed things are measured from.
  */
+function isInSection(pathname: string, href: string) {
+  return pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
+}
+
 function placeTooltip(item: HTMLElement) {
   const sidebar = item.closest("[data-sidebar-panel]")?.getBoundingClientRect();
   if (!sidebar) return;
@@ -68,6 +72,8 @@ function placeTooltip(item: HTMLElement) {
 export function Sidebar() {
   const sessionsHref = useNativeSessionsHref("/sessions");
   const pathname = usePathname();
+  const navigationId = useId();
+  const adminPagesId = useId();
   const { user, isAdmin, isSuperAdmin, isSupervisor, isGuest, isReadOnly, effectiveRole, isImpersonating, impersonatedTutor, logout } = useAuth();
   const { selectedLocation, setSelectedLocation, locations, setLocations, mounted } = useLocation();
   const { viewMode, setViewMode } = useRole();
@@ -239,7 +245,10 @@ export function Sidebar() {
       {/* Logo Header */}
       <div className="flex-shrink-0 flex min-h-16 items-center justify-between px-3 py-2 border-b border-line">
         <button
+          type="button"
           onClick={toggleCollapsed}
+          aria-controls={navigationId}
+          aria-expanded={!isCollapsed}
           className="flex w-full items-center rounded-md hover:bg-foreground/5 active:bg-foreground/10 transition-colors cursor-pointer"
           aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -259,21 +268,23 @@ export function Sidebar() {
           ref={desktopNavRef as React.RefObject<HTMLDivElement> | undefined}
           className="h-full overflow-y-auto scrollbar-hide"
         >
-        <nav className="space-y-1 px-3 py-3">
+        <nav id={navigationId} aria-label="Main navigation" className="space-y-1 px-3 py-3">
         {mainNavigation.map((item) => {
-          const isActive = pathname === item.href;
+          const isActive = isInSection(pathname, item.href);
           const showExpanded = !rail;
           return (
             <div
               key={item.name}
               className={cn("relative", !showExpanded && "tooltip-wrapper")}
               data-tooltip={item.name}
-              onMouseEnter={(e) => {
-                if (!showExpanded) placeTooltip(e.currentTarget);
-              }}
+              onMouseEnter={(e) => { if (!showExpanded) placeTooltip(e.currentTarget); }}
+              onFocus={(e) => { if (!showExpanded) placeTooltip(e.currentTarget); }}
             >
               <Link
                 href={item.href === "/sessions" ? sessionsHref : item.href}
+                aria-current={pathname === item.href ? "page" : isActive ? "location" : undefined}
+                aria-label={showExpanded ? undefined : item.name}
+                aria-description={item.name === "Inbox" && unreadCount?.count ? `${unreadCount.count} unread` : undefined}
                 prefetch={true}
                 style={{
                   transition: `background-color ${isActive ? '350ms' : '200ms'} var(--ease-out), color ${isActive ? '350ms' : '200ms'} var(--ease-out)`
@@ -365,10 +376,13 @@ export function Sidebar() {
                 className={cn("relative", !showExpanded && "tooltip-wrapper")}
                 data-tooltip={adminExpanded ? "Hide admin pages" : "Show admin pages"}
                 onMouseEnter={(e) => { if (!showExpanded) placeTooltip(e.currentTarget); }}
+                onFocus={(e) => { if (!showExpanded) placeTooltip(e.currentTarget); }}
               >
                 <button
+                  type="button"
                   onClick={() => setAdminExpanded(!adminExpanded)}
                   aria-expanded={adminExpanded}
+                  aria-controls={adminPagesId}
                   aria-label={showExpanded ? undefined : "Admin pages"}
                   className={cn(
                     "relative w-full flex items-center gap-3 whitespace-nowrap rounded-2xl px-[14px] py-2 text-sm font-medium transition-colors",
@@ -389,14 +403,14 @@ export function Sidebar() {
                   the main menu's, open or closed, so nothing shifts sideways
                   as the sidebar moves. The smaller icons and text under the
                   Admin heading show they belong to it. */}
-              <div className={cn(
+              <div id={adminPagesId} inert={!adminExpanded} className={cn(
                 "grid transition-[grid-template-rows] duration-200",
                 adminExpanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
               )}>
                 <div className="overflow-hidden">
                 <div className="mt-1 space-y-1">
                   {adminNavigation.map((item) => {
-                    const isActive = pathname.startsWith(item.href);
+                    const isActive = isInSection(pathname, item.href);
                     const { count: badgeCount, color: badgeColor, showOpen } = adminBadgeFor(item.name);
                     return (
                       <div
@@ -404,10 +418,12 @@ export function Sidebar() {
                         className={cn("relative", !showExpanded && "tooltip-wrapper")}
                         data-tooltip={item.name}
                         onMouseEnter={(e) => { if (!showExpanded) placeTooltip(e.currentTarget); }}
+                        onFocus={(e) => { if (!showExpanded) placeTooltip(e.currentTarget); }}
                       >
                         <Link
                           href={item.href}
                           aria-label={showExpanded ? undefined : item.name}
+                          aria-current={pathname === item.href ? "page" : isActive ? "location" : undefined}
                           className={cn(
                             ADMIN_ITEM,
                             isActive
@@ -457,13 +473,15 @@ export function Sidebar() {
                       className={cn("relative", !showExpanded && "tooltip-wrapper")}
                       data-tooltip="Debug"
                       onMouseEnter={(e) => { if (!showExpanded) placeTooltip(e.currentTarget); }}
+                      onFocus={(e) => { if (!showExpanded) placeTooltip(e.currentTarget); }}
                     >
                       <Link
                         href="/admin/debug"
                         aria-label={showExpanded ? undefined : "Debug"}
+                        aria-current={pathname === "/admin/debug" ? "page" : isInSection(pathname, "/admin/debug") ? "location" : undefined}
                         className={cn(
                           ADMIN_ITEM,
-                          pathname.startsWith("/admin/debug")
+                          isInSection(pathname, "/admin/debug")
                             ? "bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 font-medium"
                             : "text-foreground/60 hover:bg-foreground/5 hover:text-foreground/80"
                         )}

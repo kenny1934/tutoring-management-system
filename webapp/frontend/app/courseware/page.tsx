@@ -13,7 +13,7 @@ import { useLocation } from "@/contexts/LocationContext";
 import { CompactErrorBoundary } from "@/components/ui/error-boundary";
 import { formatDateCompact } from "@/lib/formatters";
 import { PageSurface } from "@/components/layout/PageSurface";
-import { Button, IconButton, Input, Select, Label, Segmented, CountBadge, LABEL_CLASS, PageHeader } from "@/components/controls";
+import { Button, IconButton, Input, Select, Label, Segmented, SegmentedSkeleton, type SegmentedOption, CountBadge, LABEL_CLASS, PageHeader } from "@/components/controls";
 import { PageTransition, StickyNote } from "@/lib/design-system";
 import {
   BookOpen,
@@ -807,6 +807,11 @@ async function withTimeout<T>(
 type SortOption = "name-asc" | "name-desc" | "date-desc" | "date-asc";
 type ViewMode = "grid" | "list";
 
+const FILE_VIEW_OPTIONS: SegmentedOption<ViewMode>[] = [
+  { value: "list", icon: List, title: "List view", label: <span className="sr-only">List view</span> },
+  { value: "grid", icon: LayoutGrid, title: "Grid view", label: <span className="sr-only">Grid view</span> },
+];
+
 // The summer whose courseware index the Browse tab surfaces: the calendar
 // year at page load (the year-listing configs endpoint is admin-gated).
 const SUMMER_YEAR = new Date().getFullYear();
@@ -1487,9 +1492,21 @@ function CoursewareBrowserTab() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-accent-ink" />
-        <span className="ml-2 text-gray-500">Loading folders...</span>
+      <div className={cn("h-full", materialStyles.materialWorkspace)}>
+        <div data-material-browser-bar className="p-3 border-b border-line space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span aria-hidden="true" className="h-4 w-12 rounded bg-tint" />
+            <SegmentedSkeleton options={FILE_VIEW_OPTIONS} value={viewMode} />
+          </div>
+          <div aria-hidden="true" className="flex items-center gap-3">
+            <span className="h-8 w-24 rounded-md bg-tint" />
+            <span className="h-8 max-w-[200px] flex-1 rounded-md bg-tint" />
+          </div>
+        </div>
+        <div role="status" className="flex items-center justify-center py-12">
+          <Loader2 aria-hidden="true" className="h-8 w-8 animate-spin text-accent-ink motion-reduce:animate-none" />
+          <span className="ml-2 text-ink-subtle">Loading folders...</span>
+        </div>
       </div>
     );
   }
@@ -1571,14 +1588,12 @@ function CoursewareBrowserTab() {
             {/* View toggle */}
             {!summerOpen && (
             <Segmented
+              appearance="expressive"
               label="View"
               value={viewMode}
               onChange={setViewMode}
               className="shrink-0"
-              options={[
-                { value: "list", icon: List, title: "List view", label: <span className="sr-only">List view</span> },
-                { value: "grid", icon: LayoutGrid, title: "Grid view", label: <span className="sr-only">Grid view</span> },
-              ]}
+              options={FILE_VIEW_OPTIONS}
             />
             )}
           </div>
@@ -2110,19 +2125,6 @@ export default function CoursewarePage() {
   const toolbarStickyClasses = "sticky top-0 z-30";
   const toolbarInnerClasses = "surface-bar pt-2";
 
-  // Segmented button component for time range
-  const TimeRangeToggle = () => (
-    <Segmented
-      label="Time range"
-      value={timeRange}
-      onChange={setTimeRange}
-      options={[
-        { value: "recent", label: "Last 14 days" },
-        { value: "all-time", label: "All time" },
-      ]}
-    />
-  );
-
   // Filter dropdown component
   const FilterDropdown = ({
     id,
@@ -2161,6 +2163,7 @@ export default function CoursewarePage() {
 
               {/* Tab navigation */}
               <Segmented
+                appearance="expressive"
                 label="Courseware sections"
                 value={activeTab}
                 onChange={setActiveTab}
@@ -2168,14 +2171,23 @@ export default function CoursewarePage() {
                   value: tab.id,
                   icon: tab.icon,
                   title: tab.label,
-                  label: <span className="hidden sm:inline">{tab.label}</span>,
+                  label: <span className="sr-only sm:not-sr-only">{tab.label}</span>,
                 }))}
               />
 
               {/* Filters - only show for ranking tab */}
               {activeTab === "ranking" && (
                 <>
-                  <TimeRangeToggle />
+                  <Segmented
+                    appearance="expressive"
+                    label="Time range"
+                    value={timeRange}
+                    onChange={setTimeRange}
+                    options={[
+                      { value: "recent", label: "Last 14 days" },
+                      { value: "all-time", label: "All time" },
+                    ]}
+                  />
 
                   {/* Collapsible filters dropdown */}
                   <div className="relative" ref={filterRef}>

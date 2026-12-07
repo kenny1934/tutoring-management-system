@@ -817,6 +817,7 @@ function DayPopover({
         {/* Tabs */}
         <div className="flex justify-center px-3 py-2 border-b border-line">
           <Segmented
+            appearance="expressive"
             label="How to show the day"
             value={tab}
             onChange={onTabChange}

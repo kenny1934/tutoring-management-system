@@ -11,6 +11,7 @@ import { ArrowLeft, Users, UserPlus } from "lucide-react";
 import { useLocation } from "@/contexts/LocationContext";
 import { Button } from "@/components/controls";
 import type { UnlistedLesson } from "@/types";
+import { LessonRosterSwitchSkeleton } from "@/components/lesson/LessonRosterSwitchSkeleton";
 import { LessonUnavailable } from "@/components/lesson/LessonUnavailable";
 
 const NO_UNLISTED_LESSONS: UnlistedLesson[] = [];
@@ -99,7 +100,7 @@ export default function LessonWidePage() {
               <div className="flex items-center gap-2">
                 <Users className="h-4 w-4 text-white/40" />
                 <span className="text-sm font-bold text-white/60">{slot}</span>
-                <span className="text-xs text-white/30">Loading...</span>
+                <span role="status" className="text-xs text-white/60">Loading...</span>
               </div>
             </div>
           </div>
@@ -107,7 +108,7 @@ export default function LessonWidePage() {
           <div className="flex-1 flex gap-2 min-h-0">
             {/* Sidebar skeleton */}
             <div className="hidden md:flex flex-col gap-2 w-64 flex-shrink-0">
-              <div className="h-8 shimmer-sepia rounded-lg" />
+              <LessonRosterSwitchSkeleton />
               <div className="h-6 shimmer-sepia rounded-lg w-20" />
               {[1, 2, 3, 4].map((i) => (
                 <div key={i} className="h-10 shimmer-sepia rounded-lg" />

@@ -121,10 +121,10 @@
 
 .dashboard[data-native-preview="motion"] [data-native-stat-action] > span > span:first-child {
   color: var(--color-foreground, #2a2219);
-  font-size: 29px;
-  font-weight: 450;
-  line-height: 31px;
-  letter-spacing: -0.9px;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 24px;
+  letter-spacing: -0.3px;
 }
 
 .dashboard[data-native-preview="motion"] [data-native-stat-action] > span > span:last-child,

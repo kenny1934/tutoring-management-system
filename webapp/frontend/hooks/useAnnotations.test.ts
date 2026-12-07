@@ -388,14 +388,14 @@ describe("useAnnotations saving to the server", () => {
     expect(result.current.hasUnsentInk()).toBe(false);
   });
 
-  it("keeps a page waiting when a send fails, and tries again", async () => {
+  it("reports a failed save while keeping the ink, then retries automatically", async () => {
     const { result } = await mount([]);
-    api.save.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(savedAs(0, 1));
+    api.save.mockRejectedValueOnce(new Error("Save failed")).mockResolvedValue(savedAs(0, 1));
     act(() => draw(result.current, 0, stroke("a")));
 
     await tick(2000);
     expect(api.save).toHaveBeenCalledTimes(1);
-    expect(result.current.syncStatus).toBe("waiting");
+    expect(result.current.syncStatus).toBe("save-error");
     expect(result.current.hasUnsentInk()).toBe(true);
 
     await tick(2000);

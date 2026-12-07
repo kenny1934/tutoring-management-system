@@ -181,6 +181,7 @@ export default function DocumentsToolbar(props: DocumentsToolbarProps) {
 
         {/* View toggle (hidden on small screens — card view is forced) */}
         <Segmented
+          appearance="expressive"
           label="View"
           className="hidden sm:inline-flex"
           value={viewMode}

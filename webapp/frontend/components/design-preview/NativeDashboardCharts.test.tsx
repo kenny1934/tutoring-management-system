@@ -19,14 +19,14 @@ describe("dashboard chart choice", () => {
     const school = screen.getByRole("button", { name: "By school" });
     fireEvent.click(school);
     expect(school).toHaveAttribute("aria-pressed", "true");
-    expect(school).toHaveClass("bg-field-fill");
-    expect(grade).not.toHaveClass("bg-field-fill");
+    expect(school.querySelector('span[aria-hidden="true"]')).toHaveClass("bg-primary");
+    expect(grade.querySelector('span[aria-hidden="true"]')).toHaveClass("bg-field-fill");
     expect(container.querySelector('[data-native-chart-panel="school"]')).not.toHaveAttribute("aria-hidden");
     expect(container.querySelector('[data-native-chart-panel="grade"]')).toHaveAttribute("inert");
     fireEvent.click(grade);
     expect(grade).toHaveAttribute("aria-pressed", "true");
-    expect(grade).toHaveClass("bg-field-fill");
-    expect(school).not.toHaveClass("bg-field-fill");
+    expect(grade.querySelector('span[aria-hidden="true"]')).toHaveClass("bg-primary");
+    expect(school.querySelector('span[aria-hidden="true"]')).toHaveClass("bg-field-fill");
     expect(container.querySelector('[data-native-chart-panel="school"]')).toHaveAttribute("aria-hidden", "true");
   });
 
@@ -37,7 +37,7 @@ describe("dashboard chart choice", () => {
     fireEvent.click(screen.getByRole("button", { name: "By grade" }));
     expect(screen.getByRole("button", { name: "Grade preference 1" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "By school" }));
-    expect(screen.getByRole("button", { name: "By school" })).toHaveClass("bg-field-fill");
+    expect(screen.getByRole("button", { name: "By school", pressed: true })).toBeInTheDocument();
   });
 
   it("shows both charts on desktop without the phone choice", () => {

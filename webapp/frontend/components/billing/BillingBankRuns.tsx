@@ -42,7 +42,7 @@ export function BillingBankRuns({ collectionMonth, branch, onBusyChange, renderP
   const update = useCallback((run: BillingBankRunDetail) => setList(current => current && ({ ...current, runs: [run, ...current.runs.filter(item => item.id !== run.id)] })), []);
   const openSaved = (value: SavedBankRun) => { update(value.run); setSelected({ id: value.run.id, seed: value }); setView('history'); };
   return <div ref={workspace} className="space-y-3">
-    <Segmented label="Bank file views" value={view} options={[{ value: 'prepare', label: 'Create bank file' }, { value: 'history', label: <>Run history{list?.storage_available ? ` (${list.runs.length})` : ''}</> }]} onChange={next => { if (!busy.current) { setView(next); setSelected(null); } }} />
+    <Segmented appearance="expressive" label="Bank file views" value={view} options={[{ value: 'prepare', label: 'Create bank file' }, { value: 'history', label: <>Run history{list?.storage_available ? ` (${list.runs.length})` : ''}</> }]} onChange={next => { if (!busy.current) { setView(next); setSelected(null); } }} />
     {loading && <p role="status" className="text-sm text-ink-subtle">Loading bank runs…</p>}
     {error && <div role="alert" className="space-y-2 text-sm"><p>{error}</p><Button size="sm" onClick={() => setGeneration(value => value + 1)}>Retry bank runs</Button></div>}
     {!loading && !error && list && (view === 'prepare' ? renderPrepare(list, openSaved, () => { if (!busy.current) setView('history'); }, reportBusy) : !list.storage_available ? <p className="text-sm text-ink-subtle">Run history is not available yet.</p> : selected ? <>

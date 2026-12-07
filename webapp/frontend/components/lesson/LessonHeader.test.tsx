@@ -45,7 +45,15 @@ describe("LessonHeader", () => {
     expect(screen.getByText("Ms Lee · 16:45 - 18:15")).toBeInTheDocument();
     expect(screen.getByText("11 Sep")).toBeInTheDocument();
     expect(screen.getByText("MSA")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Saved");
+    expect(screen.getByRole("status")).toHaveTextContent("Ink saved");
+  });
+
+  it("keeps the sync status outside the desktop controls when phone tools are present", () => {
+    renderHeader({ syncStatus: "save-error", phoneControls: <button type="button">Lesson tools</button> });
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Ink not saved");
+    expect(status.parentElement).toContainElement(screen.getByRole("button", { name: "Lesson tools" }));
+    expect(status.parentElement).not.toBe(screen.getByRole("button", { name: "Wolfram Alpha" }).parentElement);
   });
 
   it("leaves the lesson from the exit button, under the name the view gives it", () => {

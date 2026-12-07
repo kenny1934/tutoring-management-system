@@ -92,9 +92,12 @@ export function LessonHeader({
 
         <div className={phoneControls ? "hidden md:block flex-1" : "flex-1"} />
 
+        <InkSaveStatus status={syncStatus} className={cn(
+          "shrink-0 px-1 md:whitespace-nowrap",
+          phoneControls && "max-md:ms-auto max-md:w-12 max-md:px-0 max-md:text-center max-md:text-[11px]",
+        )} />
         {phoneControls}
         <div className={phoneControls ? "hidden md:contents" : "contents"}>
-        <InkSaveStatus status={syncStatus} className="hidden md:inline px-1" />
 
         <button
           onClick={onWolframToggle}

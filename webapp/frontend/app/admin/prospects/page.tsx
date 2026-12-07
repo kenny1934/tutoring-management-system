@@ -1527,6 +1527,7 @@ function HeaderBar({
             </Button>
           )}
           <Segmented
+            appearance="expressive"
             label="View"
             value={tab}
             onChange={onTabChange}

@@ -273,11 +273,11 @@ export interface InkServerOptions {
 
 /**
  * Where the view's ink stands with the server. "loading" lasts until the
- * lessons' ink has arrived. "waiting" means some pages haven't been sent yet,
- * either because they're about to go or because the last try failed, and
- * "offline" is the same thing while the browser says it has no connection.
+ * lessons' ink has arrived. "waiting" means pages are queued to send.
+ * "save-error" reports a failed send while "offline" reports a lost connection
+ * that is blocking the initial load or any unsent pages.
  */
-export type InkSyncStatus = "loading" | "saved" | "saving" | "waiting" | "offline";
+export type InkSyncStatus = "loading" | "saved" | "saving" | "waiting" | "offline" | "save-error";
 
 // How long after the last change a page is sent, and the longest wait between tries.
 const SEND_AFTER_MS = 2000;
@@ -480,7 +480,7 @@ export function useAnnotations<Source = unknown>(sessionKey?: string, server?: I
       for (const pageIndex of pages) markUnsent(exerciseId, pageIndex);
       // Until the lessons' ink has loaded, the pages wait, and the load sends them.
       if (loadedRef.current) {
-        setSyncStatus("waiting");
+        setSyncStatus(connectionStatus());
         scheduleSend(SEND_AFTER_MS);
       }
     }
@@ -548,7 +548,8 @@ export function useAnnotations<Source = unknown>(sessionKey?: string, server?: I
     if (unsentRef.current.size === 0) {
       setSyncStatus("saved");
     } else {
-      setSyncStatus(connectionStatus());
+      const connection = connectionStatus();
+      setSyncStatus(connection === "offline" || !retryMsRef.current ? connection : "save-error");
       scheduleSend(retryMsRef.current || SEND_AFTER_MS);
     }
   }, [buildBatch, persistToStorage, scheduleSend]);
@@ -669,14 +670,19 @@ export function useAnnotations<Source = unknown>(sessionKey?: string, server?: I
       else if (loadedRef.current) void load();
     };
     const onOnline = () => scheduleSend(0);
+    const onOffline = () => {
+      if (!loadedRef.current || unsentRef.current.size > 0) setSyncStatus("offline");
+    };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     window.addEventListener("pagehide", sendOnExit);
     return () => {
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
       window.removeEventListener("pagehide", sendOnExit);
     };
   }, [sessionIdsKey, takeServerPages, scheduleSend, sendOnExit]);

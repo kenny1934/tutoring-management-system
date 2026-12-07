@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useRef, useEffect } from "react";
 import { cn } from "@/lib/utils";
-import { Button, IconButton, Segmented } from "@/components/controls";
+import { Button, IconButton, Segmented, SegmentedSkeleton, type SegmentedOption } from "@/components/controls";
 import type { ParentCommunication, StudentContactStatus } from "@/lib/api";
 import {
   ChevronLeft,
@@ -26,6 +26,39 @@ interface ContactCalendarProps {
   showLocationPrefix?: boolean;
   activeContactTypes?: Set<string>;
   onToggleContactType?: (type: string) => void;
+}
+
+const CALENDAR_VIEW_OPTIONS: SegmentedOption<ContactCalendarProps["view"]>[] = [
+  { value: "day", label: "Day" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+];
+const CALENDAR_FRAME = "flex h-full flex-col overflow-hidden rounded-lg border border-line bg-white dark:bg-[#29241e]";
+const CALENDAR_HEADER = "border-b border-line bg-tint px-3 py-2";
+const CALENDAR_TOOLBAR = "flex flex-wrap items-center justify-center gap-2 sm:justify-between";
+
+export function ContactCalendarSkeleton({ view }: Pick<ContactCalendarProps, "view">) {
+  return (
+    <div className={CALENDAR_FRAME}>
+      <div aria-hidden="true" className={CALENDAR_HEADER}>
+        <div className={CALENDAR_TOOLBAR}>
+          <div className="flex items-center gap-2">
+            <span className="h-7 w-7 rounded bg-line" />
+            <span className="h-4 w-[140px] rounded bg-line" />
+            <span className="h-7 w-7 rounded bg-line" />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="h-8 w-[52px] rounded-md bg-line" />
+            <SegmentedSkeleton options={CALENDAR_VIEW_OPTIONS} value={view} />
+          </div>
+        </div>
+      </div>
+      <div role="status" className="flex min-h-32 flex-1 flex-col items-center justify-center gap-3 p-2">
+        <Loader2 aria-hidden="true" className="h-6 w-6 animate-spin text-accent-ink motion-reduce:animate-none" />
+        <p className="text-sm text-ink-subtle">Loading student contacts...</p>
+      </div>
+    </div>
+  );
 }
 
 const DAYS_OF_WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -228,14 +261,10 @@ export function ContactCalendar({
   }, [expandedDay]);
 
   return (
-    <div className={cn(
-      "flex flex-col h-full",
-      "bg-white dark:bg-[#29241e] rounded-lg border border-line",
-      "overflow-hidden"
-    )}>
+    <div className={CALENDAR_FRAME}>
       {/* Header */}
-      <div className="px-3 py-2 border-b border-line bg-tint">
-        <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
+      <div className={CALENDAR_HEADER}>
+        <div className={CALENDAR_TOOLBAR}>
           {/* Navigation */}
           <div className="flex items-center gap-2">
             <IconButton label="Previous" icon={ChevronLeft} size="sm" onClick={goToPrev} />
@@ -253,14 +282,11 @@ export function ContactCalendar({
 
             {/* View selector */}
             <Segmented
+              appearance="expressive"
               label="Calendar view"
               value={view}
               onChange={onViewChange}
-              options={[
-                { value: "day", label: "Day" },
-                { value: "week", label: "Week" },
-                { value: "month", label: "Month" },
-              ]}
+              options={CALENDAR_VIEW_OPTIONS}
             />
           </div>
         </div>

@@ -427,6 +427,7 @@ interface SessionDetailPopoverProps {
   sessionProposalMap?: Map<number, MakeupProposal>;
   onProposalClick?: (proposal: MakeupProposal) => void;
   transitionSource?: HTMLElement | null;
+  returnFocusTo?: HTMLElement | null;
 }
 
 export function SessionDetailPopover({
@@ -440,6 +441,7 @@ export function SessionDetailPopover({
   sessionProposalMap,
   onProposalClick,
   transitionSource,
+  returnFocusTo,
 }: SessionDetailPopoverProps) {
   const { showToast } = useToast();
   const { user, effectiveRole, impersonatedTutor, isReadOnly } = useAuth();
@@ -642,7 +644,7 @@ export function SessionDetailPopover({
 
   const nativeDetail = useNativeSessionDetail({
     enabled: preview === "motion" && !!transitionSource && isOpen,
-    source: transitionSource, asSheet, positioned: isPositioned, zIndex, onClose,
+    source: transitionSource, returnFocusTo, asSheet, positioned: isPositioned, zIndex, onClose,
     canFocus: isTopmost && !exerciseModalType && !isRateModalOpen && !isEditModalOpen && !isExtensionModalOpen && !confirmDialogOpen,
   });
   const setFloating = refs.setFloating;
@@ -719,7 +721,7 @@ export function SessionDetailPopover({
   if (isLoading || !session) {
     return (
       <FloatingPortal>
-        <FloatingFocusManager context={context} disabled={!nativeDetail.enabled || !isTopmost || anyModalOpen} modal={asSheet} initialFocus={-1} returnFocus={isTopmost && !anyModalOpen ? nativeDetail.returnFocus : false} closeOnFocusOut={false}>
+        <FloatingFocusManager context={context} disabled={(!nativeDetail.enabled && !returnFocusTo) || !isTopmost || anyModalOpen} modal={asSheet} initialFocus={nativeDetail.enabled ? -1 : 0} returnFocus={isTopmost && !anyModalOpen ? nativeDetail.returnFocus : false} closeOnFocusOut={false}>
       <PopoverShell
           sheet={sheet}
           floatingRef={setSurface}
@@ -775,7 +777,7 @@ export function SessionDetailPopover({
 
   return (
     <FloatingPortal>
-      <FloatingFocusManager context={context} disabled={!nativeDetail.enabled || !isTopmost || anyModalOpen} modal={asSheet} initialFocus={-1} returnFocus={isTopmost && !anyModalOpen ? nativeDetail.returnFocus : false} closeOnFocusOut={false}>
+      <FloatingFocusManager context={context} disabled={(!nativeDetail.enabled && !returnFocusTo) || !isTopmost || anyModalOpen} modal={asSheet} initialFocus={nativeDetail.enabled ? -1 : 0} returnFocus={isTopmost && !anyModalOpen ? nativeDetail.returnFocus : false} closeOnFocusOut={false}>
       <PopoverShell
         sheet={sheet}
         floatingRef={setSurface}

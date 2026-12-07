@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowDownToLine, CalendarDays, HandCoins, Landmark, Route } from 'lucide-react';
-import { Segmented, Select } from '@/components/controls';
+import { Segmented, SegmentedSkeleton, Select, type SegmentedOption } from '@/components/controls';
 import { Modal } from '@/components/ui/modal';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { BillingChecks } from '@/components/billing/BillingChecks';
@@ -27,6 +27,33 @@ const money = (value: number) => `$${value.toLocaleString('en-US')}`;
 const month = (value: string, short = false) => new Date(`${value}-01T00:00:00Z`).toLocaleDateString('en-US', { month: short ? 'short' : 'long', year: short ? undefined : 'numeric', timeZone: 'UTC' });
 const cycleLabel = (cycle: string) => cycle === 'intro' ? 'First payment' : month(cycle);
 const name = (method: BillingMethod) => method === 'autopay' ? 'Autopay' : 'Manual';
+
+type JourneyView = BillingMethod | 'compare';
+
+const JOURNEY_VIEW_OPTIONS: Record<JourneyView, SegmentedOption<JourneyView>> = {
+  compare: { value: 'compare', label: 'Compare', icon: Route },
+  manual: { value: 'manual', label: 'Manual', icon: HandCoins },
+  autopay: { value: 'autopay', label: 'Autopay', icon: Landmark },
+};
+
+function JourneyHeader({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3" aria-label="Journey controls">
+      <h2 className="flex items-center gap-2 font-semibold"><Route className="h-4 w-4 text-ink-subtle" aria-hidden="true" />Payment journey</h2>
+      <div className="flex flex-wrap items-center gap-2">{children}</div>
+    </div>
+  );
+}
+
+export function PaymentJourneySkeleton({ actions }: { actions?: ReactNode }) {
+  return (
+    <JourneyHeader>
+      <SegmentedSkeleton options={Object.values(JOURNEY_VIEW_OPTIONS)} value="compare" />
+      <span aria-hidden="true" className="h-8 w-[156px] rounded-md bg-tint" />
+      {actions}
+    </JourneyHeader>
+  );
+}
 
 function timing(period: BillingPeriod): string {
   const collection = period.collection;
@@ -145,10 +172,11 @@ export function PaymentJourney({ journeys, slots, unitFee, initialMethod, action
 
   if (!available.length) return null;
   return <section aria-label="Payment journey" className="space-y-4 text-gray-900 dark:text-gray-100">
-    <div className="flex flex-wrap items-center justify-between gap-3" aria-label="Journey controls"><h2 className="flex items-center gap-2 font-semibold"><Route className="h-4 w-4 text-ink-subtle" aria-hidden="true" />Payment journey</h2><div className="flex flex-wrap items-center gap-2"><Segmented label="Payment journey view" value={view} onChange={next => { setView(next); setSheetOpen(false); }} options={[
-      ...(available.length === 2 ? [{ value: 'compare' as const, label: 'Compare', icon: Route, disabled: detailBusy }] : []),
-      ...available.map(method => ({ value: method, label: name(method), icon: method === 'autopay' ? Landmark : HandCoins, disabled: detailBusy })),
-    ]} /><div className="flex items-center gap-2 text-xs text-ink-subtle"><label htmlFor={rangeId}>Show</label><Select id={rangeId} aria-label="Journey range" size="sm" disabled={detailBusy} className="w-[156px] sm:w-auto" value={expanded ? 'all' : 'next'} onChange={event => setExpanded(event.target.value === 'all')}><option value="next">Next 4 cycles</option><option value="all">Through {end ? formatShortDate(end) : 'year end'}</option></Select></div>{actions}</div></div>
+    <JourneyHeader><Segmented appearance="expressive" label="Payment journey view" value={view} onChange={next => { setView(next); setSheetOpen(false); }} options={
+      Object.values(JOURNEY_VIEW_OPTIONS)
+        .filter(option => option.value === 'compare' ? available.length === 2 : available.includes(option.value))
+        .map(option => ({ ...option, disabled: detailBusy }))
+    } /><div className="flex items-center gap-2 text-xs text-ink-subtle"><label htmlFor={rangeId}>Show</label><Select id={rangeId} aria-label="Journey range" size="sm" disabled={detailBusy} className="w-[156px] sm:w-auto" value={expanded ? 'all' : 'next'} onChange={event => setExpanded(event.target.value === 'all')}><option value="next">Next 4 cycles</option><option value="all">Through {end ? formatShortDate(end) : 'year end'}</option></Select></div>{actions}</JourneyHeader>
     {methods.some(method => journeys[method]?.issues.some(issue => issue.period === null && issue.code !== 'COVERAGE_ASSUMED')) && <div className="flex flex-wrap items-start gap-x-5 gap-y-2">
       {methods.map(method => {
         // The preview label already establishes that entered coverage is a

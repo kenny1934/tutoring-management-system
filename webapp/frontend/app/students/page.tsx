@@ -10,7 +10,7 @@ import type { Student, StudentFilters } from "@/types";
 import Link from "next/link";
 import { Users, Search, GraduationCap, BookOpen, ExternalLink, ChevronLeft, ChevronRight, Phone, MapPin, X, Calendar, Clock, Star, User, CreditCard, Loader2, ArrowUpDown, Building2, Tag, Plus, SlidersHorizontal } from "lucide-react";
 import { PageSurface } from "@/components/layout/PageSurface";
-import { PageTransition, StickyNote } from "@/lib/design-system";
+import { StickyNote } from "@/lib/design-system";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import {
@@ -305,65 +305,39 @@ export default function StudentsPage() {
   // wood desk) or the cards would show through.
   const toolbarStickyClasses = "sticky top-0 z-30 surface-bar pt-1";
 
-  if (loading && studentData === undefined) {
-    return (
-      <PageSurface fullHeight>
-        <PageTransition className="flex flex-col gap-2 sm:gap-3 p-4 sm:p-6 xl:p-8">
-          {/* Toolbar Skeleton */}
-          <div className={toolbarStickyClasses}>
-            <div className={cn("border-b border-line pb-3", toolbarStyles.loadingToolbar)} aria-hidden="true">
-              <div className={toolbarStyles.loadingHeading}>
-                <div className="h-[18px] w-[18px] bg-tint rounded animate-pulse" />
-                <div className="h-5 w-20 bg-tint rounded animate-pulse" />
+  const listPlaceholder = error ? (
+    <div role="alert" className="flex justify-center p-8">
+      <StickyNote variant="pink" size="lg" showTape={true}>
+        <div className="text-center">
+          <p className="text-lg font-bold text-red-600 dark:text-red-400 mb-2">Oops!</p>
+          <p className="text-sm text-gray-900 dark:text-gray-100">
+            Error: {error instanceof Error ? error.message : "Failed to load students"}
+          </p>
+        </div>
+      </StickyNote>
+    </div>
+  ) : loading && studentData === undefined ? (
+    <div role="status">
+      <span className="sr-only">Loading students...</span>
+      <div className="space-y-2">
+        {[1, 2, 3, 4, 5, 6].map((i) => (
+          <div key={i} className={cn(
+            "flex rounded-lg overflow-hidden bg-card border border-line",
+            !isMobile && "paper-texture"
+          )}>
+            <div className="flex-1 p-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <div className="h-4 w-14 bg-tint rounded animate-pulse" />
+                <div className="h-5 w-32 bg-tint rounded animate-pulse" />
               </div>
-              <div className={cn("h-9 w-36 bg-tint rounded animate-pulse", toolbarStyles.loadingView)} />
-              {viewMode === "all" && <div className={toolbarStyles.loadingFields}>
-                <div className={cn("h-10 bg-tint rounded animate-pulse", toolbarStyles.loadingSearch)} />
-                <div className={cn("h-10 w-20 bg-tint rounded animate-pulse", toolbarStyles.loadingFilter)} />
-              </div>}
-              <div className={cn("h-10 w-10 bg-tint rounded animate-pulse", toolbarStyles.loadingAction)} />
+              <div className="h-3 w-20 bg-tint rounded animate-pulse" />
             </div>
+            <div className="w-10 sm:w-12 bg-tint animate-pulse" />
           </div>
-
-          {/* Card Skeletons */}
-          <div className="space-y-2">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div key={i} className={cn(
-                "flex rounded-lg overflow-hidden bg-card border border-line",
-                !isMobile && "paper-texture"
-              )}>
-                <div className="flex-1 p-3 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <div className="h-4 w-14 bg-tint rounded animate-pulse" />
-                    <div className="h-5 w-32 bg-tint rounded animate-pulse" />
-                  </div>
-                  <div className="h-3 w-20 bg-tint rounded animate-pulse" />
-                </div>
-                <div className="w-10 sm:w-12 bg-tint animate-pulse" />
-              </div>
-            ))}
-          </div>
-        </PageTransition>
-      </PageSurface>
-    );
-  }
-
-  if (error) {
-    return (
-      <PageSurface>
-        <PageTransition className="flex h-full items-center justify-center p-8">
-          <StickyNote variant="pink" size="lg" showTape={true}>
-            <div className="text-center">
-              <p className="text-lg font-bold text-red-600 dark:text-red-400 mb-2">Oops!</p>
-              <p className="text-sm text-gray-900 dark:text-gray-100">
-                Error: {error instanceof Error ? error.message : "Failed to load students"}
-              </p>
-            </div>
-          </StickyNote>
-        </PageTransition>
-      </PageSurface>
-    );
-  }
+        ))}
+      </div>
+    </div>
+  ) : null;
 
   return (
     <PageSurface fullHeight>
@@ -401,6 +375,7 @@ export default function StudentsPage() {
             <div className={toolbarStyles.controls} data-view={viewMode}>
             {/* View Toggle */}
             <Segmented
+              appearance="expressive"
               label="Which students"
               className={toolbarStyles.viewSwitch}
               value={viewMode}
@@ -584,7 +559,7 @@ export default function StudentsPage() {
           </div>
 
           {/* All Students View */}
-          {viewMode === 'all' && (
+          {viewMode === 'all' && (listPlaceholder ?? (
             <>
               {/* Student Cards */}
               {students.length === 0 ? (
@@ -748,7 +723,7 @@ export default function StudentsPage() {
                 </motion.div>
               )}
             </>
-          )}
+          ))}
 
           {/* My Students View */}
           {viewMode === 'my' && (

@@ -462,6 +462,7 @@ export default function AdminWaitlistPage() {
               <>
                 {/* View toggle */}
                 <Segmented
+                  appearance="expressive"
                   label="View"
                   value={viewMode}
                   onChange={setViewMode}

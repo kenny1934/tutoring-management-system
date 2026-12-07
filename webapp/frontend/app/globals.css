@@ -1173,7 +1173,7 @@ a, button, input, select, textarea, label, summary, [role="button"] {
   position: relative;
 }
 
-.tooltip-wrapper:hover::after {
+.tooltip-wrapper:is(:hover, :has(:focus-visible))::after {
   content: attr(data-tooltip);
   position: fixed;
   left: calc(var(--tooltip-left, 72px) + 12px);  /* the sidebar's edge, set as the pointer arrives, plus a gap */
@@ -1197,7 +1197,7 @@ a, button, input, select, textarea, label, summary, [role="button"] {
 }
 
 /* Dark mode tooltip */
-.dark .tooltip-wrapper:hover::after {
+.dark .tooltip-wrapper:is(:hover, :has(:focus-visible))::after {
   background: rgba(42, 42, 42, 0.95);
   border-color: rgba(255, 255, 255, 0.1);
   color: #ffffff;
@@ -1205,7 +1205,7 @@ a, button, input, select, textarea, label, summary, [role="button"] {
 }
 
 /* Tooltip arrow (optional - pointing left towards sidebar) */
-.tooltip-wrapper:hover::before {
+.tooltip-wrapper:is(:hover, :has(:focus-visible))::before {
   content: '';
   position: fixed;
   left: calc(var(--tooltip-left, 72px) + 6px);
@@ -1222,7 +1222,7 @@ a, button, input, select, textarea, label, summary, [role="button"] {
   animation: tooltipFadeIn 250ms var(--ease-out) forwards;
 }
 
-.dark .tooltip-wrapper:hover::before {
+.dark .tooltip-wrapper:is(:hover, :has(:focus-visible))::before {
   border-color: transparent rgba(42, 42, 42, 0.95) transparent transparent;
 }
 

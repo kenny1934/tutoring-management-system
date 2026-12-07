@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useNativeSessionDetail } from "./useNativeSessionDetail";
 
 let main: HTMLElement, source: HTMLElement, inner: HTMLElement;
-function Detail({ enabled = true, asSheet = false, from = source, onClose = vi.fn() }) {
-  const detail = useNativeSessionDetail({ enabled, source: from, asSheet, positioned: true, zIndex: 9999, onClose });
+function Detail({ enabled = true, asSheet = false, from = source, trigger = null as HTMLElement | null, onClose = vi.fn() }) {
+  const detail = useNativeSessionDetail({ enabled, source: from, returnFocusTo: trigger, asSheet, positioned: true, zIndex: 9999, onClose });
   return <div ref={detail.setSurface}><div ref={detail.identity}>Existing student and badges</div><button onClick={detail.close}>Close detail</button></div>;
 }
 beforeEach(() => {
@@ -74,6 +74,15 @@ it("restores the source row after the phone sheet restores its background", () =
   expect(main.inert).toBe(false); expect(source).toHaveFocus();
   expect(main.scrollTop).toBe(167); expect(inner.scrollTop).toBe(92);
 });
+it("returns focus to the actual detail trigger when it is within the source row", () => {
+  const trigger = document.createElement("button");
+  source.append(trigger);
+  const { unmount } = render(<Detail asSheet trigger={trigger} />);
+  unmount();
+  act(() => vi.advanceTimersByTime(20));
+  expect(trigger).toHaveFocus();
+});
+
 it("leaves focus on another control chosen while the sheet is closing", () => {
   source.tabIndex = -1;
   const next = document.createElement("input"); main.append(next);

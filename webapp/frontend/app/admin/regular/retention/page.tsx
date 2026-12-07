@@ -533,6 +533,7 @@ export default function RegularRetentionPage() {
           {/* Tab bar */}
           <div className="py-2 border-b border-line">
             <Segmented
+              appearance="expressive"
               label="Report section"
               value={tab}
               onChange={setTab}

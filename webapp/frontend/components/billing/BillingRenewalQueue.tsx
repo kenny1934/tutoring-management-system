@@ -497,7 +497,7 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
       </div>
       <div className="flex flex-wrap items-center gap-3">
         {stage === 'prepare' && <div className="flex items-center gap-2"><label htmlFor={`${tabId}-sort`} className="shrink-0 text-xs text-ink-subtle">Sort by</label><Select id={`${tabId}-sort`} size="sm" className="w-32" value={sort} onChange={event => setSort(event.target.value as 'expiry' | 'student_id')}><option value="expiry">Expiry date</option><option value="student_id">Student ID</option></Select></div>}
-        {desktop && <Segmented label="Renewal display" value={display} onChange={setDisplay} options={[{ value: 'compact', label: 'Compact', icon: List }, { value: 'cards', label: 'Cards', icon: LayoutGrid }]} />}
+        {desktop && <Segmented appearance="expressive" label="Renewal display" value={display} onChange={setDisplay} options={[{ value: 'compact', label: 'Compact', icon: List }, { value: 'cards', label: 'Cards', icon: LayoutGrid }]} />}
       </div>
     </div>}
     {counts.error && <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-ink-subtle"><span>Tab counts unavailable.</span><Button size="sm" variant="quiet" onClick={() => { void counts.mutate(); }}>Retry counts</Button></div>}

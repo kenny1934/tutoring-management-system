@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { trialBillingPreviewHref } from "@/lib/billing-preview";
 import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { PageSurface } from "@/components/layout/PageSurface";
 import { PageTransition } from "@/lib/design-system";
 import { useAuth } from "@/contexts/AuthContext";
@@ -19,6 +19,7 @@ import { EnrollmentDetailModal } from "@/components/enrollments/EnrollmentDetail
 import { RecordContactModal } from "@/components/parent-contacts/RecordContactModal";
 import { TutorLink } from "@/components/tutors/TutorLink";
 import { Button, Input, PageHeader, Select } from "@/components/controls";
+import { segmentedSelectionSpring } from "@/components/controls/segmented";
 import { useAsSheet } from "@/hooks/usePopoverSheet";
 import { useScrollFade } from "@/hooks/useScrollFade";
 import { TrialConversionWorkspace, TrialWorkspaceOverlay } from "@/components/trials/TrialConversionWorkspace";
@@ -30,6 +31,9 @@ const COLUMNS = [
   { id: 'lost', label: 'Lost', color: 'red', description: 'No conversion after 2+ weeks', Icon: UserX },
   { id: 'converted', label: 'Converted', color: 'green', description: 'Enrolled in regular course', Icon: CheckCircle2 },
 ] as const;
+
+const PHONE_COLUMN_ROW = "-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 scrollbar-hide";
+const PHONE_COLUMN_CHIP = "flex h-9 shrink-0 items-center gap-1.5 border px-3 text-sm font-medium";
 
 const TWO_WEEKS_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -322,6 +326,7 @@ export default function TrialsPage() {
   // On a phone the board shows one column at a time, picked from a row of
   // chips, and the page scrolls as a whole.
   const onPhone = useAsSheet();
+  const reducedMotion = useReducedMotion();
   const [phoneColumnKey, setPhoneColumnKey] = useState<string | null>(null);
   const chipsFade = useScrollFade<HTMLDivElement>();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -649,9 +654,23 @@ export default function TrialsPage() {
 
           {/* Loading State */}
           {isLoading && (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-8 w-8 animate-spin text-foreground/40" />
-            </div>
+            <>
+              {onPhone && groupBy === 'status' && (
+                <div aria-hidden="true" className={cn(PHONE_COLUMN_ROW, "animate-pulse motion-reduce:animate-none")}>
+                  {COLUMNS.map(({ id, label, Icon }) => (
+                    <span key={id} className={cn(PHONE_COLUMN_CHIP, "border-line", id === phoneColumn?.key ? "rounded-[9px] bg-line-strong" : "rounded-full bg-tint")}>
+                      <Icon className="invisible h-4 w-4" />
+                      <span className="invisible">{label}</span>
+                      <span className="invisible text-xs">0</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div role="status" className="flex items-center justify-center py-12">
+                <Loader2 aria-hidden="true" className="h-8 w-8 animate-spin text-foreground/40 motion-reduce:animate-none" />
+                <span className="sr-only">Loading trials...</span>
+              </div>
+            </>
           )}
 
           {/* Kanban Board */}
@@ -662,20 +681,23 @@ export default function TrialsPage() {
                 style={chipsFade.style}
                 role="tablist"
                 aria-label="Trial columns"
-                className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 scrollbar-hide"
+                className={PHONE_COLUMN_ROW}
               >
                 {boardColumns.map((column) => {
                   const on = column.key === phoneColumn.key;
                   const Icon = column.Icon;
                   return (
-                    <button
+                    <motion.button
                       key={column.key}
                       type="button"
                       role="tab"
                       aria-selected={on}
+                      initial={false}
+                      animate={{ borderRadius: on ? 9 : 18 }}
+                      transition={reducedMotion ? { duration: 0 } : segmentedSelectionSpring}
                       onClick={() => setPhoneColumnKey(column.key)}
                       className={cn(
-                        "flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium transition-colors",
+                        PHONE_COLUMN_CHIP, "transition-colors",
                         on
                           ? column.color ? COLUMN_COLOR_CLASSES[column.color] : "border-line-strong bg-tint text-foreground"
                           : "border-line text-ink-subtle active:bg-tint",
@@ -684,7 +706,7 @@ export default function TrialsPage() {
                       {Icon && <Icon className="h-4 w-4" aria-hidden="true" />}
                       {column.label}
                       <span className="text-xs opacity-75">{column.trials.length}</span>
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>

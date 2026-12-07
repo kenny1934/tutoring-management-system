@@ -7,8 +7,9 @@ import { getAppScroller, MAIN_CONTENT_ID } from "@/lib/scroll";
 import { useOverlayLayer } from "@/hooks/useOverlayLayer";
 import { hasStaleOverlayHistory } from "@/hooks/useBackToClose";
 import { formatShortDate } from "@/lib/formatters";
+import { LessonRosterSwitchSkeleton } from "@/components/lesson/LessonRosterSwitchSkeleton";
 import { animateSessionIdentity } from "./sessionDetailMotion";
-import { animateLessonOpening, guardLessonHistory, lessonFrameOrigin, LESSON_OPEN_EVENT, LESSON_FRAME_PARAMETER, type LessonOpening } from "./lessonFrame";
+import { startLessonReveal, guardLessonHistory, lessonFrameOrigin, LESSON_OPEN_EVENT, LESSON_FRAME_PARAMETER, type LessonOpening } from "./lessonFrame";
 import styles from "./NativePreview.module.css";
 
 /** Desktop navigation remains available; background panels stay mounted out of sight. */
@@ -43,7 +44,9 @@ function LessonFrame({ opening, onClosed, onNavigate, onNavigationCancelled }: {
   const [frameOffset, setFrameOffset] = useState({ left: 0, top: 0 });
   const [bounds, setBounds] = useState<DOMRect | null>(null);
   const host = useRef<HTMLDivElement>(null), surface = useRef<HTMLDivElement>(null), frame = useRef<HTMLIFrameElement>(null), identity = useRef<HTMLDivElement>(null);
-  const readyRef = useRef(false), closing = useRef(false), exitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readyRef = useRef(false), closing = useRef(false);
+  const reveal = useRef<ReturnType<typeof startLessonReveal> | null>(null);
+  const stopIdentityFlight = useRef<(() => void) | null>(null);
   const [token] = useState(() => {
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
@@ -61,9 +64,11 @@ function LessonFrame({ opening, onClosed, onNavigate, onNavigationCancelled }: {
     if (closing.current) return;
     closing.current = true;
     if (frame.current) { frame.current.inert = true; frame.current.style.pointerEvents = "none"; }
-    if (surface.current) animateLessonOpening(surface.current, opening.from, true);
-    exitTimer.current = setTimeout(() => onClosedRef.current(), window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 240);
-  }, [opening]);
+    stopIdentityFlight.current?.();
+    stopIdentityFlight.current = null;
+    if (reveal.current) reveal.current.close(() => onClosedRef.current());
+    else onClosedRef.current();
+  }, []);
   const requestExit = useCallback(() => {
     if (!readyRef.current) { finish(); return; }
     frame.current?.contentWindow?.postMessage({ type: "csm-wide-exit-request", token: token }, targetOrigin);
@@ -118,27 +123,37 @@ function LessonFrame({ opening, onClosed, onNavigate, onNavigationCancelled }: {
     return () => {
       observer.disconnect(); window.removeEventListener("resize", measure); removeHistory();
       document.removeEventListener("click", navigate, true); measureFrame.current = null;
-      if (exitTimer.current !== null) clearTimeout(exitTimer.current);
       restoreBackground();
       scrollers.forEach(({ el, top, left }) => { if (el.isConnected) { el.scrollTop = top; el.scrollLeft = left; } });
-      const returnFocus = opening.returnFocus?.isConnected ? opening.returnFocus : opening.source;
-      if (returnFocus.isConnected && !returnFocus.closest("[inert]")) returnFocus.focus({ preventScroll: true });
+      const returnFocus = [opening.returnFocus, opening.source].find(target => target?.isConnected && !target.closest("[inert]"));
+      if (returnFocus) returnFocus.focus({ preventScroll: true });
+      else if (document.activeElement === document.body && main.isConnected && !main.closest("[inert]")) {
+        main.focus({ preventScroll: true });
+      }
     };
   }, [opening, requestExit, token, finish, targetOrigin]);
 
+  const hasBounds = bounds !== null;
   useLayoutEffect(() => {
-    if (!surface.current || !bounds) return;
-    const cancel = animateLessonOpening(surface.current, opening.from);
-    const cancelIdentity = opening.identity && identity.current ? animateSessionIdentity(opening.identity, identity.current, surface.current, false, zIndex + 1) : () => {};
-    return () => { cancel(); cancelIdentity(); };
-    // Resizing changes the bounds without replaying the arrival.
+    if (!hasBounds || !surface.current || closing.current) return;
+    reveal.current = startLessonReveal(surface.current, opening.from);
+    if (opening.identity && identity.current) {
+      stopIdentityFlight.current = animateSessionIdentity(opening.identity, identity.current, surface.current, false, zIndex + 1, false);
+    }
+    return () => {
+      reveal.current?.dispose();
+      reveal.current = null;
+      stopIdentityFlight.current?.();
+      stopIdentityFlight.current = null;
+    };
+    // Resizing and changes in overlay depth do not replay the arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [!!bounds]);
+  }, [hasBounds, opening]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow || event.origin !== lessonFrameOrigin() || event.data?.token !== token) return;
-      if (event.data.type === "csm-wide-ready" && !readyRef.current) {
+      if (event.data.type === "csm-wide-ready" && !readyRef.current && !closing.current) {
         measureFrame.current?.();
         readyRef.current = true; setReady(true); frame.current?.focus({ preventScroll: true });
       }
@@ -156,6 +171,9 @@ function LessonFrame({ opening, onClosed, onNavigate, onNavigationCancelled }: {
       <div className={styles.lessonJourneyLoading} aria-hidden={ready || undefined} inert={ready || undefined}>
         <div className={styles.lessonJourneyContext}><Users size={16} /><strong ref={opening.student ? undefined : identity}>{[opening.tutor, opening.slot].filter(Boolean).join(" · ")}</strong><span><Calendar size={13} />{formatShortDate(opening.date)}</span><span><MapPin size={13} />{opening.location}</span><button onClick={requestExit} aria-label="Cancel opening lesson"><X size={18} /></button></div>
         {opening.student && <div ref={identity} className={styles.lessonJourneyIdentity}><strong>{opening.student}</strong>{opening.grade && <span>{opening.grade}</span>}{opening.school && <span>{opening.school}</span>}</div>}
+        {!ready && opening.kind !== "single" && (
+          <div className="mt-2 hidden w-64 md:block"><LessonRosterSwitchSkeleton /></div>
+        )}
         {!ready && <span role="status" className={styles.lessonJourneyStatus}>Loading...</span>}
       </div>
       <iframe ref={frame} title={opening.kind === "single" ? "Student lesson workspace" : "Wide lesson workspace"} src={url.href} className={styles.lessonJourneyFrame} data-ready={ready} style={{ left: -frameOffset.left, top: -frameOffset.top, width: bounds.width + frameOffset.left, height: bounds.height + frameOffset.top }} onLoad={() => { const doc = frame.current?.contentDocument; if (doc) doc.documentElement.classList.toggle("dark", document.documentElement.classList.contains("dark")); measureFrame.current?.(); }} />
