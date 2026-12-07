@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.4.25](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.24...v2.4.25) (2026-12-07)
+
+### Improvements
+
+* **View controls**: Switch views with animated selection shapes and matching loading placeholders that keep controls steady across staff pages.
+* **Keyboard navigation**: Expand lesson groups, select sessions and open lesson details with clearer keyboard focus and focus return.
+* **Navigation labels**: Identify collapsed sidebar links and read session dates and counts with clearer contrast.
+* **Ink saving on phones**: See when lesson ink is unsaved and retry saving from Lesson tools.
+
+### Bug Fixes
+
+* **Carried make-ups**: Book previously paid make-up lessons while a continuing regular enrolment awaits payment, for both manual and autopay students, while keeping outstanding fees and participation restrictions intact.
+* **Lesson transitions**: Close a lesson smoothly while it is still opening and restore the dashboard's inline Now marker.
+
 ## [2.4.24](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.23...v2.4.24) (2026-12-06)
 
 ### Improvements
