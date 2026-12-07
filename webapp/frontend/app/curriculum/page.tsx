@@ -826,6 +826,7 @@ export default function CurriculumPage() {
         <div className="surface-bar relative z-30 sm:sticky sm:top-0">
           <PageHeader icon={MapIcon} title="Curriculum" className="pb-2">
             <Segmented
+              appearance="expressive"
               label="View"
               value={view}
               onChange={(v) => {

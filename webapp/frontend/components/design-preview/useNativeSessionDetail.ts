@@ -8,6 +8,7 @@ import styles from "./NativePreview.module.css";
 type Options = {
   enabled: boolean;
   source?: HTMLElement | null;
+  returnFocusTo?: HTMLElement | null;
   asSheet: boolean;
   positioned: boolean;
   canFocus?: boolean;
@@ -16,10 +17,10 @@ type Options = {
 };
 
 /** Gives session details continuity while the real popover, sheet and controls stay mounted. */
-export function useNativeSessionDetail({ enabled, source, asSheet, positioned, canFocus = true, zIndex, onClose }: Options) {
+export function useNativeSessionDetail({ enabled, source, returnFocusTo, asSheet, positioned, canFocus = true, zIndex, onClose }: Options) {
   const [surface, setSurface] = useState<HTMLElement | null>(null);
   const identity = useRef<HTMLDivElement | null>(null);
-  const returnFocus = useRef<HTMLElement | null>(source ?? null);
+  const returnFocus = useRef<HTMLElement | null>(returnFocusTo ?? source ?? null);
   const closeCallback = useRef(onClose);
   const closing = useRef(false);
   const identityAnimation = useRef<(() => void) | null>(null);
@@ -27,7 +28,7 @@ export function useNativeSessionDetail({ enabled, source, asSheet, positioned, c
   const exitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { closeCallback.current = onClose; }, [onClose]);
-  useEffect(() => { returnFocus.current = source ?? null; }, [source]);
+  useLayoutEffect(() => { returnFocus.current = returnFocusTo ?? source ?? null; }, [returnFocusTo, source]);
 
   useLayoutEffect(() => {
     if (!enabled || !source || !surface) return;
@@ -40,14 +41,14 @@ export function useNativeSessionDetail({ enabled, source, asSheet, positioned, c
       exitAnimation.current?.cancel();
       if (exitTimer.current !== null) clearTimeout(exitTimer.current);
       restore();
-      // The floating focus manager may choose a checkbox inside a row. Wait
-      // until its cleanup and the background restoration finish, then focus
-      // the row itself unless the reader has moved to another control.
+      // Wait for the floating manager to restore the trigger after the
+      // background is made interactive again.
       requestAnimationFrame(() => {
         if (!source.isConnected || source.closest("[inert]")) return;
         const active = document.activeElement;
         if (active && active !== document.body && active.isConnected && !source.contains(active)) return;
-        source.focus({ preventScroll: true });
+        const trigger = returnFocus.current;
+        (trigger?.isConnected && !trigger.closest("[inert]") ? trigger : source).focus({ preventScroll: true });
       });
     };
   }, [enabled, source, surface, asSheet]);

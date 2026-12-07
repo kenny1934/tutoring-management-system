@@ -12,7 +12,7 @@ import { PageTransition, StickyNote } from "@/lib/design-system";
 import { TutorSelector, type TutorValue, ALL_TUTORS } from "@/components/selectors/TutorSelector";
 import { ContactStatusBadge } from "@/components/parent-contacts/ContactStatusBadge";
 import { StudentContactList } from "@/components/parent-contacts/StudentContactList";
-import { ContactCalendar } from "@/components/parent-contacts/ContactCalendar";
+import { ContactCalendar, ContactCalendarSkeleton } from "@/components/parent-contacts/ContactCalendar";
 import { ContactDetailPanel } from "@/components/parent-contacts/ContactDetailPanel";
 import { RecordContactModal } from "@/components/parent-contacts/RecordContactModal";
 import { PendingFollowupsSection } from "@/components/parent-contacts/PendingFollowupsSection";
@@ -431,12 +431,18 @@ export default function ParentContactsPage() {
 
           {/* Loading state */}
           {isLoading && (
-            <div className="flex items-center justify-center py-12">
-              <div className="flex flex-col items-center gap-3">
-                <Loader2 className="h-8 w-8 animate-spin text-accent-ink" />
+            !isMobile || mobileTab === 'calendar' ? (
+              <div className={cn("min-h-0 flex-1", !isMobile && "grid grid-cols-[280px_1fr_320px] gap-4")}>
+                <div className={cn("min-w-0", !isMobile && "col-start-2")}>
+                  <ContactCalendarSkeleton view={calendarView} />
+                </div>
+              </div>
+            ) : (
+              <div role="status" className="flex flex-col items-center justify-center gap-3 py-12">
+                <Loader2 aria-hidden="true" className="h-8 w-8 animate-spin text-accent-ink motion-reduce:animate-none" />
                 <p className="text-sm text-gray-600 dark:text-gray-400">Loading student contacts...</p>
               </div>
-            </div>
+            )
           )}
 
           {/* Error state */}

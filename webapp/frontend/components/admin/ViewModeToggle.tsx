@@ -13,6 +13,7 @@ export function ViewModeToggle<T extends string>({ value, onChange, modes }: {
 }) {
   return (
     <Segmented
+      appearance="expressive"
       label="View"
       value={value}
       onChange={onChange}

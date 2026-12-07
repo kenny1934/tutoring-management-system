@@ -1,3 +1,4 @@
+import { animate, motionValue } from "framer-motion";
 import { protectOverlayHistory } from "@/hooks/useBackToClose";
 
 export const LESSON_DISMISS_OVERLAY_EVENT = "csm-native-lesson-dismiss-overlay";
@@ -119,12 +120,74 @@ export function guardLessonHistory(token: string, attemptExit: () => void) {
   };
 }
 
-export function animateLessonOpening(surface: HTMLElement, from: LessonOpening["from"], reverse = false) {
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || typeof surface.animate !== "function") return () => {};
-  const rect = surface.getBoundingClientRect();
+const LESSON_SPRING = {
+  type: "spring", stiffness: 420, damping: 41, mass: 1,
+  restDelta: 0.001, restSpeed: 0.02,
+} as const;
+
+/** Drive both directions with one progress value so Back can retarget the visible clip. */
+export function startLessonReveal(surface: HTMLElement, from: LessonOpening["from"]) {
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const originalClip = surface.style.clipPath;
+  const progress = motionValue(reduced.matches ? 1 : 0);
+  let animation: ReturnType<typeof animate> | undefined;
+  let onClosed: (() => void) | undefined;
   const inset = (value: number, max: number) => Math.max(0, Math.min(value, max));
-  const small = { clipPath: `inset(${inset(from.top - rect.top, rect.height)}px ${inset(rect.right - from.right, rect.width)}px ${inset(rect.bottom - from.bottom, rect.height)}px ${inset(from.left - rect.left, rect.width)}px round 6px)` };
-  const full = { clipPath: "inset(0px 0px 0px 0px round 0px)" };
-  const animation = surface.animate(reverse ? [full, small] : [small, full], { duration: reverse ? 240 : 420, easing: "cubic-bezier(.2,.7,.2,1)", fill: reverse ? "forwards" : "none" });
-  return () => animation.cancel();
+  function measureClip() {
+    const rect = surface.getBoundingClientRect();
+    return [
+      inset(from.top - rect.top, rect.height), inset(rect.right - from.right, rect.width),
+      inset(rect.bottom - from.bottom, rect.height), inset(from.left - rect.left, rect.width),
+    ];
+  }
+  let edges = measureClip();
+
+  function play(target: 0 | 1) {
+    const initial = progress.get();
+    const velocity = progress.getVelocity();
+    animation?.stop();
+    // A settled workspace may have resized. An interrupted opening must keep
+    // its original clip geometry so the first closing frame matches.
+    if (initial === 1) edges = measureClip();
+    function paint(value: number) {
+      progress.set(value);
+      const remaining = 1 - Math.max(0, Math.min(value, 1));
+      surface.style.clipPath = `inset(${edges.map(edge => `${edge * remaining}px`).join(" ")} round ${6 * remaining}px)`;
+    }
+    function complete() {
+      progress.set(target);
+      if (target === 1) surface.style.clipPath = originalClip;
+      else {
+        paint(0);
+        const close = onClosed;
+        onClosed = undefined;
+        close?.();
+      }
+    }
+    if (reduced.matches || (initial === target && velocity === 0)) {
+      complete();
+      return;
+    }
+    paint(initial);
+    animation = animate(initial, target, { ...LESSON_SPRING, velocity, onUpdate: paint, onComplete: complete });
+  }
+
+  const onMotionChange = () => {
+    if (reduced.matches) play(onClosed ? 0 : 1);
+  };
+  reduced.addEventListener("change", onMotionChange);
+  play(1);
+
+  return {
+    close(complete: () => void) {
+      onClosed = complete;
+      play(0);
+    },
+    dispose() {
+      onClosed = undefined;
+      reduced.removeEventListener("change", onMotionChange);
+      animation?.stop();
+      surface.style.clipPath = originalClip;
+    },
+  };
 }

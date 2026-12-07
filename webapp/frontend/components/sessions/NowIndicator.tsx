@@ -24,7 +24,7 @@ export function NowDivider({ nowMinutes, compact = false }: { nowMinutes: number
 export function NowChip({ compact = false }: { compact?: boolean }) {
   return (
     <span className={cn("flex items-center gap-1 font-bold text-red-600", compact ? "text-[11px]" : "text-xs")}>
-      <span className={cn("animate-pulse rounded-full bg-red-500", compact ? "h-1.5 w-1.5" : "h-2 w-2")} />
+      <span className={cn("animate-pulse rounded-full bg-red-500 motion-reduce:animate-none", compact ? "h-1.5 w-1.5" : "h-2 w-2")} />
       Now
     </span>
   );

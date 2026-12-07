@@ -27,7 +27,7 @@ import { SkippedLessonsEditor } from './SkippedLessonsEditor';
 import { BillingRenewalCoupon, availableRenewalCoupons, matchingRenewalCoupon, type RenewalCouponSelection } from './BillingRenewalCoupon';
 import { inspectRenewalCoupons, renewalCouponFeedback, renewalCouponMonthLabel, renewalCouponCombineReason, type RenewalCouponOptions } from './renewal-coupon-options';
 import { BillingChecks } from './BillingChecks';
-import { PaymentJourney } from './PaymentJourney';
+import { PaymentJourney, PaymentJourneySkeleton } from './PaymentJourney';
 import { BillingEditorDialog } from './BillingEditorDialog';
 import { BillingDraftReview, billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview';
 
@@ -609,14 +609,18 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
   const sourceFailure = sourceError && <div role="alert" className="space-y-2"><p>{sourceError}</p>{onRetrySource && <Button size="sm" onClick={onRetrySource}>Retry records</Button>}</div>;
   const calculationError = error && <div role="alert" className="space-y-2"><p>{error}</p><Button size="sm" onClick={() => setAttempt(value => value + 1)}>Retry calculation</Button></div>;
   const policyError = optionsError && <div role="alert" className="space-y-2"><p>Could not load the fee policy.</p><Button size="sm" onClick={() => reloadOptions()}>Retry</Button></div>;
+  const calculatingJourney = !sourceBlocked && !!request && !!options && !preview && !error;
   const journey = <div className="min-w-0 space-y-4" aria-live="polite" aria-busy={!!request && !!options && !preview && !error && !sourceError}>
     {revisionTarget && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-wash px-3 py-2 text-sm"><span>Preparing revision {revisionTarget.current_revision + 1}</span><Button size="sm" variant="quiet" onClick={onCancelRevision}>Cancel revision</Button></div>}
-    {!preview && <div className="flex justify-end">{editAction}</div>}
+    {!preview && !calculatingJourney && <div className="flex justify-end">{editAction}</div>}
     <BillingChecks issues={contextIssues} compact />
     {intake && !intakeReady && materialsValid && <p role="status" className="text-sm text-amber-800 dark:text-amber-300">Choose a tutor for each weekly class before reviewing the payment.</p>}
     {!request && <p className="rounded-md border border-line p-4 text-sm text-ink-subtle">Open Edit preview to enter the enrollment details.</p>}
     {sourceLoading && !editorOpen && <p role="status" className="text-sm text-ink-subtle">Refreshing enrollment records…</p>}
-    {!editorOpen && !sourceBlocked && request && options && !preview && !error && <p role="status" className="flex items-center gap-2 text-sm text-ink-subtle"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Calculating both payment methods…</p>}
+    {calculatingJourney && <>
+      <PaymentJourneySkeleton actions={editAction} />
+      {!editorOpen && <p role="status" className="flex items-center gap-2 text-sm text-ink-subtle"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />Calculating both payment methods…</p>}
+    </>}
     {!editorOpen && calculationError}
     {preview && <PaymentJourney journeys={preview} slots={slots} unitFee={options!.unit_fee} initialMethod={method} actions={editAction}
       renderPaymentActions={draftContext && request && intakeReady ? event => (!intake || event.period.number === 1) && <BillingDraftReview key={`${currentKey}:${event.method}:${event.period.number}`}
@@ -653,7 +657,9 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
           period_number: period.number, confirmed_checks: [], ...(renewalChange ? { renewal: renewalChange } : {}), ...(intakeRequest ? { intake: intakeRequest } : {}) }}
         preferencesAvailable={!!options?.workflow_available} storageAvailable={!!options?.draft_storage_available} revisionTarget={revisionTarget} onSaved={onDraftSaved} />}
       </CalculationPanel></div>
-      {intake && <div className="space-y-3 border-t border-line pt-3"><Button size="sm" variant="quiet" disabled={reviewBusy} aria-expanded={compareSchedules} onClick={() => setCompareSchedules(value => !value)}>{compareSchedules ? 'Hide payment schedules' : 'Compare payment schedules'}</Button>{compareSchedules && preview?.manual && preview?.autopay && <PaymentJourney journeys={preview} slots={slots} unitFee={options!.unit_fee} initialMethod={method} />}</div>}
+      {intake && <div className="space-y-3 border-t border-line pt-3"><Button size="sm" variant="quiet" disabled={reviewBusy} aria-expanded={compareSchedules} onClick={() => setCompareSchedules(value => !value)}>{compareSchedules ? 'Hide payment schedules' : 'Compare payment schedules'}</Button>{compareSchedules && (preview?.manual && preview?.autopay
+        ? <PaymentJourney journeys={preview} slots={slots} unitFee={options!.unit_fee} initialMethod={method} />
+        : renewalReady && !sourceBlocked && request && options && !error && <PaymentJourneySkeleton />)}</div>}
     </div>;
   }
   const Surface = embedded ? 'div' : PageSurface;

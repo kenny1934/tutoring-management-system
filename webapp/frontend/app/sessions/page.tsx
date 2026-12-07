@@ -21,7 +21,7 @@ import { getSessionStatusConfig, getDisplayStatus, isCountableSession, isSession
 import { SessionActionButtons } from "@/components/ui/action-buttons";
 import { MakeupEligibilityNotice } from "@/components/sessions/MakeupEligibilityNotice";
 import { PageSurface } from "@/components/layout/PageSurface";
-import { PageTransition, StickyNote } from "@/lib/design-system";
+import { StickyNote } from "@/lib/design-system";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Button, IconButton, Select, PageHeader } from "@/components/controls";
@@ -396,7 +396,9 @@ function SessionsPageContent() {
   const { data: rawSessions = EMPTY_SESSIONS, error, isLoading: loading, isValidating: sessionsValidating, mutate: mutateSessions } = useSessions(sessionFilters);
   const hasLoadedSessions = useRef(false);
   useEffect(() => { if (!loading) hasLoadedSessions.current = true; }, [loading]);
-  const keepListToolbar = nativeMode === "motion" && viewMode === "list" && hasLoadedSessions.current;
+  const isList = viewMode === "list";
+  const showSkeleton = loading && !(nativeMode === "motion" && isList && hasLoadedSessions.current);
+  const showLoadError = !showSkeleton && !!error && !(nativeMode === "motion" && isList);
   const { data: allTutors = EMPTY_TUTORS } = useTutors();
 
   // Who the page's tutor controls may name. Normally that is whoever can still
@@ -567,6 +569,7 @@ function SessionsPageContent() {
   const [focusedSessionId, setFocusedSessionId] = useState<number | null>(null);
   // Use a Map to store refs for all cards (avoids conditional ref timing issues)
   const cardRefsMap = useRef<Map<number, HTMLDivElement>>(new Map());
+  const popoverTrigger = useRef<HTMLElement | null>(null);
 
   // Quick action state (for keyboard shortcuts on focused card)
   const [quickActionSession, setQuickActionSession] = useState<Session | null>(null);
@@ -770,9 +773,10 @@ function SessionsPageContent() {
       setIsScrolledPastThreshold(prev => prev === shouldShow ? prev : shouldShow);
     };
 
+    handleScroll();
     container.addEventListener('scroll', handleScroll);
     return () => container.removeEventListener('scroll', handleScroll);
-  }, []);
+  }, [isList]);
 
   // Save scroll position before navigating to session detail
   const saveScrollPosition = () => {
@@ -784,7 +788,16 @@ function SessionsPageContent() {
 
   // Handle card click - open popover at click position
   const handleCardClick = (session: Session, event: React.MouseEvent) => {
-    setPopoverClickPosition({ x: event.clientX, y: event.clientY });
+    const card = cardRefsMap.current.get(session.id);
+    const target = event.currentTarget;
+    const trigger = target === card
+      ? card.querySelector<HTMLElement>("[data-session-open]")
+      : target instanceof HTMLElement ? target : null;
+    popoverTrigger.current = trigger ?? card ?? null;
+    const rect = trigger?.getBoundingClientRect();
+    setPopoverClickPosition(event.detail === 0 && rect
+      ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      : { x: event.clientX, y: event.clientY });
     setPopoverSession(session);
   };
 
@@ -1449,7 +1462,11 @@ function SessionsPageContent() {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       // Skip if typing in an input, modal open, or command palette open
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.defaultPrevented) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+      const control = target?.closest("button, a[href], [role='button'], [role='tab']");
+      if (control && (e.key === "Enter" || e.key === " ")) return;
       if (popoverSession || bulkExerciseType || bulkRateModalOpen || bulkTutorModalOpen || quickActionSession || isCommandPaletteOpen) return;
 
       // Read latest values from refs (avoids needing these as effect deps)
@@ -1551,6 +1568,7 @@ function SessionsPageContent() {
             const rect = card.getBoundingClientRect();
             setPopoverClickPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
           }
+          popoverTrigger.current = card?.querySelector<HTMLElement>("[data-session-open]") ?? null;
         }
       }
       // Space - toggle selection on focused card
@@ -1678,7 +1696,8 @@ function SessionsPageContent() {
     // Target: center the card in the container
     const targetScroll = cardTopInContainer - (containerRect.height / 2) + (cardRect.height / 2);
 
-    container.scrollTo({ top: targetScroll, behavior: 'smooth' });
+    card.focus({ preventScroll: true });
+    container.scrollTo({ top: targetScroll, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }, [focusedSessionId]);
 
   // Clear focus when filters change
@@ -1729,34 +1748,9 @@ function SessionsPageContent() {
   }, [groupedByUrgencyTier, navigationMemory, stateKey, setCollapsedSlots, setTierShowCount]);
 
 
-  if (loading && !keepListToolbar) {
-    return (
-      <PageSurface fullHeight={viewMode === "weekly" || viewMode === "daily" || viewMode === "monthly"}>
-        <PageTransition className={cn(
-          "flex flex-col gap-2 sm:gap-3 p-4 sm:p-6",
-          (viewMode === "weekly" || viewMode === "daily" || viewMode === "monthly") && "h-full overflow-hidden"
-        )}>
-          {/* Toolbar Skeleton */}
-          <div className="flex items-center gap-2 sm:gap-3 border-b border-line py-2">
-            {/* Title with count badge */}
-            <div className="relative">
-              <div className="h-5 w-5 bg-line-strong/50 rounded animate-pulse" />
-              <div className="absolute -top-1.5 -right-2.5 w-4 h-4 bg-accent-ink/30 rounded-full animate-pulse" />
-            </div>
-            <div className="h-5 w-20 bg-gray-300 dark:bg-gray-600 rounded animate-pulse" />
-            <div className="h-6 w-px bg-line hidden sm:block" />
-            {/* View switcher */}
-            <div className="flex gap-1">
-              {[1,2,3,4].map(i => (
-                <div key={i} className="h-7 w-7 bg-gray-200 dark:bg-gray-700 rounded animate-pulse" />
-              ))}
-            </div>
-            <div className="h-6 w-px bg-line hidden sm:block" />
-            {/* Filters placeholder */}
-            <div className="h-7 w-24 bg-gray-200 dark:bg-gray-700 rounded animate-pulse hidden sm:block" />
-            <div className="h-7 w-20 bg-gray-200 dark:bg-gray-700 rounded animate-pulse hidden sm:block" />
-          </div>
-
+  const loadingContent = showSkeleton ? (
+    <>
+      <span role="status" className="sr-only">Loading sessions...</span>
           {viewMode === "weekly" ? (
             /* Weekly View Skeleton */
             <div className="flex-1 bg-raised border-2 border-line rounded-lg overflow-hidden">
@@ -1965,27 +1959,22 @@ function SessionsPageContent() {
               ))}
             </AnimatePresence>
           )}
-        </PageTransition>
-      </PageSurface>
-    );
-  }
+    </>
+  ) : null;
 
-  if (error && !(nativeMode && viewMode === "list")) {
-    return (
-      <PageSurface>
-        <PageTransition className="flex h-full items-center justify-center p-8">
-          <StickyNote variant="pink" size="lg" showTape={true}>
-            <div className="text-center">
-              <p className="text-lg font-bold text-red-600 dark:text-red-400 mb-2">Oops!</p>
-              <p className="text-sm text-gray-900 dark:text-gray-100">Error: {error instanceof Error ? error.message : "Failed to load sessions"}</p>
-              {nativeMode && <Button className="mt-3" loading={sessionsValidating} onClick={() => { void mutateSessions(); }}>Try again</Button> }
-            </div>
-          </StickyNote>
-        </PageTransition>
-      </PageSurface>
-    );
-  }
+  const loadErrorContent = showLoadError ? (
+    <div className="flex flex-1 items-center justify-center p-8">
+      <StickyNote variant="pink" size="lg" showTape={true}>
+        <div className="text-center">
+          <p className="text-lg font-bold text-red-600 dark:text-red-400 mb-2">Oops!</p>
+          <p className="text-sm text-gray-900 dark:text-gray-100">Error: {error instanceof Error ? error.message : "Failed to load sessions"}</p>
+          {nativeMode && <Button className="mt-3" loading={sessionsValidating} onClick={() => { void mutateSessions(); }}>Try again</Button> }
+        </div>
+      </StickyNote>
+    </div>
+  ) : null;
 
+  const showSessionCount = !loading && !error && countableSessionCount > 0;
   const defaultTutorFilter = roleViewMode === "my-view" ? effectiveUserId : "";
   const hasToolbarFilters = !!effectiveStatusFilter || tutorFilter !== defaultTutorFilter || isSummerFilterActive(effectiveSummerFilter);
   const resetToolbarFilters = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -1996,18 +1985,22 @@ function SessionsPageContent() {
     requestAnimationFrame(() => { if (control?.isConnected) control.focus({ preventScroll: true }); });
   };
 
-  // Toolbar content (shared between animated and non-animated versions)
+  // The toolbar stays mounted when the results change layout or reload.
   const toolbarContent = (
     <PageHeader
       icon={Calendar}
       // The name has always been left off on phones, where the toolbar needs
       // the room, but screen readers still hear it.
       title={<span className="max-sm:sr-only">Sessions</span>}
-      titleExtra={!loading && countableSessionCount > 0 && (
-        <span data-native-session-count aria-label={`${countableSessionCount} sessions`} className="min-w-[16px] h-4 px-1 inline-flex items-center justify-center text-[10px] font-bold rounded-full bg-accent-ink text-white">
-          {countableSessionCount}
+      titleExtra={
+        <span className="inline-flex w-8 shrink-0 justify-center">
+          {showSessionCount && (
+            <span data-native-session-count className="min-w-[16px] h-4 px-1 inline-flex items-center justify-center text-[10px] font-bold rounded-full bg-primary text-primary-foreground">
+              {countableSessionCount}<span className="sr-only"> {countableSessionCount === 1 ? "session" : "sessions"}</span>
+            </span>
+          )}
         </span>
-      )}
+      }
       className="pb-1.5 sm:pb-2"
     >
 
@@ -2108,8 +2101,11 @@ function SessionsPageContent() {
         <div className="relative flex-shrink-0">
           <div className="flex items-center">
             <button
+              type="button"
               onClick={toggleSelectAll}
               aria-label="Select all sessions"
+              role="checkbox"
+              aria-checked={getGlobalSelectionState === "partial" ? "mixed" : getGlobalSelectionState === "all"}
               title="Select all sessions"
               className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
             >
@@ -2125,7 +2121,10 @@ function SessionsPageContent() {
               <span className="hidden 2xl:inline">Select</span>
             </button>
             <button
+              type="button"
               onClick={() => setShowSelectDropdown(!showSelectDropdown)}
+              aria-label="Session selection options"
+              aria-expanded={showSelectDropdown}
               className="p-0.5 text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
               title="Selection options (Ctrl+A all, Ctrl+Shift+A cycle markable/attended)"
             >
@@ -2169,9 +2168,6 @@ function SessionsPageContent() {
     </PageHeader>
   );
 
-  // Built once and rendered in both branches, like the toolbar above it: the
-  // banner belongs to the mode rather than to a view, so the week grid and the
-  // list have to show the same one.
   const afterLastDayBanner = isAfterLastDayView ? (
     <AfterLastDayBanner
       total={sessions.length}
@@ -2182,32 +2178,8 @@ function SessionsPageContent() {
     />
   ) : null;
 
-  // Toolbar: outer div is clean sticky container, inner div has visual styling
-  const toolbarStickyClasses = "sticky top-0 z-30";
-  // No box any more: the header draws its own hairline, and surface-bar puts
-  // the page's colour behind it (or a strip of paper on the wood desk), which
-  // keeps the list from showing through while it sticks.
-  const toolbarInnerClasses = "surface-bar pt-1.5 sm:pt-2";
-
-  // For list view: Use fullHeight to propagate height constraints for sticky positioning
-  // For other views: Use PageTransition with animations
-  if (viewMode === "list") {
-    return (
-      <>
-      <NativeSessionsPresentation>
-      <PageSurface fullHeight>
-        <SessionsDaySwipe containerRef={scrollContainerRef} enabled={!isDatelessView && !loading} onPrevious={() => shiftDay(-1)} onNext={() => shiftDay(1)} />
-        <div ref={scrollContainerRef} data-native-scroll="sessions-list" className="flex-1 overflow-y-auto">
-          <div className="flex flex-col gap-2 sm:gap-3 p-4 sm:p-6">
-            {/* Toolbar - outer div is sticky, inner div has visual styling */}
-            <div ref={setToolbarElement} className={toolbarStickyClasses}>
-              <div className={toolbarInnerClasses}>
-                {toolbarContent}
-              </div>
-            </div>
-
-            {afterLastDayBanner}
-
+  const listContent = isList && !showSkeleton && !showLoadError ? (
+    <>
             {/* Special Filter Banner */}
             {isPendingMakeupsView && (
               <div className="flex items-center justify-between gap-2 px-3 py-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
@@ -2424,35 +2396,35 @@ function SessionsPageContent() {
                     <React.Fragment key={tierKey}>
                       {/* Tier Header */}
                       <div className={cn(UNDER_BARS, "sticky z-20 mb-4")}>
-                        <div
-                          onClick={() => toggleSlot(tierKey)}
-                          className="surface-bar relative border-b-2 border-accent-ink/50 hover:border-accent-ink px-3 py-3 cursor-pointer transition-colors"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-                              <div className={cn("p-2 rounded-full", tierConfig.bgColor)}>
+                        <h3 className="surface-bar relative border-b-2 border-accent-ink/50 hover:border-accent-ink transition-colors">
+                          <button type="button" aria-expanded={!isCollapsed} aria-controls={`session-group-${tierKey}`}
+                            onClick={() => toggleSlot(tierKey)}
+                            className="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-3 text-start focus-visible:outline-offset-[-2px]">
+                            <span className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                              <span aria-hidden="true" className={cn("p-2 rounded-full", tierConfig.bgColor)}>
                                 {tierConfig.icon}
-                              </div>
-                              <h3 className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
+                              </span>
+                              <span className="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
                                 {tierConfig.label}
-                              </h3>
-                              <div className="flex-shrink-0">
+                              </span>
+                              <span aria-hidden="true" className="flex-shrink-0">
                                 {isCollapsed
                                   ? <ChevronDown className="h-5 w-5 text-gray-500 dark:text-gray-400" />
                                   : <ChevronUp className="h-5 w-5 text-gray-500 dark:text-gray-400" />}
-                              </div>
-                            </div>
-                            <div className={cn("px-3 py-1 rounded-full border-2 font-bold text-xs sm:text-sm flex-shrink-0", tierConfig.badgeBg, tierConfig.badgeText, tierConfig.badgeBorder)}>
+                              </span>
+                            </span>
+                            <span className={cn("px-3 py-1 rounded-full border-2 font-bold text-xs sm:text-sm flex-shrink-0", tierConfig.badgeBg, tierConfig.badgeText, tierConfig.badgeBorder)}>
                               {tierSessions.length} session{tierSessions.length !== 1 ? 's' : ''}{isCollapsed ? '' : (() => {
                                 const shown = tierShowCount[tierKey] || TIER_PAGE_SIZE;
                                 return shown < tierSessions.length ? ` (showing ${shown})` : '';
                               })()}
-                            </div>
-                          </div>
-                        </div>
+                            </span>
+                          </button>
+                        </h3>
                       </div>
 
                       {/* Session Cards for this tier */}
+                      <div id={`session-group-${tierKey}`} inert={isCollapsed}>
                       <AnimatePresence initial={false}>
                         {!isCollapsed && (
                           <motion.div
@@ -2524,9 +2496,12 @@ function SessionsPageContent() {
                                             <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">
                                               {selectedLocation === "All Locations" && session.location && `${session.location}-`}{session.school_student_id}
                                             </span>
-                                            <span className="text-sm font-bold text-gray-900 dark:text-gray-100 truncate">
+                                            <button type="button" data-session-open aria-haspopup="dialog"
+                                              aria-label={`Open session for ${session.student_name}`}
+                                              onClick={(e) => { e.stopPropagation(); handleCardClick(session, e); }}
+                                              className="truncate rounded-sm text-start text-sm font-bold text-foreground hover:underline">
                                               {session.student_name}
-                                            </span>
+                                            </button>
                                             <SessionLessonBadge session={session} size="xs" />
                                             {session.grade && (
                                               <GradeBadge className="text-[11px] px-1 py-0.5 rounded text-gray-800 whitespace-nowrap hidden sm:inline flex-shrink-0" grade={session.grade} langStream={session.lang_stream} />
@@ -2632,6 +2607,7 @@ function SessionsPageContent() {
                           </motion.div>
                         )}
                       </AnimatePresence>
+                      </div>
                     </React.Fragment>
                   );
                 })}
@@ -2647,6 +2623,8 @@ function SessionsPageContent() {
                   // The first group of a day carries that day's heading, and the
                   // count beside it covers the whole day rather than this one slot.
                   const showDayHeading = listShowsDates && group.isFirstOfDate;
+                  const isCollapsed = collapsedSlots.has(slotKey);
+                  const slotSelection = getSlotSelectionState(sessionsInSlot);
                   return (
                   <React.Fragment key={slotKey}>
                     {/* Current-time divider (shown in the gap before the next slot) */}
@@ -2658,10 +2636,10 @@ function SessionsPageContent() {
                         covers more than one day shows it, because everywhere else
                         the date picker in the toolbar has already said it. */}
                     {showDayHeading && (
-                      <div className="flex items-center gap-2 mt-2 px-3 py-1.5 rounded-lg bg-accent-ink text-white">
-                        <CalendarDays className="h-4 w-4" />
-                        <span className="text-sm font-bold">{formatWeekdayLong(groupDate)}</span>
-                        <span className="text-xs text-white/80">
+                      <div className="mt-2 flex items-center gap-2 border-b border-line px-3 py-1.5">
+                        <CalendarDays aria-hidden="true" className="h-4 w-4 text-accent-ink" />
+                        <h2 className="text-sm font-bold text-foreground">{formatWeekdayLong(groupDate)}</h2>
+                        <span className="text-xs text-ink-subtle">
                           {plural(countableByDate.get(groupDate) ?? 0, "session")}
                         </span>
                       </div>
@@ -2679,26 +2657,31 @@ function SessionsPageContent() {
                     <div className={cn(UNDER_BARS, "sticky mb-2", slotDropdownOpen === slotKey ? "z-50" : "z-20")}>
                       <div
                         data-native-lesson-slot
-                        onClick={() => toggleSlot(slotKey)}
-                        className="surface-bar relative border-b-2 border-accent-ink/50 hover:border-accent-ink px-3 py-2 cursor-pointer transition-colors"
+                        className="surface-bar relative border-b-2 border-accent-ink/50 hover:border-accent-ink px-3 py-2 transition-colors"
                       >
                         <div className="flex items-center gap-2">
                           {/* Slot selection checkbox with dropdown */}
                           <div className="relative flex items-center">
                             <button
+                              type="button"
                               onClick={(e) => toggleSlotSelection(sessionsInSlot, e)}
+                              role="checkbox"
+                              aria-checked={slotSelection === "partial" ? "mixed" : slotSelection === "all"}
+                              aria-label={`Select all sessions in ${timeSlot}`}
                               className="p-1 hover:bg-primary/10 rounded transition-colors"
                               title={`Select all sessions in ${timeSlot}`}
                             >
                               {(() => {
-                                const state = getSlotSelectionState(sessionsInSlot);
-                                if (state === 'all') return <CheckSquare className="h-4 w-4 sm:h-5 sm:w-5 text-accent-ink" />;
-                                if (state === 'partial') return <MinusSquare className="h-4 w-4 sm:h-5 sm:w-5 text-accent-ink" />;
+                                if (slotSelection === 'all') return <CheckSquare className="h-4 w-4 sm:h-5 sm:w-5 text-accent-ink" />;
+                                if (slotSelection === 'partial') return <MinusSquare className="h-4 w-4 sm:h-5 sm:w-5 text-accent-ink" />;
                                 return <Square className="h-4 w-4 sm:h-5 sm:w-5 text-gray-500 dark:text-gray-400" />;
                               })()}
                             </button>
                             <button
+                              type="button"
                               onClick={(e) => { e.stopPropagation(); setSlotDropdownOpen(slotDropdownOpen === slotKey ? null : slotKey); }}
+                              aria-label={`Selection options for ${timeSlot}`}
+                              aria-expanded={slotDropdownOpen === slotKey}
                               className="p-0.5 text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
                               title="Selection options (Ctrl+Shift+A cycle markable/attended when focused)"
                             >
@@ -2730,13 +2713,16 @@ function SessionsPageContent() {
 
                           {/* Center: time slot label */}
                           <div className="flex-1 flex items-center sm:justify-center gap-1 sm:gap-2">
-                            <div className="bg-accent-ink p-1 rounded-full">
-                              <Clock className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-white" />
-                            </div>
-                            {/* The time never wraps. On a phone the buttons and counts to its right
-                                shrink to fit it, not the other way round. */}
-                            <h3 className="whitespace-nowrap text-base sm:text-lg font-semibold text-gray-700 dark:text-gray-300">
-                              {listShowsDates ? `${formatWeekdayShort(groupDate)}, ${timeSlot}` : timeSlot}
+                            <h3 className="text-base font-semibold text-foreground sm:text-lg">
+                              <button type="button" aria-expanded={!isCollapsed} aria-controls={`session-group-${slotKey}`}
+                                onClick={() => toggleSlot(slotKey)}
+                                className="flex min-h-8 items-center gap-1 whitespace-nowrap rounded-md hover:bg-tint sm:gap-2">
+                                <Clock aria-hidden="true" className="h-5 w-5 rounded-full bg-primary p-1 text-primary-foreground sm:h-6 sm:w-6" />
+                                {listShowsDates ? `${formatWeekdayShort(groupDate)}, ${timeSlot}` : timeSlot}
+                                {isCollapsed
+                                  ? <ChevronDown aria-hidden="true" className="h-4 w-4 text-ink-subtle" />
+                                  : <ChevronUp aria-hidden="true" className="h-4 w-4 text-ink-subtle" />}
+                              </button>
                             </h3>
                             {isCurrentSlot && <NowChip />}
                             <IconButton
@@ -2752,11 +2738,6 @@ function SessionsPageContent() {
                               }}
                               title={copyText}
                             />
-                            <div>
-                              {collapsedSlots.has(slotKey)
-                                ? <ChevronDown className="h-4 w-4 text-gray-500 dark:text-gray-400" />
-                                : <ChevronUp className="h-4 w-4 text-gray-500 dark:text-gray-400" />}
-                            </div>
                           </div>
 
                           {/* Right: lesson button + counts */}
@@ -2824,8 +2805,9 @@ function SessionsPageContent() {
                     </div>
 
                     {/* Session Cards (Collapsible) */}
+                    <div id={`session-group-${slotKey}`} inert={isCollapsed}>
                     <AnimatePresence initial={false}>
-                      {!collapsedSlots.has(slotKey) && (
+                      {!isCollapsed && (
                         <motion.div
                           initial={{ height: 0, opacity: 0 }}
                           animate={{ height: "auto", opacity: 1 }}
@@ -2877,7 +2859,11 @@ function SessionsPageContent() {
                             >
                               {/* Checkbox for bulk selection */}
                               <button
+                                type="button"
                                 onClick={(e) => { e.stopPropagation(); toggleSelect(session.id); }}
+                                role="checkbox"
+                                aria-label={`Select session for ${session.student_name}`}
+                                aria-checked={selectedIds.has(session.id)}
                                 className="flex-shrink-0 p-1.5 sm:p-2 flex items-center justify-center border-r border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
                               >
                                 {selectedIds.has(session.id) ? (
@@ -2903,8 +2889,11 @@ function SessionsPageContent() {
                                         )}>
                                           {selectedLocation === "All Locations" && session.location && `${session.location}-`}{session.school_student_id}
                                         </span>
-                                        <span className={cn(
-                                          "font-bold text-base truncate",
+                                        <button type="button" data-session-open aria-haspopup="dialog"
+                                          aria-label={`Open session for ${session.student_name}`}
+                                          onClick={(e) => { e.stopPropagation(); handleCardClick(session, e); }}
+                                          className={cn(
+                                          "rounded-sm text-start font-bold text-base truncate hover:underline",
                                           session.enrollment_payment_status === 'Cancelled'
                                             ? "text-gray-500 dark:text-gray-400"
                                             : isSessionUnpaid(session)
@@ -2914,7 +2903,7 @@ function SessionsPageContent() {
                                                 : "text-gray-900 dark:text-gray-100",
                                         )}>
                                           {session.student_name}
-                                        </span>
+                                        </button>
                                         <SessionLessonBadge session={session} size="xs" />
                                         {session.enrollment_payment_status !== 'Cancelled' && isSessionUnpaid(session) && (
                                           <HandCoins className="h-3.5 w-3.5 text-red-600 flex-shrink-0" />
@@ -3033,6 +3022,7 @@ function SessionsPageContent() {
                       )}
                     </AnimatePresence>
                     </div>
+                    </div>
                   </React.Fragment>
                   );
                 })}
@@ -3040,11 +3030,11 @@ function SessionsPageContent() {
             )}
             </>)}
             </NativeSessionResults>
-          </div>
+    </>
+  ) : null;
 
-          <ScrollToTopButton />
-        </div>
-
+  const listDialogs = isList && !showSkeleton && !showLoadError ? (
+    <>
         {/* Session Detail Popover */}
         {popoverSession && (
           <SessionDetailPopover
@@ -3053,6 +3043,7 @@ function SessionsPageContent() {
             onClose={() => setPopoverSession(null)}
             clickPosition={popoverClickPosition}
             transitionSource={cardRefsMap.current.get(popoverSession.id) ?? null}
+            returnFocusTo={popoverTrigger.current}
             tutorFilter={tutorFilter}
             onNavigate={saveScrollPosition}
             sessionProposalMap={sessionProposalMap}
@@ -3226,33 +3217,11 @@ function SessionsPageContent() {
             </motion.div>
           )}
         </AnimatePresence>
-      </PageSurface>
-      </NativeSessionsPresentation>
-      </>
-    );
-  }
+    </>
+  ) : null;
 
-  // Non-list views share the same phone toolbar treatment.
-  return (
+  const calendarContent = !isList && !showSkeleton && !showLoadError ? (
     <>
-    <NativeSessionsPresentation>
-    <PageSurface fullHeight={viewMode === "weekly" || viewMode === "daily" || viewMode === "monthly"}>
-      <PageTransition className={cn(
-        "flex flex-col gap-2 sm:gap-3 p-4 sm:p-6",
-        (viewMode === "weekly" || viewMode === "daily" || viewMode === "monthly") && "h-full overflow-hidden"
-      )}>
-        {/* Toolbar with animation (non-list views don't need sticky) */}
-        <motion.div
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, ease: [0.38, 1.21, 0.22, 1.00] }}
-          className={cn(toolbarInnerClasses, "relative")}
-        >
-          {toolbarContent}
-        </motion.div>
-
-        {afterLastDayBanner}
-
       {/* Weekly Calendar View */}
       {viewMode === "weekly" && (
         <WeeklyGridView
@@ -3298,18 +3267,42 @@ function SessionsPageContent() {
         />
       )}
 
-      {/* Proposal Detail Modal - needed for Weekly/Daily/Monthly views */}
-      <ProposalDetailModal
-        proposal={selectedProposal}
-        currentTutorId={currentTutorId}
-        isOpen={!!selectedProposal}
-        onClose={() => setSelectedProposal(null)}
-      />
-
-      </PageTransition>
-    </PageSurface>
-    </NativeSessionsPresentation>
     </>
+  ) : null;
+
+  return (
+    <NativeSessionsPresentation>
+      <PageSurface fullHeight>
+        {isList && <SessionsDaySwipe containerRef={scrollContainerRef} enabled={!isDatelessView && !loading} onPrevious={() => shiftDay(-1)} onNext={() => shiftDay(1)} />}
+        <div
+          ref={isList ? scrollContainerRef : undefined}
+          data-native-scroll={isList ? "sessions-list" : undefined}
+          className={cn("min-h-0 flex-1", isList ? "overflow-y-auto" : "overflow-hidden")}
+        >
+          <div className={cn("flex flex-col gap-2 p-4 sm:gap-3 sm:p-6", !isList && "h-full")}>
+            <div ref={setToolbarElement} className={cn("shrink-0", isList && "sticky top-0 z-30")}>
+              <div className="surface-bar pt-1.5 sm:pt-2">
+                {toolbarContent}
+              </div>
+            </div>
+            {!showSkeleton && !showLoadError && afterLastDayBanner}
+            {loadingContent}
+            {loadErrorContent}
+            {listContent}
+            {calendarContent}
+          </div>
+          {isList && !showSkeleton && !showLoadError && <ScrollToTopButton />}
+        </div>
+        {listDialogs}
+        {!isList && !showSkeleton && !showLoadError && (
+          <ProposalDetailModal
+            proposal={selectedProposal}
+            currentTutorId={currentTutorId}
+            isOpen={!!selectedProposal}
+            onClose={() => setSelectedProposal(null)}
+          />
+        )}
+      </PageSurface>
+    </NativeSessionsPresentation>
   );
 }
-

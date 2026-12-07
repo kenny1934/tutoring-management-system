@@ -251,6 +251,41 @@ def _descendants(facts, student_id, root_id):
     return grouped[student_id].get(root_id, [])
 
 
+def _continuity_through(facts, enrollment, through):
+    weekday = (enrollment.assigned_day or '')[:3]
+    if weekday not in DAYS:
+        return through
+    schedule = (weekday, (enrollment.assigned_time or '').strip(), (enrollment.location or '').strip())
+    recorded_dates = facts['original_dates_by_schedule'].get((enrollment.student_id, *schedule), [])
+    next_index = bisect_right(recorded_dates, through)
+    days_until_next = (DAYS.index(weekday) - through.weekday()) % 7 or 7
+    next_due = through + timedelta(days=days_until_next)
+    while next_due in facts['holidays']:
+        next_due += timedelta(days=7)
+    if next_index < len(recorded_dates):
+        next_due = min(next_due, recorded_dates[next_index])
+    return min(next_due - timedelta(days=1), POLICY.regular_end)
+
+
+def _pending_continuation(facts, student_id, as_of):
+    """Recognise a current teaching enrollment without treating its debt as paid."""
+    for enrollment in facts['enrollments_by_student'].get(student_id, []):
+        if (enrollment.enrollment_type != 'Regular'
+                or enrollment.payment_status not in {'Pending Payment', 'Overdue'}):
+            continue
+        originals = [s for s in facts['sessions_by_enrollment'].get(enrollment.id, [])
+                     if s.make_up_for_id is None and s.session_status != 'Cancelled'
+                     and s.student_id == student_id]
+        if not originals:
+            continue
+        first = min(s.session_date for s in originals)
+        through = max(s.session_date for s in originals)
+        if (POLICY.academic_start <= first <= POLICY.regular_end
+                and first <= as_of <= _continuity_through(facts, enrollment, through)):
+            return True
+    return False
+
+
 def _build_intervals(facts, student_id):
     """Return verified settled coverage; legacy dates never gain extension weeks."""
     intervals, problems = [], []
@@ -330,21 +365,10 @@ def _build_intervals(facts, student_id):
                 problems.append('The paid enrollment no longer matches its reviewed payment.')
                 continue
         else:
-            weekday = (enrollment.assigned_day or '')[:3]
-            schedule = (weekday, (enrollment.assigned_time or '').strip(), (enrollment.location or '').strip())
             # Individual lesson moves do not invalidate settled coverage. The
             # timetable only establishes the ordinary gap until the next lesson;
             # without a weekday, retain the actual paid dates without adding one.
-            if weekday in DAYS:
-                recorded_dates = facts['original_dates_by_schedule'].get((student_id, *schedule), [])
-                next_index = bisect_right(recorded_dates, through)
-                days_until_next = (DAYS.index(weekday) - through.weekday()) % 7 or 7
-                next_due = through + timedelta(days=days_until_next)
-                while next_due in facts['holidays']:
-                    next_due += timedelta(days=7)
-                if next_index < len(recorded_dates):
-                    next_due = min(next_due, recorded_dates[next_index])
-                continuity = min(next_due - timedelta(days=1), POLICY.regular_end)
+            continuity = _continuity_through(facts, enrollment, through)
         intervals.append({'enrollment_id': enrollment.id, 'payment_id': payment_id,
             'from': start, 'through': through, 'continuity': continuity, 'paid_on': enrollment.payment_date})
     return intervals, problems
@@ -447,6 +471,7 @@ def _eligibility(facts, session, *, as_of, target_date=None):
         return block('paused' if blocked_state.status == 'Paused' else 'left', 'MAKEUP_PARTICIPATION_REQUIRED',
                      'This student is paused. Confirm their paid return before booking.' if blocked_state.status == 'Paused'
                      else 'This student has left. Confirm their paid return before booking.')
+    pending_continuation = False
     if not current_paid and not unpaid_source:
         prepaid_start = _prepaid_start(facts, session.student_id, enrollment.id, intervals, as_of)
         if prepaid_start and (target_date is None or target_date <= prepaid_start['through']):
@@ -455,11 +480,13 @@ def _eligibility(facts, session, *, as_of, target_date=None):
             # Earlier rescheduling of a paid first lesson remains permitted.
             paid_through = prepaid_start['through']
             result.paid_through = paid_through
+        elif not payment_problems and _pending_continuation(facts, session.student_id, as_of):
+            pending_continuation = True
         else:
             if payment_problems:
                 return block('needs_review', 'MAKEUP_PAYMENT_REVIEW', payment_problems[0])
             return block('payment_required', 'MAKEUP_CURRENT_PAYMENT_REQUIRED', 'The next regular enrollment needs payment before another makeup can be booked.')
-    if target_date and paid_through and target_date > paid_through:
+    if target_date and (pending_continuation or (paid_through and target_date > paid_through)):
         result.advance_booking = True
         result.reason_code = 'MAKEUP_ADVANCE_BOOKING'
         result.reason = 'This makeup is booked ahead of paid coverage. Review it if the target period remains unpaid.'

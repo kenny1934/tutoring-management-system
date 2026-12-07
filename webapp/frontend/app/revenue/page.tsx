@@ -323,6 +323,7 @@ export default function RevenuePage() {
                 {/* View toggle - admin/center-view only */}
                 {tableViewAvailable && (
                   <Segmented
+                    appearance="expressive"
                     label="View"
                     value={view}
                     onChange={setView}

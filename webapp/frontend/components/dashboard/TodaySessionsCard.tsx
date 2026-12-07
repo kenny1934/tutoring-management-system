@@ -292,7 +292,7 @@ export function TodaySessionsCard({ className, isMobile = false, tutorId }: Toda
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <CalendarDays className="h-4 w-4 flex-shrink-0 text-ink-subtle" aria-hidden="true" />
-            <h3 className="font-semibold text-gray-900 dark:text-gray-100 truncate">Today&apos;s sessions</h3>
+            <h3 className="text-base font-semibold text-foreground">Today&apos;s sessions</h3>
           </div>
           <div className="flex items-center gap-1.5">
             {/* A student taught today who has no lesson in CSM yet */}
@@ -318,7 +318,10 @@ export function TodaySessionsCard({ className, isMobile = false, tutorId }: Toda
               <div className="relative">
                 <div className="flex items-center">
                   <button
+                    type="button"
                     onClick={handleSelectMarkable}
+                    aria-label="Select markable sessions"
+                    aria-pressed={isAllMarkableSelected}
                     className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
                   >
                     {isAllMarkableSelected ? (
@@ -329,7 +332,9 @@ export function TodaySessionsCard({ className, isMobile = false, tutorId }: Toda
                     <span className="hidden sm:inline">Select</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => setShowSelectDropdown(!showSelectDropdown)}
+                    aria-expanded={showSelectDropdown}
                     className="p-0.5 text-gray-500 hover:text-gray-600 dark:hover:text-gray-300"
                     title="Selection options"
                   >
@@ -720,7 +725,10 @@ const SessionRow = memo(function SessionRow({ session, isAlternate, isSelected, 
       <div className="flex items-center gap-2">
         {/* Checkbox */}
         <button
+          type="button"
           onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
+          aria-label={`Select session for ${session.student_name}`}
+          aria-pressed={isSelected}
           className="flex-shrink-0 p-0.5"
         >
           {isSelected ? (

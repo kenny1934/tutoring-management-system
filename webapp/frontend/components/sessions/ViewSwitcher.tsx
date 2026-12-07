@@ -1,8 +1,7 @@
 "use client";
 
 import { List, CalendarDays, Calendar as CalendarIcon, Grid3x3 } from "lucide-react";
-import { motion } from "framer-motion";
-import { cn } from "@/lib/utils";
+import { Segmented } from "@/components/controls/segmented";
 import { useHaptic } from "@/lib/useHaptic";
 
 export type ViewMode = "list" | "weekly" | "daily" | "monthly";
@@ -23,37 +22,18 @@ export function ViewSwitcher({ currentView, onViewChange, compact = false }: Vie
   ];
 
   return (
-    <div className={cn(
-      "inline-flex rounded-lg",
-      compact
-        ? "bg-transparent p-0 gap-0.5"
-        : "bg-paper border-2 border-line-strong p-1"
-    )}>
-      {views.map(({ mode, icon: Icon, label }) => (
-        <motion.button
-          key={mode}
-          onClick={() => { haptic.trigger("selection"); onViewChange(mode); }}
-          className={cn(
-            "relative rounded-md font-medium transition-colors flex items-center",
-            compact ? "px-2 py-1 text-xs gap-1" : "px-3 py-2 text-sm gap-2",
-            currentView === mode
-              ? "text-white"
-              : "text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
-          )}
-          whileHover={{ scale: compact ? 1.02 : 1.05 }}
-          whileTap={{ scale: 0.95 }}
-        >
-          {currentView === mode && (
-            <motion.div
-              layoutId={compact ? "activeViewCompact" : "activeView"}
-              className="absolute inset-0 bg-accent-ink rounded-md"
-              transition={{ type: "spring", stiffness: 300, damping: 30 }}
-            />
-          )}
-          <Icon className={cn("relative z-10", compact ? "h-3.5 w-3.5" : "h-4 w-4")} />
-          <span className={cn("relative z-10", compact && "hidden sm:inline")}>{label}</span>
-        </motion.button>
-      ))}
-    </div>
+    <Segmented
+      appearance="expressive"
+      label="Sessions view"
+      className={compact ? undefined : "border border-line p-1"}
+      size={compact ? "sm" : "md"}
+      value={currentView}
+      onChange={mode => { haptic.trigger("selection"); onViewChange(mode); }}
+      options={views.map(({ mode, icon, label }) => ({
+        value: mode,
+        icon,
+        label: compact ? <span className="sr-only sm:not-sr-only">{label}</span> : label,
+      }))}
+    />
   );
 }

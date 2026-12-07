@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cancelLessonFrameNavigation, connectLessonFrame } from "./lessonFrame";
+import { cancelLessonFrameNavigation, connectLessonFrame, startLessonReveal } from "./lessonFrame";
 
-afterEach(() => { vi.restoreAllMocks(); window.history.replaceState({}, "", "/"); });
+const spring = vi.hoisted(() => vi.fn((from: number, to: number, options: {
+  velocity: number; onUpdate: (value: number) => void; onComplete: () => void;
+}) => ({ from, to, options, stop: vi.fn() })));
+
+vi.mock("framer-motion", async importOriginal => ({
+  ...await importOriginal<typeof import("framer-motion")>(),
+  animate: spring,
+}));
+
+afterEach(() => { spring.mockClear(); vi.restoreAllMocks(); window.history.replaceState({}, "", "/"); });
 
 describe("embedded lesson navigation requests", () => {
   it("uses the existing save guard for navigation, validates the sender and reports Stay to the host", () => {
@@ -42,4 +51,30 @@ describe("embedded lesson navigation requests", () => {
     cancelLessonFrameNavigation(); expect(exit).not.toHaveBeenCalled();
     disconnect(); stage.remove();
   });
+});
+
+it("reverses the live lesson clip and only removes the workspace when the spring settles", () => {
+  const surface = document.createElement("div");
+  vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 500));
+  const reveal = startLessonReveal(surface, { top: 120, right: 380, bottom: 170, left: 40 });
+  const opening = spring.mock.results[0].value;
+  const onClosed = vi.fn();
+  try {
+    opening.options.onUpdate(0.42);
+    const visibleClip = surface.style.clipPath;
+
+    reveal.close(onClosed);
+
+    const closing = spring.mock.results[1].value;
+    expect(opening.stop).toHaveBeenCalledOnce();
+    expect(closing.from).toBe(0.42);
+    expect(closing.to).toBe(0);
+    expect(surface.style.clipPath).toBe(visibleClip);
+    expect(onClosed).not.toHaveBeenCalled();
+
+    closing.options.onComplete();
+    expect(onClosed).toHaveBeenCalledOnce();
+  } finally {
+    reveal.dispose();
+  }
 });

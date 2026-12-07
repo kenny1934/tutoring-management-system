@@ -3,8 +3,10 @@
 import { useState, useMemo, useCallback, useLayoutEffect, useRef, type ComponentProps } from "react";
 import {
   PenTool, BookOpen, ChevronDown, Pencil, Plus, FileX,
-  Users, FileStack, User, ChevronsDownUp, ChevronsUpDown, UserPlus,
+  User, ChevronsDownUp, ChevronsUpDown, UserPlus,
 } from "lucide-react";
+import { Segmented } from "@/components/controls/segmented";
+import { LESSON_ROSTER_OPTIONS } from "./LessonRosterSwitchSkeleton";
 import { useNativePresentation } from "@/components/design-preview/useNativePresentation";
 import { revealLessonSelection } from "@/components/design-preview/lessonReading";
 import { cn } from "@/lib/utils";
@@ -700,32 +702,14 @@ export function LessonWideSidebar({
     <div data-native-lesson-roster className="flex flex-col h-full">
       {/* Mode toggle. In a narrow sidebar, Collapse all shows only its icon, so the row still fits. */}
       <div className="@container/sidebarhead flex items-center gap-1 px-2 py-1.5 border-b border-[#e8d4b8] dark:border-[#3a3228]">
-        <button
-          onClick={() => onSidebarModeChange("by-student")}
-          aria-pressed={sidebarMode === "by-student"}
-          className={cn(
-            "flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors",
-            sidebarMode === "by-student"
-              ? "bg-[#e8d4b8] dark:bg-[#3a3228] text-[#6b4c30] dark:text-[#d4a574]"
-              : "text-ink-subtle dark:text-[#a09080] hover:bg-[#f0e6d4]/60 dark:hover:bg-[#252018]/60"
-          )}
-        >
-          <Users className="h-3 w-3" />
-          Students
-        </button>
-        <button
-          onClick={() => onSidebarModeChange("by-file")}
-          aria-pressed={sidebarMode === "by-file"}
-          className={cn(
-            "flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors",
-            sidebarMode === "by-file"
-              ? "bg-[#e8d4b8] dark:bg-[#3a3228] text-[#6b4c30] dark:text-[#d4a574]"
-              : "text-ink-subtle dark:text-[#a09080] hover:bg-[#f0e6d4]/60 dark:hover:bg-[#252018]/60"
-          )}
-        >
-          <FileStack className="h-3 w-3" />
-          Files
-        </button>
+        <Segmented
+          appearance="expressive"
+          label="Lesson roster view"
+          value={sidebarMode}
+          onChange={onSidebarModeChange}
+          className="shrink-0"
+          options={LESSON_ROSTER_OPTIONS}
+        />
         {blockCount > 0 && (
           <button
             type="button"

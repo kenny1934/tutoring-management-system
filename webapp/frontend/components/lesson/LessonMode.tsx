@@ -472,7 +472,7 @@ function SingleLessonWorkspace({
                 title={`${homeworkCountLabel(homeworkProgress.checked, homeworkProgress.total)} (H)`}
               >
                 <Home className="h-3.5 w-3.5" />
-                HW {homeworkProgress.checked}/{homeworkProgress.total}
+                <span><span className="max-[359px]:sr-only">HW </span>{homeworkProgress.checked}/{homeworkProgress.total}</span>
               </button>
             )}
           </div>
@@ -624,6 +624,9 @@ function SingleLessonWorkspace({
       </MobileBottomSheet>}
       {isMobile && <MobileBottomSheet isOpen={phoneToolsOpen} onClose={() => setPhoneToolsOpen(false)} onCloseStart={() => setPhoneToolsOpen(false)} title="Lesson tools" modalLabel="Lesson tools" backManaged={!!lessonFrameToken()} className={previewStyles.phoneToolsSheet}>
         <button type="button" onClick={() => { setPhoneToolsOpen(false); panels.toggleWolfram(); }}><Sigma size={20} />Wolfram Alpha</button>
+        {syncStatus === "save-error" && (
+          <button type="button" onClick={() => { setPhoneToolsOpen(false); void flushInk(); }}>Retry saving ink</button>
+        )}
         <button type="button" disabled={isSavingAll || !hasAnyAnnotations()} onClick={() => { setPhoneToolsOpen(false); void downloadAllInk(); }}><Download size={20} />Download all ink as PDFs</button>
         <button type="button" disabled={printing.id !== null} onClick={() => { setPhoneToolsOpen(false); handleBulkPrint("CW"); }}><Printer size={20} />Print CW</button>
         <button type="button" disabled={printing.id !== null} onClick={() => { setPhoneToolsOpen(false); handleBulkPrint("HW"); }}><Printer size={20} />Print HW</button>

@@ -207,12 +207,16 @@ def test_account_must_be_active_for_the_matching_academic_year(records, academic
 
 
 @pytest.mark.parametrize('payment', ['Pending Payment', 'Overdue', 'Cancelled'])
-def test_no_grace_or_active_label_can_replace_current_settlement(records, payment):
+def test_current_pending_course_allows_booking_but_cancelled_course_does_not(records, payment):
     db, _ = records
     db.get(Enrollment, 12).payment_status = payment
     db.commit()
     result = eligibility(db)
-    assert not result.can_book and result.status == 'payment_required'
+    if payment == 'Cancelled':
+        assert not result.can_book and result.status == 'payment_required'
+    else:
+        assert result.can_book and result.advance_booking and result.paid_through is None
+    assert db.get(Enrollment, 12).payment_status == payment
     assert service.participation_detail(db, 101, as_of=NOW).status == 'Active'
 
 
@@ -285,13 +289,13 @@ def test_unpaid_source_can_move_without_creating_paid_coverage(prepaid_starter, 
     assert service._intervals(service._facts(db, [101]), 101)[0] == []
 
 
-def test_unpaid_renewal_does_not_unlock_old_paid_makeups(records):
+def test_current_unpaid_renewal_unlocks_old_paid_makeups_without_settlement(records):
     db, _ = records
     course(db, 31, date(2027, 4, 5), count=4, payment='Pending Payment',
            status='Rescheduled - Pending Make-up')
     db.commit()
     old_paid = eligibility(db, as_of=date(2027, 4, 10))
-    assert not old_paid.can_book and old_paid.reason_code == 'MAKEUP_CURRENT_PAYMENT_REQUIRED'
+    assert old_paid.can_book and old_paid.advance_booking and old_paid.paid_through is None
     moved_unpaid = eligibility(db, 310, as_of=date(2027, 4, 10))
     assert moved_unpaid.can_book and moved_unpaid.paid_through is None
 
@@ -369,13 +373,18 @@ def test_unknown_timetable_keeps_actual_coverage_without_inventing_continuity(re
     assert not result.can_book and result.status == 'payment_required'
 
 
-def test_legacy_extension_weeks_do_not_cover_a_new_unpaid_period(records):
+def test_pending_continuation_is_independent_of_legacy_extension_weeks(records):
     db, _ = records
     db.get(Enrollment, 12).deadline_extension_weeks = 52
     course(db, 13, date(2027, 4, 5), count=4, payment='Overdue')
     db.commit()
     result = eligibility(db, as_of=date(2027, 4, 6))
-    assert not result.can_book and result.status == 'payment_required'
+    assert result.can_book and result.advance_booking and result.paid_through is None
+    db.get(Enrollment, 12).deadline_extension_weeks = 0
+    db.commit()
+    without_extension = eligibility(db, as_of=date(2027, 4, 6))
+    assert without_extension == result
+    assert db.get(Enrollment, 13).payment_status == 'Overdue'
 
 
 def test_legacy_paid_block_does_not_bridge_months_to_a_later_matching_course(records):

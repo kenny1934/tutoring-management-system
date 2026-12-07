@@ -21,6 +21,7 @@ export function NativeDashboardCharts({ isMobile, grade, school, filter }: {
   return <>
     {(isMobile || filter) && <div className={styles.chartToolbar}>
       {isMobile && <Segmented
+        appearance="expressive"
         label="Which chart to show"
         value={selected}
         onChange={setSelected}

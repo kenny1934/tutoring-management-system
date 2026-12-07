@@ -22,7 +22,7 @@ import {
 Copy, Check, Gift, Trash2, Loader2, Printer, XCircle, CalendarX, Download, TrendingUp, StickyNote as StickyNoteIcon
 } from "lucide-react";
 import { StarRating, parseStarRating } from "@/components/ui/star-rating";
-import { Button, IconButton, Field, Input, Select, Segmented } from "@/components/controls";
+import { Button, IconButton, Field, Input, Select, Segmented, SegmentedSkeleton, type SegmentedOption } from "@/components/controls";
 import { PageSurface } from "@/components/layout/PageSurface";
 import { PageTransition, StickyNote } from "@/lib/design-system";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
@@ -1770,6 +1770,16 @@ function CopyLessonDatesButton({
 
 // Sessions Tab Component
 type SessionViewMode = 'by-enrollment' | 'by-date';
+
+const LESSON_VIEW_OPTIONS: SegmentedOption<SessionViewMode>[] = [
+  { value: 'by-date', label: 'By date' },
+  { value: 'by-enrollment', label: 'By enrollment' },
+];
+
+const EXERCISE_GROUP_OPTIONS: SegmentedOption<"session" | "pdf">[] = [
+  { value: "session", label: "By session" },
+  { value: "pdf", label: "By PDF" },
+];
 type SortOrder = 'asc' | 'desc';
 
 // Rows the declutter toggle hides: cancelled or make-up-booked sessions, plus
@@ -1881,10 +1891,12 @@ function SessionsTab({
 
   if (loading) {
     return (
-      <div className="space-y-2">
-        {[1, 2, 3].map(i => (
-          <div key={i} className="h-16 bg-gray-200 dark:bg-gray-700 rounded-lg animate-pulse" />
-        ))}
+      <div className="space-y-4">
+        <span role="status" className="sr-only">Loading lessons...</span>
+        <SegmentedSkeleton options={LESSON_VIEW_OPTIONS} value={viewMode} />
+        <div aria-hidden="true" className="space-y-2 animate-pulse motion-reduce:animate-none">
+          {[1, 2, 3].map(i => <div key={i} className="h-16 rounded-lg bg-tint" />)}
+        </div>
       </div>
     );
   }
@@ -2019,13 +2031,11 @@ function SessionsTab({
       {/* View Mode Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Segmented<SessionViewMode>
+          appearance="expressive"
           label="Arrange lessons"
           value={viewMode}
           onChange={setViewMode}
-          options={[
-            { value: 'by-date', label: 'By date' },
-            { value: 'by-enrollment', label: 'By enrollment' },
-          ]}
+          options={LESSON_VIEW_OPTIONS}
         />
 
         <div className="flex items-center gap-2">
@@ -2927,10 +2937,18 @@ function CoursewareTab({
 
   if (loading) {
     return (
-      <div className="space-y-2">
-        {[1, 2, 3].map(i => (
-          <div key={i} className="h-20 bg-gray-200 dark:bg-gray-700 rounded-lg animate-pulse" />
-        ))}
+      <div className="space-y-4">
+        <span role="status" className="sr-only">Loading courseware history...</span>
+        <div aria-hidden="true" className="h-10 rounded-lg bg-wash" />
+        <div className="flex flex-wrap items-center gap-3">
+          <span aria-hidden="true" className="h-10 min-w-[200px] flex-1 rounded-md bg-tint" />
+          <span aria-hidden="true" className="h-8 w-14 rounded-lg bg-tint" />
+          <span aria-hidden="true" className="h-8 w-14 rounded-lg bg-tint" />
+          <SegmentedSkeleton options={EXERCISE_GROUP_OPTIONS} value={groupBy} />
+        </div>
+        <div aria-hidden="true" className="space-y-2 animate-pulse motion-reduce:animate-none">
+          {[1, 2, 3].map(i => <div key={i} className="h-20 rounded-lg bg-tint" />)}
+        </div>
       </div>
     );
   }
@@ -3032,13 +3050,11 @@ function CoursewareTab({
 
         {/* Group by toggle */}
         <Segmented<"session" | "pdf">
+          appearance="expressive"
           label="Group exercises"
           value={groupBy}
           onChange={setGroupBy}
-          options={[
-            { value: "session", label: "By session" },
-            { value: "pdf", label: "By PDF" },
-          ]}
+          options={EXERCISE_GROUP_OPTIONS}
         />
       </div>
 

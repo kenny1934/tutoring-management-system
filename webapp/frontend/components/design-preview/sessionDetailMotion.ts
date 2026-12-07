@@ -45,7 +45,7 @@ export function recessSessionBackground(main: HTMLElement, asSheet: boolean, cla
 }
 
 /** Uses the real name/badges as a temporary, inaccessible bridge to the real detail header. */
-export function animateSessionIdentity(origin: HTMLElement, target: HTMLElement, surface: HTMLElement, asSheet: boolean, zIndex: number) {
+export function animateSessionIdentity(origin: HTMLElement, target: HTMLElement, surface: HTMLElement, asSheet: boolean, zIndex: number, fadeSurface = !asSheet) {
   if (sessionMotionReduced() || typeof origin.animate !== "function") return () => {};
   const start = origin.getBoundingClientRect();
   const end = target.getBoundingClientRect();
@@ -74,7 +74,7 @@ export function animateSessionIdentity(origin: HTMLElement, target: HTMLElement,
     { transform: `translate(${end.left - start.left}px, ${targetTop - start.top}px) scale(${scale})`, opacity: 0 },
   ], { duration: 280, easing: "cubic-bezier(.2,.7,.2,1)", fill: "forwards" });
   const reveal = target.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, delay: asSheet ? 180 : 100, fill: "forwards" });
-  const entrance = !asSheet ? surface.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 }) : null;
+  const entrance = fadeSurface ? surface.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 }) : null;
   const remove = () => { ghost.remove(); target.style.opacity = opacity; };
   flight.finished.then(remove, remove);
   const cancel = () => { flight.cancel(); reveal.cancel(); entrance?.cancel(); remove(); };

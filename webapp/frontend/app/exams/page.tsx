@@ -692,6 +692,7 @@ export default function ExamsPage() {
 
             {/* View style toggle */}
             <Segmented<ViewStyle>
+              appearance="expressive"
               label="View"
               value={viewStyle}
               onChange={setViewStyle}

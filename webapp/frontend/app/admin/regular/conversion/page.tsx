@@ -382,6 +382,7 @@ export default function RegularConversionPage() {
           {/* Tab bar: the intake at a glance, the analysis axes, and the chase list */}
           <div className="py-2 border-b border-line">
             <Segmented
+              appearance="expressive"
               label="Report section"
               value={tab}
               onChange={setTab}

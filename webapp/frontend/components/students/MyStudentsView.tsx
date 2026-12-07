@@ -1,5 +1,7 @@
 "use client";
 
+import { SegmentedShape, SegmentedSkeleton } from "@/components/controls/segmented";
+
 import { useState } from "react";
 import { useMyStudents, useAllStudents } from "@/lib/hooks";
 import { ALL_TUTORS, type TutorValue } from "@/components/selectors/TutorSelector";
@@ -120,9 +122,15 @@ export function MyStudentsView({
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-full p-8">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="h-8 w-8 animate-spin text-accent-ink" />
+      <div className="flex h-full min-h-0 flex-col">
+        {isMobile && (
+          <SegmentedSkeleton fullWidth className="mb-2" value={mobileTab} options={[
+            { value: 'list', label: 'Students' },
+            { value: 'calendar', label: 'Calendar' },
+          ]} />
+        )}
+        <div role="status" className="flex flex-1 flex-col items-center justify-center gap-3 p-8">
+          <Loader2 aria-hidden="true" className="h-8 w-8 animate-spin text-accent-ink motion-reduce:animate-none" />
           <p className="text-sm text-gray-600 dark:text-gray-400">Loading students...</p>
         </div>
       </div>
@@ -169,36 +177,40 @@ export function MyStudentsView({
         <div
           role="tablist"
           aria-label="View selection"
-          className="flex border-b-2 border-line mb-2 rounded-t-lg overflow-hidden"
+          className="mb-2 flex gap-0.5 rounded-full bg-tint p-0.5"
         >
           <button
+            type="button"
             role="tab"
             aria-selected={mobileTab === 'list'}
             aria-controls="students-list-panel"
             id="students-list-tab"
             onClick={() => setMobileTab('list')}
             className={cn(
-              "flex-1 py-2 text-sm font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary",
+              "group relative isolate h-10 flex-1 rounded-full text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
               mobileTab === 'list'
-                ? "bg-primary text-white"
-                : "bg-paper text-gray-700 dark:text-gray-300"
+                ? "text-primary-foreground"
+                : "text-foreground"
             )}
           >
+            <SegmentedShape selected={mobileTab === 'list'} first last={false} radius={20} />
             Students
           </button>
           <button
+            type="button"
             role="tab"
             aria-selected={mobileTab === 'calendar'}
             aria-controls="calendar-panel"
             id="calendar-tab"
             onClick={() => setMobileTab('calendar')}
             className={cn(
-              "flex-1 py-2 text-sm font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary",
+              "group relative isolate h-10 flex-1 rounded-full text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
               mobileTab === 'calendar'
-                ? "bg-primary text-white"
-                : "bg-paper text-gray-700 dark:text-gray-300"
+                ? "text-primary-foreground"
+                : "text-foreground"
             )}
           >
+            <SegmentedShape selected={mobileTab === 'calendar'} first={false} last radius={20} />
             Calendar
           </button>
         </div>

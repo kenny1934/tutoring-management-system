@@ -36,3 +36,17 @@ it("keeps every view available through the phone picker and reflects its current
   fireEvent.change(picker, { target: { value: "weekly" } }); expect(onViewChange).toHaveBeenCalledWith("weekly");
   rerender(<NativeSessionsViewSwitcher currentView="weekly" onViewChange={onViewChange} />); expect(picker).toHaveValue("weekly");
 });
+
+it("keeps desktop view buttons stable while exposing the selected view", () => {
+  const onViewChange = vi.fn();
+  const { rerender } = render(<NativeSessionsViewSwitcher currentView="list" onViewChange={onViewChange} />);
+  const list = screen.getByRole("button", { name: "List", pressed: true });
+  const week = screen.getByRole("button", { name: "Week", pressed: false });
+  week.focus();
+  fireEvent.click(week);
+  expect(onViewChange).toHaveBeenCalledWith("weekly");
+  rerender(<NativeSessionsViewSwitcher currentView="weekly" onViewChange={onViewChange} />);
+  expect(screen.getByRole("button", { name: "Week", pressed: true })).toBe(week);
+  expect(week).toHaveFocus();
+  expect(screen.getByRole("button", { name: "List", pressed: false })).toBe(list);
+});

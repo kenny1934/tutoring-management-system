@@ -258,6 +258,7 @@ export default function CourseRenewalPage() {
             className="mb-4"
             actions={
               <Segmented<RenewalView>
+                appearance="expressive"
                 label="Which list"
                 value={view}
                 onChange={setView}
