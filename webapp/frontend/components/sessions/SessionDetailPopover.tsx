@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useEffect, useState, useCallback, memo } from "react";
+import { useMemo, useEffect, useLayoutEffect, useRef, useState, useCallback, memo } from "react";
 import Link from "next/link";
 import {
   useFloating,
@@ -13,7 +13,7 @@ import {
   FloatingPortal,
   FloatingFocusManager,
 } from "@floating-ui/react";
-import { ExternalLink, X, PenTool, Home, Copy, Check, XCircle, CheckCircle2, HandCoins, ArrowRight, Printer, Loader2, AlertTriangle, History, ChevronDown, ChevronRight, Star, Info, Download, Clock, StickyNote } from "lucide-react";
+import { MoreHorizontal, ExternalLink, X, PenTool, Home, Copy, Check, XCircle, CheckCircle2, HandCoins, ArrowRight, Printer, Loader2, AlertTriangle, History, ChevronDown, ChevronRight, Star, Info, Download, Clock, StickyNote } from "lucide-react";
 import useSWR from "swr";
 import { useSession } from "@/lib/hooks";
 import { useAsSheet, usePopoverSheet, PopoverShell, fitToScreen } from "@/hooks/usePopoverSheet";
@@ -62,6 +62,8 @@ import { lessonHref } from "@/components/design-preview/lessonJourney";
 import { requestSingleLesson } from "@/components/design-preview/singleLessonJourney";
 import { requestLessonOpening } from "@/components/design-preview/lessonFrame";
 import { useNativeSessionDetail } from "@/components/design-preview/useNativeSessionDetail";
+import { Segmented } from "@/components/controls/segmented";
+import workspaceStyles from "./SessionWorkspace.module.css";
 import previewStyles from "@/components/design-preview/NativePreview.module.css";
 
 // Exercise item with copy, open, and print functionality - memoized to prevent re-renders
@@ -132,7 +134,7 @@ const ExerciseItem = memo(function ExerciseItem({ exercise, stamp }: { exercise:
       : '';
 
   return (
-    <div className="flex items-center gap-1.5 text-xs min-w-0 overflow-hidden flex-1">
+    <div data-exercise-item className="flex items-center gap-1.5 text-xs min-w-0 overflow-hidden flex-1">
       {(openState === 'loading' || printState === 'loading') && progressMessage ? (
         <span className="truncate min-w-0 text-amber-700 dark:text-amber-400 italic" title={exercise.pdf_name || exercise.url}>
           {progressMessage}
@@ -217,9 +219,13 @@ const ExerciseItem = memo(function ExerciseItem({ exercise, stamp }: { exercise:
 });
 
 // Exercises list component
-function ExercisesList({ exercises, session }: {
+function ExercisesList({ exercises, session, docked = false, loading = false, classworkActions, homeworkActions }: {
   exercises: Array<{ exercise_type: string; pdf_name?: string; url?: string; url_title?: string; page_start?: number; page_end?: number; remarks?: string }>;
   session: Session;
+  docked?: boolean;
+  loading?: boolean;
+  classworkActions?: React.ReactNode;
+  homeworkActions?: React.ReactNode;
 }) {
   const [cwPrintState, setCwPrintState] = useState<'idle' | 'loading' | 'error'>('idle');
   const [cwDownloadState, setCwDownloadState] = useState<'idle' | 'loading' | 'error'>('idle');
@@ -321,14 +327,14 @@ function ExercisesList({ exercises, session }: {
   };
 
   return (
-    <div className="space-y-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-      {cwExercises.length > 0 && (
-        <div>
-          <div className="flex items-center gap-1.5 text-gray-600 dark:text-gray-400 mb-1">
+    <div className={docked ? workspaceStyles.exerciseSections : "space-y-2 pt-2 border-t border-gray-200 dark:border-gray-700"}>
+      {(docked || cwExercises.length > 0) && (
+        <section aria-label="Classwork" className={docked ? workspaceStyles.exerciseSection : undefined}>
+          <div className={cn("flex items-center gap-1.5 text-gray-600 dark:text-gray-400 mb-1", docked && workspaceStyles.exerciseToolbar)}>
             <PenTool className="h-3 w-3 text-red-600" />
-            <span className="text-xs font-medium">Classwork</span>
+            <h3 className={docked ? workspaceStyles.paneSectionTitle : "text-xs font-medium"}>Classwork</h3>
             {canBrowseFiles && cwExercises.length > 0 && (
-              <div className="flex items-center gap-0.5 ml-auto">
+              <div className={cn("flex items-center gap-0.5 ml-auto", docked && workspaceStyles.exportActions)}>
                 <button
                   onClick={() => handlePrintAll('CW')}
                   disabled={cwPrintState === 'loading'}
@@ -359,21 +365,23 @@ function ExercisesList({ exercises, session }: {
                 </button>
               </div>
             )}
+            {classworkActions}
           </div>
-          <div className="space-y-0.5 pl-4">
+          <div className={docked ? workspaceStyles.exerciseRows : "space-y-0.5 pl-4"}>
+            {docked && cwExercises.length === 0 && <p className={workspaceStyles.sectionEmpty}>{loading ? "Loading classwork…" : "No classwork assigned."}</p>}
             {cwExercises.map((ex) => (
               <ExerciseItem key={`${ex.id ?? ex.pdf_name ?? ex.url}-${ex.page_start ?? 0}`} exercise={ex} stamp={printStamp} />
             ))}
           </div>
-        </div>
+        </section>
       )}
-      {hwExercises.length > 0 && (
-        <div>
-          <div className="flex items-center gap-1.5 text-gray-600 dark:text-gray-400 mb-1">
+      {(docked || hwExercises.length > 0) && (
+        <section aria-label="Homework" className={docked ? workspaceStyles.exerciseSection : undefined}>
+          <div className={cn("flex items-center gap-1.5 text-gray-600 dark:text-gray-400 mb-1", docked && workspaceStyles.exerciseToolbar)}>
             <Home className="h-3 w-3 text-blue-600" />
-            <span className="text-xs font-medium">Homework</span>
+            <h3 className={docked ? workspaceStyles.paneSectionTitle : "text-xs font-medium"}>Homework</h3>
             {canBrowseFiles && hwExercises.length > 0 && (
-              <div className="flex items-center gap-0.5 ml-auto">
+              <div className={cn("flex items-center gap-0.5 ml-auto", docked && workspaceStyles.exportActions)}>
                 <button
                   onClick={() => handlePrintAll('HW')}
                   disabled={hwPrintState === 'loading'}
@@ -404,13 +412,15 @@ function ExercisesList({ exercises, session }: {
                 </button>
               </div>
             )}
+            {homeworkActions}
           </div>
-          <div className="space-y-0.5 pl-4">
+          <div className={docked ? workspaceStyles.exerciseRows : "space-y-0.5 pl-4"}>
+            {docked && hwExercises.length === 0 && <p className={workspaceStyles.sectionEmpty}>{loading ? "Loading homework…" : "No homework assigned."}</p>}
             {hwExercises.map((ex) => (
               <ExerciseItem key={`${ex.id ?? ex.pdf_name ?? ex.url}-${ex.page_start ?? 0}`} exercise={ex} stamp={printStamp} />
             ))}
           </div>
-        </div>
+        </section>
       )}
     </div>
   );
@@ -427,6 +437,8 @@ interface SessionDetailPopoverProps {
   sessionProposalMap?: Map<number, MakeupProposal>;
   onProposalClick?: (proposal: MakeupProposal) => void;
   transitionSource?: HTMLElement | null;
+  dockTarget?: HTMLElement | null;
+  showLocationPrefix?: boolean;
   returnFocusTo?: HTMLElement | null;
 }
 
@@ -442,7 +454,23 @@ export function SessionDetailPopover({
   onProposalClick,
   transitionSource,
   returnFocusTo,
+  dockTarget = null,
+  showLocationPrefix = false,
 }: SessionDetailPopoverProps) {
+  const docked = !!dockTarget;
+  const detailSurface = useRef<HTMLElement | null>(null);
+  const [dockBounds, setDockBounds] = useState<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    if (!dockTarget) return;
+    const update = () => setDockBounds(dockTarget.getBoundingClientRect());
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(dockTarget);
+    // The sidebar can move this pane without changing its own size.
+    if (dockTarget.parentElement?.parentElement) observer.observe(dockTarget.parentElement.parentElement);
+    window.addEventListener("resize", update);
+    return () => { observer.disconnect(); window.removeEventListener("resize", update); };
+  }, [dockTarget]);
   const { showToast } = useToast();
   const { user, effectiveRole, impersonatedTutor, isReadOnly } = useAuth();
   const isAdmin = effectiveRole === "Admin" || effectiveRole === "Super Admin";
@@ -454,7 +482,21 @@ export function SessionDetailPopover({
   // alone, and how this popover knows to leave them alone once one of its own
   // dialogs is open over it. It also paints the popover above whatever it was
   // opened from, where a fixed z-index could land it underneath.
-  const { isTopmost, zIndex } = useOverlayLayer(isOpen);
+  const { isTopmost, zIndex } = useOverlayLayer(isOpen && !docked);
+
+  const moreActionsRef = useRef<HTMLDetailsElement>(null);
+  const [dockSection, setDockSection] = useState<"work" | "recap" | "info">("work");
+  const [attendanceTarget, setAttendanceTarget] = useState<HTMLDivElement | null>(null);
+  const [classworkTarget, setClassworkTarget] = useState<HTMLDivElement | null>(null);
+  const [homeworkTarget, setHomeworkTarget] = useState<HTMLDivElement | null>(null);
+  const [ratingTarget, setRatingTarget] = useState<HTMLDivElement | null>(null);
+  const [moreTarget, setMoreTarget] = useState<HTMLDivElement | null>(null);
+  const dockActionTargets = docked ? {
+    attended: attendanceTarget, "no-show": attendanceTarget, undo: attendanceTarget,
+    reschedule: attendanceTarget, edit: attendanceTarget,
+    "schedule-makeup": attendanceTarget, "request-extension": attendanceTarget,
+    cw: classworkTarget, hw: homeworkTarget, rate: ratingTarget, default: moreTarget,
+  } : undefined;
 
   // Modal state for keyboard shortcuts
   const [exerciseModalType, setExerciseModalType] = useState<"CW" | "HW" | null>(null);
@@ -481,11 +523,14 @@ export function SessionDetailPopover({
   // Fetch upcoming tests with SWR caching
   const { data: upcomingTests = [], isLoading: isLoadingTests } = useSWR<UpcomingTestAlert[]>(
     isOpen && session?.id ? ['upcoming-tests', session.id] : null,
-    () => api.sessions.getUpcomingTests(session!.id)
+    () => api.sessions.getUpcomingTests(session!.id),
+    { keepPreviousData: false }
   );
 
   // Fetch detailed session with SWR caching (for previous_session and homework_completion)
-  const { data: detailedSession, isLoading: isLoadingDetails } = useSession(isOpen ? session?.id : null);
+  const { data: sessionDetails, isLoading: isLoadingDetails } = useSession(isOpen ? session?.id : null);
+  // A previous selection may remain in the cache while the next session loads.
+  const detailedSession = sessionDetails?.id === session?.id ? sessionDetails : undefined;
 
   const handleHomeworkMarked = useHomeworkMarked();
 
@@ -537,8 +582,11 @@ export function SessionDetailPopover({
     const handleKeyDown = async (e: KeyboardEvent) => {
       // Skip if typing in an input, if a modal is open, or if anything else
       // has been stacked over the popover
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (docked && (!(e.target instanceof Node) || !detailSurface.current?.contains(e.target))) return;
+      if (e.target instanceof Element && e.target.closest("select, [contenteditable]:not([contenteditable='false'])")) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (exerciseModalType || isRateModalOpen || isEditModalOpen || !isTopmost) return;
+      if (exerciseModalType || isRateModalOpen || isEditModalOpen || isExtensionModalOpen || confirmDialogOpen || !isTopmost) return;
 
       const key = e.key.toLowerCase();
 
@@ -600,7 +648,7 @@ export function SessionDetailPopover({
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isTopmost, session, exerciseModalType, isRateModalOpen, isEditModalOpen, canMarkAttendance, showToast]);
+  }, [isOpen, docked, isTopmost, session, exerciseModalType, isRateModalOpen, isEditModalOpen, isExtensionModalOpen, confirmDialogOpen, canMarkAttendance, showToast]);
 
   // Virtual reference based on click position
   const virtualReference = useMemo(() => {
@@ -621,9 +669,10 @@ export function SessionDetailPopover({
   }, [clickPosition]);
 
   const preview = useNativePresentation();
-  const asSheet = useAsSheet();
+  const phoneSheet = useAsSheet();
+  const asSheet = phoneSheet && !docked;
   const { refs, floatingStyles, context, isPositioned } = useFloating({
-    open: isOpen,
+    open: isOpen && !docked,
     onOpenChange: (open) => {
       if (!open) nativeDetail.close();
     },
@@ -643,18 +692,25 @@ export function SessionDetailPopover({
   });
 
   const nativeDetail = useNativeSessionDetail({
-    enabled: preview === "motion" && !!transitionSource && isOpen,
+    enabled: !docked && preview === "motion" && !!transitionSource && isOpen,
     source: transitionSource, returnFocusTo, asSheet, positioned: isPositioned, zIndex, onClose,
     canFocus: isTopmost && !exerciseModalType && !isRateModalOpen && !isEditModalOpen && !isExtensionModalOpen && !confirmDialogOpen,
   });
   const setFloating = refs.setFloating;
   const setNativeSurface = nativeDetail.setSurface;
   const setSurface = useCallback((node: HTMLElement | null) => {
-    setFloating(node);
+    detailSurface.current = node;
+    setFloating(docked ? null : node);
     setNativeSurface(node);
-  }, [setFloating, setNativeSurface]);
+  }, [docked, setFloating, setNativeSurface]);
   // The existing phone sheet owns its drag and exit animation.
   const sheet = usePopoverSheet(asSheet, floatingStyles, nativeDetail.close, zIndex, nativeDetail.beginClose);
+
+  if (docked) {
+    sheet.style = { position: "fixed", left: dockBounds?.left ?? 0, top: dockBounds?.top ?? 0,
+      width: dockBounds?.width ?? 0, height: dockBounds?.height ?? 0, overflowY: "hidden",
+      visibility: dockBounds ? "visible" : "hidden", zIndex: 35 };
+  }
 
   // Use setPositionReference for virtual references (not elements.reference)
   useEffect(() => {
@@ -681,11 +737,21 @@ export function SessionDetailPopover({
   // leaves taps outside it to its own backdrop.
   const anyModalOpen = !!exerciseModalType || isRateModalOpen || isEditModalOpen || isExtensionModalOpen || confirmDialogOpen;
   const dismiss = useDismiss(context, {
-    enabled: !anyModalOpen && isTopmost,
+    enabled: !docked && !anyModalOpen && isTopmost,
     escapeKey: false,
-    outsidePress: asSheet ? false : (event) => !lessonMenu.refs.floating.current?.contains(event.target as Node),
+    outsidePress: asSheet ? false : (event) => !lessonMenu.refs.floating.current?.contains(event.target as Node) && !(event.target instanceof Element && event.target.closest("[data-session-layout]")),
   });
   const { getFloatingProps } = useInteractions([dismiss]);
+
+  useEffect(() => {
+    if (!isOpen || !docked) return;
+    const dismissMore = (event: PointerEvent) => {
+      const more = moreActionsRef.current;
+      if (more?.open && event.target instanceof Node && !more.contains(event.target)) more.open = false;
+    };
+    document.addEventListener("pointerdown", dismissMore, true);
+    return () => document.removeEventListener("pointerdown", dismissMore, true);
+  }, [isOpen, docked]);
 
   // Escape is heard in the capture phase at the window. The exercise modal
   // catches every key there and stops it reaching the document, where
@@ -696,36 +762,41 @@ export function SessionDetailPopover({
   useEffect(() => {
     if (!isOpen || !isTopmost || anyModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
+      if (docked && (!(e.target instanceof Node) || (!detailSurface.current?.contains(e.target) && !lessonMenu.refs.floating.current?.contains(e.target)))) return;
       if (e.key !== "Escape") return;
       // Closing can make the modal underneath topmost before this event
       // reaches its document listener. Consume Escape before unmounting.
       e.preventDefault();
       e.stopPropagation();
-      if (lessonChoiceOpen) setLessonChoiceOpen(false);
+      if (moreActionsRef.current?.open) {
+        moreActionsRef.current.open = false;
+        moreActionsRef.current.querySelector<HTMLElement>("summary")?.focus();
+      }
+      else if (lessonChoiceOpen) setLessonChoiceOpen(false);
       else if (nativeDetail.enabled) closeSheet();
       else onClose();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [isOpen, isTopmost, anyModalOpen, onClose, lessonChoiceOpen, nativeDetail.enabled, closeSheet]);
+  }, [isOpen, docked, isTopmost, anyModalOpen, onClose, lessonChoiceOpen, lessonMenu.refs.floating, nativeDetail.enabled, closeSheet]);
 
   if (!isOpen) return null;
 
   const shellClass = cn(
     "bg-paper border-2 border-line-strong shadow-lg p-4",
     nativeDetail.enabled && previewStyles.sessionDetail,
-    asSheet ? sheet.sheetClass : "paper-texture rounded-lg w-[280px]",
+    docked ? cn(workspaceStyles.pane, "h-full w-full !overflow-hidden !rounded-none !border-0 !shadow-none !p-0") : asSheet ? sheet.sheetClass : "paper-texture rounded-lg w-[280px]",
   );
 
   // Loading skeleton
   if (isLoading || !session) {
     return (
       <FloatingPortal>
-        <FloatingFocusManager context={context} disabled={(!nativeDetail.enabled && !returnFocusTo) || !isTopmost || anyModalOpen} modal={asSheet} initialFocus={nativeDetail.enabled ? -1 : 0} returnFocus={isTopmost && !anyModalOpen ? nativeDetail.returnFocus : false} closeOnFocusOut={false}>
+        <FloatingFocusManager context={context} disabled={docked || (!nativeDetail.enabled && !returnFocusTo) || !isTopmost || anyModalOpen} modal={asSheet} initialFocus={nativeDetail.enabled ? -1 : 0} returnFocus={!docked && isTopmost && !anyModalOpen ? nativeDetail.returnFocus : false} closeOnFocusOut={false}>
       <PopoverShell
           sheet={sheet}
           floatingRef={setSurface}
-          floatingProps={getFloatingProps(nativeDetail.enabled ? { role: "dialog", "aria-label": "Session details", "aria-modal": asSheet || undefined } : undefined)}
+          floatingProps={docked ? { role: "region", "aria-label": "Session details", "data-session-details": true } : getFloatingProps(nativeDetail.enabled ? { role: "dialog", "aria-label": "Session details", "aria-modal": asSheet || undefined } : undefined)}
           className={shellClass}
           header={<IconButton label="Close" icon={X} size="sm" onClick={sheet.close} className="absolute top-2 right-2" />}
         >
@@ -775,106 +846,18 @@ export function SessionDetailPopover({
     ex => ex.exercise_type === "Classwork" || ex.exercise_type === "CW"
   ) || [];
 
-  return (
-    <FloatingPortal>
-      <FloatingFocusManager context={context} disabled={(!nativeDetail.enabled && !returnFocusTo) || !isTopmost || anyModalOpen} modal={asSheet} initialFocus={nativeDetail.enabled ? -1 : 0} returnFocus={isTopmost && !anyModalOpen ? nativeDetail.returnFocus : false} closeOnFocusOut={false}>
-      <PopoverShell
-        sheet={sheet}
-        floatingRef={setSurface}
-        floatingProps={getFloatingProps(nativeDetail.enabled ? { role: "dialog", "aria-label": "Session details", "aria-modal": asSheet || undefined } : undefined)}
-        className={shellClass}
-        header={
-          <>
-            {/* Close button */}
-            <IconButton label="Close" icon={X} size="sm" onClick={sheet.close} className="absolute top-2 right-2" />
-
-            {/* Header */}
-            <div className="mb-3 pr-6">
-              <div className="flex items-center gap-2">
-                <p className="text-sm font-bold text-gray-600 dark:text-gray-400">
-                  {session.school_student_id || "N/A"}
-                </p>
-                <span className="text-[11px] text-gray-500 font-mono">#{session.id}</span>
-                <EditableLessonNumberBadge
-                  lessonNumber={session.lesson_number}
-                  movedLessonNumber={session.moved_lesson_number}
-                  size="sm"
-                  disabled={isReadOnly}
-                  onSave={saveLessonNumber}
-                />
-              </div>
-              <div data-native-session-target ref={nativeDetail.identity} className={cn(nativeDetail.enabled && "flex flex-wrap items-center gap-1.5")}>
-              <Link
-                href={`/students/${session.student_id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNavigate?.();
-                  onClose();
-                }}
-                className="text-lg font-bold text-gray-900 dark:text-gray-100 hover:text-blue-600 dark:hover:text-blue-400 hover:underline"
-              >
-                {session.student_name || "Unknown Student"}
-              </Link>
-              {nativeDetail.enabled && session.grade && <GradeBadge className="text-xs px-1.5 py-0.5 rounded text-gray-800" grade={session.grade} langStream={session.lang_stream} />}
-              {nativeDetail.enabled && session.school && <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">{session.school}</span>}
-              </div>
-            </div>
-          </>
-        }
-      >
-        {showsMakeupEligibility(detailedSession || session) && <MakeupEligibilityNotice eligibility={(detailedSession || session).makeup_eligibility} targetDate={session.make_up_for_id ? session.session_date : undefined} compact />}
-        {detailedSession?.show_handover_first_lesson && detailedSession?.handover_prospect && (
-          <div className="mb-3 px-3 py-2.5 rounded-lg border-2 bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700">
-            <button
-              type="button"
-              onClick={() => setHandoverExpanded(!handoverExpanded)}
-              aria-expanded={handoverExpanded}
-              className="flex items-start gap-2.5 w-full text-left"
-            >
-              <StickyNote className="h-4 w-4 mt-0.5 shrink-0 text-amber-700 dark:text-amber-300" />
-              <p className="flex-1 min-w-0 text-xs font-semibold text-amber-800 dark:text-amber-200">
-                First lesson — handover from {formatProspectCode(
-                  detailedSession.handover_prospect.source_branch,
-                  detailedSession.handover_prospect.primary_student_id,
-                )}
-                {detailedSession.handover_prospect.student_name && ` ${detailedSession.handover_prospect.student_name}`}
-              </p>
-              {handoverExpanded
-                ? <ChevronDown className="h-3 w-3 mt-1 shrink-0 text-amber-700 dark:text-amber-300" />
-                : <ChevronRight className="h-3 w-3 mt-1 shrink-0 text-amber-700 dark:text-amber-300" />}
-            </button>
-            {handoverExpanded && (
-              <div className="pl-[26px]">
-                {detailedSession.handover_prospect.tutor_remark ? (
-                  <p className="mt-1 text-xs text-gray-700 dark:text-gray-300 whitespace-pre-wrap">
-                    {detailedSession.handover_prospect.tutor_remark}
-                  </p>
-                ) : (
-                  <p className="mt-1 text-xs italic text-gray-500 dark:text-gray-400">
-                    No handover notes were left.
-                  </p>
-                )}
-                <p className="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
-                  {detailedSession.handover_prospect.tutor_name && `— ${detailedSession.handover_prospect.tutor_name}`}
-                  {detailedSession.handover_prospect.submitted_at && ` · ${formatShortDate(detailedSession.handover_prospect.submitted_at)}`}
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Details */}
-        <div className="space-y-2 text-sm mb-4">
-          {!nativeDetail.enabled && session.grade && (
+  const factsContent = (
+<div className={docked ? workspaceStyles.paneFacts : "space-y-2"}>
+          {!nativeDetail.enabled && !docked && session.grade && (
             <div className="flex justify-between items-center">
-              <span className="text-gray-600 dark:text-gray-400">Grade:</span>
+              <span className="text-gray-600 dark:text-gray-400">Grade{!docked && ":"}</span>
               <GradeBadge className="text-xs px-1.5 py-0.5 rounded text-gray-800" grade={session.grade} langStream={session.lang_stream} />
             </div>
           )}
 
-          {!nativeDetail.enabled && session.school && (
+          {!nativeDetail.enabled && !docked && session.school && (
             <div className="flex justify-between">
-              <span className="text-gray-600 dark:text-gray-400">School:</span>
+              <span className="text-gray-600 dark:text-gray-400">School{!docked && ":"}</span>
               <span className="font-medium text-gray-900 dark:text-gray-100">
                 {session.school}
               </span>
@@ -883,25 +866,25 @@ export function SessionDetailPopover({
 
           {!tutorFilter && session.tutor_name && (
             <div className="flex justify-between">
-              <span className="text-gray-600 dark:text-gray-400">Tutor:</span>
+              <span className="text-gray-600 dark:text-gray-400">Tutor{!docked && ":"}</span>
               <span className="font-medium text-gray-900 dark:text-gray-100">
                 <TutorLink tutorId={session.tutor_id} tutorName={session.tutor_name} />
               </span>
             </div>
           )}
 
-          {session.session_date && (
+          {!docked && session.session_date && (
             <div className="flex justify-between">
-              <span className="text-gray-600 dark:text-gray-400">Date:</span>
+              <span className="text-gray-600 dark:text-gray-400">Date{!docked && ":"}</span>
               <span className="font-medium text-gray-900 dark:text-gray-100">
                 {new Date(session.session_date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
               </span>
             </div>
           )}
 
-          {parsed && (
+          {!docked && parsed && (
             <div className="flex justify-between">
-              <span className="text-gray-600 dark:text-gray-400">Time:</span>
+              <span className="text-gray-600 dark:text-gray-400">Time{!docked && ":"}</span>
               <span className="font-medium text-gray-900 dark:text-gray-100 flex items-center gap-1">
                 {parsed.start} - {parsed.end}
                 {session.session_date && (
@@ -924,7 +907,7 @@ export function SessionDetailPopover({
 
           {session.location && (
             <div className="flex justify-between">
-              <span className="text-gray-600 dark:text-gray-400">Location:</span>
+              <span className="text-gray-600 dark:text-gray-400">Location{!docked && ":"}</span>
               <span className="font-medium text-gray-900 dark:text-gray-100">
                 {session.location}
               </span>
@@ -934,7 +917,7 @@ export function SessionDetailPopover({
           {/* Enrollment */}
           {session.enrollment_id && (
             <div className="flex justify-between items-center">
-              <span className="text-gray-600 dark:text-gray-400">Enrollment:</span>
+              <span className="text-gray-600 dark:text-gray-400">Enrollment{!docked && ":"}</span>
               <div className="flex items-center gap-2">
                 <Link
                   href={`/enrollments/${session.enrollment_id}`}
@@ -958,7 +941,7 @@ export function SessionDetailPopover({
 
           {session.financial_status && (
             <div className="flex justify-between items-center">
-              <span className="text-gray-600 dark:text-gray-400">Payment:</span>
+              <span className="text-gray-600 dark:text-gray-400">Payment{!docked && ":"}</span>
               <div className="flex items-center gap-1">
                 {session.financial_status === "Paid" ? (
                   <>
@@ -980,8 +963,9 @@ export function SessionDetailPopover({
             </div>
           )}
 
+          {!docked && (
           <div className="flex justify-between items-center">
-            <span className="text-gray-600 dark:text-gray-400">Status:</span>
+            <span className="text-gray-600 dark:text-gray-400">Status{!docked && ":"}</span>
             {loadingActionId ? (
               <div className="flex items-center gap-2">
                 <div className="w-3 h-3 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" />
@@ -991,7 +975,16 @@ export function SessionDetailPopover({
               <SessionStatusTag status={getDisplayStatus(session)} size="sm" className="max-w-[140px] min-w-0" />
             )}
           </div>
+          )}
 
+          </div>
+  );
+  const factsSection = <div key="facts">{docked ? (
+    <section className={workspaceStyles.secondaryDetails}>
+      <h3 className={workspaceStyles.paneSectionTitle}>Session</h3>{factsContent}
+    </section>
+  ) : factsContent}</div>;
+  const backgroundSection = <div key="background" className="space-y-2">
           {/* Proposal Indicator (for sessions with active makeup proposals) */}
           {sessionProposalMap?.has(session.id) && (
             <div className="flex justify-between items-center">
@@ -1116,7 +1109,12 @@ export function SessionDetailPopover({
             </div>
           )}
 
-          {session.performance_rating && (
+</div>;
+  const feedbackSection = <section key="feedback" className={docked ? workspaceStyles.feedbackSection : "space-y-2"}>
+    {docked && <div className={workspaceStyles.sectionHeading}><h3 className={workspaceStyles.paneSectionTitle}>Rating</h3>
+      {session.performance_rating ? <StarRating rating={parseStarRating(session.performance_rating)} showEmpty size="sm" /> : <span className={workspaceStyles.sectionEmpty}>Not rated</span>}
+      <div ref={setRatingTarget} className={workspaceStyles.actionSlot} /></div>}
+              {!docked && session.performance_rating && (
             <div className="flex justify-between items-center">
               <span className="text-gray-600 dark:text-gray-400">Rating:</span>
               <StarRating
@@ -1137,6 +1135,9 @@ export function SessionDetailPopover({
             </div>
           )}
 
+
+  </section>;
+  const testsSection = <div key="tests">
           {/* Upcoming Tests Section */}
           {isLoadingTests ? (
             <div className="pt-2 border-t border-gray-200 dark:border-gray-700">
@@ -1147,7 +1148,7 @@ export function SessionDetailPopover({
             </div>
           ) : upcomingTests.length > 0 && (
             <div className="pt-2 border-t border-gray-200 dark:border-gray-700">
-              <button
+              {docked ? <h3 className={workspaceStyles.paneSectionTitle}>Upcoming tests</h3> : <button
                 onClick={() => setTestsExpanded(!testsExpanded)}
                 className="flex items-center gap-1.5 w-full text-left"
               >
@@ -1155,8 +1156,8 @@ export function SessionDetailPopover({
                 <AlertTriangle className="h-3 w-3 text-amber-700" />
                 <span className="text-xs font-medium text-gray-600 dark:text-gray-400">Tests</span>
                 <CountBadge count={upcomingTests.length} tone="warning" className="ml-auto" />
-              </button>
-              {testsExpanded && (
+              </button>}
+              {(docked || testsExpanded) && (
                 <div className="mt-1.5 space-y-1.5 pl-4">
                   {upcomingTests.map(test => (
                     <div key={test.event_id} className="space-y-1">
@@ -1195,6 +1196,8 @@ export function SessionDetailPopover({
             </div>
           )}
 
+</div>;
+  const recapSection = <div key="recap">
           {/* Recap Section (Previous Session + Homework to Check) */}
           {isLoadingDetails ? (
             <div className="pt-2 border-t border-gray-200 dark:border-gray-700">
@@ -1205,7 +1208,7 @@ export function SessionDetailPopover({
             </div>
           ) : (detailedSession?.previous_session || (detailedSession?.homework_completion && detailedSession.homework_completion.length > 0)) && (
             <div className="pt-2 border-t border-gray-200 dark:border-gray-700">
-              <button
+              {docked ? <h3 className={workspaceStyles.paneSectionTitle}>Previous lesson</h3> : <button
                 onClick={() => setRecapExpanded(!recapExpanded)}
                 className="flex items-center gap-1.5 w-full text-left"
               >
@@ -1213,9 +1216,9 @@ export function SessionDetailPopover({
                 <History className="h-3 w-3 text-[#8b6f47]" />
                 <span className="text-xs font-medium text-gray-600 dark:text-gray-400">Recap</span>
                 <CountBadge count={uncheckedHwCount} tone="warning" className="ml-auto" />
-              </button>
-              {recapExpanded && (
-                <div className="mt-1.5 space-y-2 pl-4">
+              </button>}
+              {(docked || recapExpanded) && (
+                <div className={docked ? workspaceStyles.recapBody : "mt-1.5 space-y-2 pl-4"}>
                   {/* Previous Session Info */}
                   {detailedSession?.previous_session && (
                     <div className="text-xs">
@@ -1266,7 +1269,7 @@ export function SessionDetailPopover({
                   {/* Homework to check, markable in place */}
                   {detailedSession?.homework_completion && detailedSession.homework_completion.length > 0 && (
                     <div className="text-xs">
-                      <span className="text-gray-500 text-[11px]">HW to check:</span>
+                      <span className="text-gray-500 text-[11px]">Homework to check</span>
                       <HomeworkCheckList
                         items={detailedSession.homework_completion}
                         sessionId={session.id}
@@ -1281,11 +1284,140 @@ export function SessionDetailPopover({
             </div>
           )}
 
-          {/* Exercises (CW/HW) */}
-          {session.exercises && session.exercises.length > 0 && (
-            <ExercisesList exercises={session.exercises} session={session} />
-          )}
-        </div>
+</div>;
+  const exercisesSection = <div key="exercises">{(docked || session.exercises && session.exercises.length > 0) && <ExercisesList
+    exercises={(docked ? detailedSession?.exercises : undefined) || session.exercises || []} session={session} docked={docked} loading={isLoadingDetails}
+    classworkActions={docked && <div ref={setClassworkTarget} className={workspaceStyles.actionSlot} />}
+    homeworkActions={docked && <div ref={setHomeworkTarget} className={workspaceStyles.actionSlot} />}
+  />}</div>;
+  const bodySections = [factsSection, backgroundSection, feedbackSection, testsSection, recapSection, exercisesSection];
+
+  return (
+    <FloatingPortal>
+      <FloatingFocusManager context={context} disabled={docked || (!nativeDetail.enabled && !returnFocusTo) || !isTopmost || anyModalOpen} modal={asSheet} initialFocus={nativeDetail.enabled ? -1 : 0} returnFocus={!docked && isTopmost && !anyModalOpen ? nativeDetail.returnFocus : false} closeOnFocusOut={false}>
+      <PopoverShell
+        sheet={sheet}
+        floatingRef={setSurface}
+        floatingProps={docked ? { role: "region", "aria-label": "Session details", "data-session-details": true } : getFloatingProps(nativeDetail.enabled ? { role: "dialog", "aria-label": "Session details", "aria-modal": asSheet || undefined } : undefined)}
+        className={shellClass}
+        header={
+          <div className={docked ? workspaceStyles.paneHeader : undefined}>
+            {/* Close button */}
+            <IconButton label="Close" icon={X} size="sm" onClick={sheet.close} className={cn("absolute top-2 right-2", docked && "!top-4 !right-4")} />
+
+            {/* Header */}
+            <div className={cn("pr-6", docked ? workspaceStyles.identityHeader : "mb-3")}>
+              <div className="flex items-center gap-2">
+                <p data-student-code className="text-sm font-bold text-gray-600 dark:text-gray-400">
+                  {session.school_student_id ? `${showLocationPrefix && session.location ? `${session.location}-` : ""}${session.school_student_id}` : "N/A"}
+                </p>
+                {!docked && <span className="text-[11px] text-gray-500 font-mono">#{session.id}</span>}
+                <EditableLessonNumberBadge
+                  lessonNumber={session.lesson_number}
+                  movedLessonNumber={session.moved_lesson_number}
+                  size="sm"
+                  disabled={isReadOnly}
+                  onSave={saveLessonNumber}
+                />
+              </div>
+              <div data-native-session-target ref={nativeDetail.identity} className={cn((nativeDetail.enabled || docked) && "flex flex-wrap items-center gap-1.5")}>
+              <Link
+                href={`/students/${session.student_id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onNavigate?.();
+                  onClose();
+                }}
+                className={cn("text-lg font-bold text-gray-900 dark:text-gray-100 hover:text-blue-600 dark:hover:text-blue-400 hover:underline", docked && workspaceStyles.paneName)}
+              >
+                {session.student_name || "Unknown Student"}
+              </Link>
+              {(nativeDetail.enabled || docked) && session.grade && <GradeBadge className="text-xs px-1.5 py-0.5 rounded text-gray-800" grade={session.grade} langStream={session.lang_stream} />}
+              {(nativeDetail.enabled || docked) && session.school && <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">{session.school}</span>}
+              </div>
+            </div>
+            {docked && <div className={workspaceStyles.lessonContext}>
+              <div className={workspaceStyles.lessonWhen}>
+                <span>{new Date(session.session_date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+                {parsed && <span>{parsed.start} - {parsed.end}</span>}
+                <SessionStatusTag status={getDisplayStatus(session)} size="sm" />
+              </div>
+              <div className={workspaceStyles.contextActions}>
+                <div ref={setAttendanceTarget} className={workspaceStyles.attendanceActions} />
+                <details ref={moreActionsRef} className={workspaceStyles.moreActions}>
+                  <summary aria-label="More session actions"><MoreHorizontal className="h-4 w-4" aria-hidden="true" />More<ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /></summary>
+                  <div ref={setMoreTarget} className={workspaceStyles.actionMenu} />
+                </details>
+              </div>
+            </div>}
+            {docked && <Segmented label="Session section" appearance="expressive" size="sm"
+              value={dockSection} onChange={setDockSection} className={workspaceStyles.paneTabs}
+              options={[{ value: "work", label: "Work", icon: PenTool }, { value: "recap", label: "Recap", icon: History }, { value: "info", label: "Info", icon: Info }]} />}
+          </div>
+        }
+      >
+        <div className={docked ? workspaceStyles.paneContent : undefined}>
+        <div data-session-detail-body className={docked ? workspaceStyles.paneBody : undefined} onClickCapture={event => {
+          // Portalled action events follow their owner through this body.
+          if (docked && moreActionsRef.current?.open && event.target instanceof Element && event.target.closest("button, a")) moreActionsRef.current.open = false;
+        }}>
+        {showsMakeupEligibility(detailedSession || session) && <MakeupEligibilityNotice eligibility={(detailedSession || session).makeup_eligibility} targetDate={session.make_up_for_id ? session.session_date : undefined} compact />}
+        {detailedSession?.show_handover_first_lesson && detailedSession?.handover_prospect && (
+          <div className="mb-3 px-3 py-2.5 rounded-lg border-2 bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700">
+            <button
+              type="button"
+              onClick={() => setHandoverExpanded(!handoverExpanded)}
+              aria-expanded={handoverExpanded}
+              className="flex items-start gap-2.5 w-full text-left"
+            >
+              <StickyNote className="h-4 w-4 mt-0.5 shrink-0 text-amber-700 dark:text-amber-300" />
+              <p className="flex-1 min-w-0 text-xs font-semibold text-amber-800 dark:text-amber-200">
+                First lesson — handover from {formatProspectCode(
+                  detailedSession.handover_prospect.source_branch,
+                  detailedSession.handover_prospect.primary_student_id,
+                )}
+                {detailedSession.handover_prospect.student_name && ` ${detailedSession.handover_prospect.student_name}`}
+              </p>
+              {handoverExpanded
+                ? <ChevronDown className="h-3 w-3 mt-1 shrink-0 text-amber-700 dark:text-amber-300" />
+                : <ChevronRight className="h-3 w-3 mt-1 shrink-0 text-amber-700 dark:text-amber-300" />}
+            </button>
+            {handoverExpanded && (
+              <div className="pl-[26px]">
+                {detailedSession.handover_prospect.tutor_remark ? (
+                  <p className="mt-1 text-xs text-gray-700 dark:text-gray-300 whitespace-pre-wrap">
+                    {detailedSession.handover_prospect.tutor_remark}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs italic text-gray-500 dark:text-gray-400">
+                    No handover notes were left.
+                  </p>
+                )}
+                <p className="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+                  {detailedSession.handover_prospect.tutor_name && `— ${detailedSession.handover_prospect.tutor_name}`}
+                  {detailedSession.handover_prospect.submitted_at && ` · ${formatShortDate(detailedSession.handover_prospect.submitted_at)}`}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {docked ? <div className={workspaceStyles.detailSections}>
+          <div role="region" aria-label="Work" hidden={dockSection !== "work"} className={workspaceStyles.paneSections}>
+            {exercisesSection}{feedbackSection}
+          </div>
+          <div role="region" aria-label="Recap" hidden={dockSection !== "recap"} className={workspaceStyles.paneSections}>
+            {recapSection}{testsSection}
+            {!isLoadingDetails && !detailedSession?.previous_session && !detailedSession?.homework_completion?.length && !upcomingTests.length && <p className={workspaceStyles.sectionEmpty}>No previous lesson or homework to check.</p>}
+          </div>
+          <div role="region" aria-label="Info" hidden={dockSection !== "info"} className={workspaceStyles.paneSections}>
+            {factsSection}{backgroundSection}
+            <section className={workspaceStyles.shortcutsInfo}>
+              <h3 className={workspaceStyles.paneSectionTitle}>Shortcuts</h3>
+              <div className={workspaceStyles.shortcutGrid}>{[["A", "Attended"], ["N", "No show"], ["C", "Classwork"], ["H", "Homework"], ["R", "Rate"], ["E", "Edit"]].map(([key, label]) => <span key={key}><kbd>{key}</kbd>{label}</span>)}</div>
+            </section>
+          </div>
+        </div> : <div className="space-y-2 text-sm mb-4">{bodySections}</div>}
 
         {/* Action Buttons */}
         <SessionActionButtons
@@ -1293,10 +1425,14 @@ export function SessionDetailPopover({
           size="md"
           showLabels
           disablePushRight
+          actionTargets={dockActionTargets}
+          actionLabels={docked ? { cw: isReadOnly ? "View" : "Manage", hw: isReadOnly ? "View" : "Manage", rate: isReadOnly ? "View" : "Rate" } : undefined}
           loadingActionId={loadingActionId}
-          className="mb-3 pt-3 border-t border-gray-200 dark:border-gray-700"
+          className={cn("mb-3 pt-3 border-t border-gray-200 dark:border-gray-700", docked && workspaceStyles.paneActions)}
         />
 
+        </div>
+        <div className={docked ? workspaceStyles.paneFooter : undefined}>
         {/* The way out to the session's own page, and into lesson mode. Both
             end in links, so Ctrl+click and middle-click open a new tab.
             Lesson mode opens either for the whole class, which is every
@@ -1317,6 +1453,48 @@ export function SessionDetailPopover({
               }).toString()}`, session.id)
             : null;
           const menuItem = "block w-full whitespace-nowrap px-3 py-1.5 text-left text-sm hover:bg-primary/10";
+          if (docked) {
+            const studentHref = lessonHref(`/sessions/${session.id}?lesson=true`);
+            const leave = (event: React.MouseEvent<HTMLAnchorElement>) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+              onNavigate?.(); onClose();
+            };
+            const openLesson = (event: React.MouseEvent<HTMLAnchorElement>, kind: "class" | "single") => {
+              if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+              const source = transitionSource ?? dockTarget;
+              const panel = detailSurface.current;
+              if (preview === "motion" && source && panel) {
+                const returnFocus = event.currentTarget;
+                const handled = kind === "single"
+                  ? requestSingleLesson(session, source, { panel, returnFocus, beforeNavigate: onClose })
+                  : requestLessonOpening({
+                      kind: "class", href: wholeClassHref!, source, returnFocus, beforeNavigate: onClose,
+                      identity: panel.querySelector<HTMLElement>("[data-native-session-target]"),
+                      from: panel.getBoundingClientRect(),
+                      tutor: session.tutor_name ?? "", slot: session.time_slot, date: session.session_date,
+                      location: session.location ?? "", student: session.student_name ?? "", grade: session.grade, school: session.school,
+                    });
+                if (handled) {
+                  event.preventDefault();
+                  onNavigate?.();
+                  return;
+                }
+              }
+              leave(event);
+            };
+            return <div>
+              <div className={workspaceStyles.footerHeading}>
+                {canTeach && <p className={workspaceStyles.paneSectionTitle}>Lesson mode</p>}
+                <Link href={`/sessions/${session.id}`} onClick={leave} className={workspaceStyles.detailLink}>View details <ExternalLink className="h-3.5 w-3.5" /></Link>
+              </div>
+              {canTeach && <>
+                <div className={workspaceStyles.lessonLinks}>
+                  {wholeClassHref && <Link href={wholeClassHref} onClick={event => openLesson(event, "class")} className={buttonClasses({ variant: "primary" })}>Whole class</Link>}
+                  <Link href={studentHref} onClick={event => openLesson(event, "single")} className={buttonClasses({ variant: wholeClassHref ? "secondary" : "primary" })}>This student</Link>
+                </div>
+              </>}
+            </div>;
+          }
           return (
             <div className="flex gap-2">
               <Link
@@ -1408,10 +1586,12 @@ export function SessionDetailPopover({
           );
         })()}
 
-        {/* Keyboard shortcut hint, left off the sheet because a phone has no keyboard */}
-        {!asSheet && <div className="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 text-[11px] text-gray-500 dark:text-gray-400 text-center">
+        {/* Compact quick views retain their existing shortcut hint. */}
+        {!docked && !asSheet && <div className="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 text-[11px] text-gray-500 dark:text-gray-400 text-center">
           <span className="font-mono">A</span>=Attended <span className="font-mono">N</span>=No Show <span className="font-mono">C</span>=CW <span className="font-mono">H</span>=HW <span className="font-mono">R</span>=Rate <span className="font-mono">E</span>=Edit
         </div>}
+        </div>
+        </div>
       </PopoverShell>
       </FloatingFocusManager>
 

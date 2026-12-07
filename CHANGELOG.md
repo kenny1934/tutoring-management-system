@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.26](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.25...v2.4.26) (2026-12-08)
+
+### Improvements
+
+* **Sessions on wide screens**: Use more of your screen with optional tutor columns, compact rows and a resizable details pane. Your layout preferences are remembered.
+* **Session details**: Manage classwork and homework from steady controls, switch between Work, Recap and Info, and reach attendance, editing and rescheduling directly.
+* **Lesson mode**: Open a whole class or one student from the details pane with a smooth transition, then return to your place with selection and focus preserved.
+
 ## [2.4.25](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.24...v2.4.25) (2026-12-07)
 
 ### Improvements

@@ -1,0 +1,96 @@
+.workspace { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.scroll { min-width: 0; }
+.list { width: 100%; }
+.listContent { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 1208px; margin-inline: auto; }
+.toolbar { width: 100%; }
+.columns { max-width: 4928px; }
+.details { position: relative; flex-shrink: 0; min-height: 0; border-left: 1px solid var(--color-line); background: var(--color-paper); }
+.detailScroll { margin-left: 8px; height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+.resize { position: absolute; inset: 0 auto 0 -5px; width: 10px; cursor: col-resize; touch-action: none; z-index: 36; }
+.resize:hover, .resize:focus-visible { background: var(--color-primary); opacity: .5; }
+.empty { padding: 24px; color: var(--color-muted-foreground); font-size: 14px; }
+.workspace :global(.session-tutor-groups):not(:global(.session-tutor-columns)) { max-width: 1200px; }
+.workspace :global(.session-tutor-group) { display: contents; }
+.workspace :global(.session-tutor-groups) > div > div { margin-bottom: 8px; }
+.workspace :global(.session-tutor-columns) { display: grid; gap: 16px; align-items: start; }
+.workspace :global(.session-tutor-columns .session-tutor-group) { display: block; min-width: 0; }
+.workspace :global(.session-tutor-columns .session-tutor-group) > div { margin-bottom: 8px; }
+.compact :global([data-session-row-body]) { container-type: inline-size; padding-block: 6px; }
+.compact :global([data-native-session-identity] button) { font-size: 14px; }
+.compact :global(.session-row-actions > .ml-auto) { display: none; }
+.compact :global(.session-row-actions) { margin-top: 4px; padding-block: 4px; }
+@container (min-width: 900px) {
+  .compact :global([data-session-row-content]) { display: grid; grid-template-columns: minmax(0, 1fr) 150px; align-items: center; }
+  .compact :global([data-session-status]) { flex-direction: row; justify-content: flex-end; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+  .compact :global(.session-row-actions) { margin-inline: 0; margin-bottom: 0; }
+}
+
+/* The dock keeps a compact working area between its fixed header and footer. */
+.pane { display: flex; flex-direction: column; background: var(--color-paper); }
+.paneHeader { position: relative; flex-shrink: 0; z-index: 2; padding: 12px 16px; border-bottom: 1px solid var(--color-line); background: var(--color-paper); }
+.paneEyebrow { margin-bottom: 8px; font-size: 12px; font-weight: 600; color: var(--color-ink-subtle); }
+.identityHeader { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.identityHeader > div:first-child { flex-shrink: 0; }
+.identityHeader > div:first-child > p { font-size: 14px; font-weight: 400; color: var(--color-ink-subtle); }
+.paneName { font-size: 20px; line-height: 1.35; }
+.lessonContext { margin-top: 6px; }
+.lessonWhen { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--color-foreground); }
+.contextActions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.attendanceActions { display: flex; flex-wrap: wrap; gap: 6px; }
+.attendanceActions > button, .actionSlot button { min-height: 32px; border-radius: 10px; padding-inline: 10px; }
+.paneTabs { display: flex; margin-top: 10px; }
+.paneTabs > button { flex: 1; justify-content: center; height: 30px; font-size: 13px; }
+.paneContent { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.paneBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; padding: 12px 16px; }
+.paneSections { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
+.paneSections[hidden] { display: none; }
+.detailSections > :empty, .paneSections > :empty { display: none; }
+.paneSectionTitle { margin: 0; font-size: 14px; font-weight: 600; color: var(--color-foreground); }
+.exerciseSections { display: flex; flex-direction: column; gap: 12px; }
+.exerciseSection { min-width: 0; }
+.exerciseToolbar { display: grid; grid-template-columns: 16px minmax(0, 1fr) 64px 88px; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 2px; }
+.exerciseToolbar > svg { width: 16px; height: 16px; grid-column: 1; }
+.exerciseToolbar > h3 { grid-column: 2; font-size: 13px; }
+.exerciseToolbar > .exportActions { grid-column: 3; margin-left: 0; justify-content: flex-end; gap: 4px; }
+.exportActions > button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; }
+.exportActions > button:hover { background: var(--color-tint); }
+.actionSlot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.exerciseToolbar > .actionSlot { grid-column: 4; width: 88px; margin-left: 0; }
+.actionSlot > button { font-size: 12px; }
+.exerciseToolbar > .actionSlot > button { width: 88px; }
+.sectionEmpty { color: var(--color-ink-subtle); font-size: 13px; line-height: 1.5; }
+.exerciseRows :global([data-exercise-item]), .recapBody :global([data-exercise-item]) { align-items: flex-start; flex-wrap: wrap; gap: 6px; padding-block: 6px; border-bottom: 1px solid var(--color-line); font-size: 13px; }
+.exerciseRows :global([data-exercise-item]) > span:first-child, .recapBody :global([data-exercise-item]) > span:first-child { flex: 1 1 210px; white-space: normal; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.5; }
+.exerciseRows :global([data-exercise-item]) > button, .recapBody :global([data-exercise-item]) > button { padding: 4px; }
+.exerciseRows :global([data-exercise-item]):last-child { border-bottom: 0; }
+.recapBody { margin-top: 8px; display: flex; flex-direction: column; gap: 12px; }
+.feedbackSection { padding-top: 10px; border-top: 1px solid var(--color-line); }
+.sectionHeading { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-bottom: 4px; }
+.sectionHeading .actionSlot { margin-left: auto; }
+.secondaryDetails { font-size: 13px; }
+.paneFacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 12px; }
+.paneFacts > div { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 4px; }
+.paneFacts > div > span:first-child { font-size: 12px; color: var(--color-ink-subtle); }
+.paneFacts > div > :last-child { max-width: 100%; overflow-wrap: anywhere; }
+.moreActions { position: relative; flex-shrink: 0; }
+.moreActions > summary { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; list-style: none; cursor: pointer; border: 1px solid var(--color-line-strong); border-radius: 10px; background: var(--color-field-fill); font-size: 13px; color: var(--color-foreground); }
+.moreActions > summary::-webkit-details-marker { display: none; }
+.moreActions[open] { z-index: 5; }
+.moreActions[open] > summary { background: var(--color-tint); }
+.moreActions[open] > summary > svg:last-child { transform: rotate(180deg); }
+.moreActions > summary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.actionMenu { position: absolute; z-index: 6; max-height: min(360px, calc(100dvh - 240px)); overflow-y: auto; top: calc(100% + 6px); right: 0; display: flex; flex-direction: column; gap: 4px; min-width: 190px; padding: 6px; background: var(--color-paper); border: 1px solid var(--color-line); border-radius: 14px; box-shadow: 0 6px 24px #0002; }
+.actionMenu > button { min-height: 36px; justify-content: flex-start; padding-inline: 12px; border: 0; border-radius: 8px; font-size: 13px; }
+.moreActions:has(> div:empty), .attendanceActions:empty { display: none; }
+.paneActions:empty { display: none; }
+.paneFooter { flex-shrink: 0; padding: 10px 16px 12px; background: var(--color-paper); border-top: 1px solid var(--color-line); }
+.footerHeading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.footerHeading .paneSectionTitle { font-size: 13px; }
+.lessonLinks { display: flex; gap: 8px; }
+.lessonLinks > a { flex: 1; border-radius: 12px; min-height: 34px; }
+.detailLink { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-ink-subtle); }
+.detailLink:hover { text-decoration: underline; }
+.shortcutsInfo { padding-top: 12px; border-top: 1px solid var(--color-line); }
+.shortcutGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin-top: 12px; font-size: 13px; }
+.shortcutGrid > span { display: flex; align-items: center; gap: 8px; }
+.shortcutGrid kbd { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-field-fill); color: var(--color-foreground); }

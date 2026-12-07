@@ -136,3 +136,31 @@ describe("a lesson popover stacked over a modal", () => {
     expect(onPopoverClose).not.toHaveBeenCalled();
   });
 });
+
+it("keeps docked details open on outside clicks and leaves Escape to a dialog above", async () => {
+  const dockTarget = document.createElement("div");
+  document.body.append(dockTarget);
+  const onClose = vi.fn();
+  const onDialogClose = vi.fn();
+  const view = render(<>
+    <SessionDetailPopover session={null} isOpen dockTarget={dockTarget} onClose={onClose} clickPosition={null} />
+    <Modal isOpen onClose={onDialogClose} title="Edit fixture">Editor</Modal>
+  </>);
+  fireEvent.pointerDown(document.body);
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "Edit fixture" }), { key: "Escape" });
+  expect(onDialogClose).toHaveBeenCalledOnce();
+  expect(onClose).not.toHaveBeenCalled();
+  const surface = screen.getByRole("region", { name: "Session details" });
+  view.rerender(<SessionDetailPopover session={null} isOpen dockTarget={null} onClose={onClose} clickPosition={null} />);
+  // Resizing changes placement of the existing surface, preserving nested state.
+  expect(document.body.contains(surface)).toBe(true);
+  dockTarget.remove();
+});
+
+it("allows layout controls to change docking without dismissing the selected session", () => {
+  const onClose = vi.fn();
+  render(<><div data-session-layout><button>Dock details</button></div>{popover(onClose)}</>);
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Dock details" }));
+  expect(onClose).not.toHaveBeenCalled();
+});

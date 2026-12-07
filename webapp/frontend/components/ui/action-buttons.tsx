@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import { MoreHorizontal } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { updateSessionInCache, removeSessionFromCache } from "@/lib/session-cache";
@@ -149,6 +150,9 @@ interface SessionActionButtonsProps {
   onLoadingChange?: (sessionId: number, isLoading: boolean, actionId?: string) => void;
   loadingActionId?: string | null;  // External loading state from parent (keyboard shortcuts)
   disablePushRight?: boolean;  // Disable right-alignment of pushRight actions (for popovers/mobile)
+  /** Optional destinations for controls; dialogs retain their existing owner. */
+  actionTargets?: Record<string, HTMLElement | null>;
+  actionLabels?: Record<string, string>;
   hideActions?: string[];  // Action IDs to hide (e.g. hide CW/HW/Rate on resolved session cards)
   /**
    * Show only this many buttons, then a More button that calls onMore, where
@@ -172,6 +176,8 @@ export function SessionActionButtons({
   loadingActionId,
   disablePushRight,
   hideActions,
+  actionTargets,
+  actionLabels,
   maxVisible,
   onMore,
   className,
@@ -490,7 +496,7 @@ export function SessionActionButtons({
           const isEnabled = ["edit", "cw", "hw", "rate", "schedule-makeup", "request-extension", "cancel-makeup", "copy-makeup-msg", "undo"].includes(action.id) || action.api.enabled;
           const isLoading = effectiveLoadingAction === action.id;
           const label = showLabels
-            ? action.shortLabel || action.label
+            ? actionLabels?.[action.id] || action.shortLabel || action.label
             : undefined;
           // Check if this action has active content (CW/HW assigned, or rating/notes)
           const isActive = action.id === "cw" ? hasCW : action.id === "hw" ? hasHW : action.id === "rate" ? hasRating : false;
@@ -522,23 +528,25 @@ export function SessionActionButtons({
               // The CW and HW buttons get a hover card listing what is assigned,
               // so a native tooltip there would just pop up on top of it.
               title={opensExerciseModal ? undefined : isDisabledByReadOnly ? "Read-only access" : isLoading ? "Processing..." : isEnabled ? action.label : "Coming soon"}
-              aria-label={opensExerciseModal ? action.label : undefined}
+              aria-label={actionLabels?.[action.id] ? `${actionLabels[action.id]} ${action.id === "cw" ? "classwork" : action.id === "hw" ? "homework" : "session"}` : opensExerciseModal ? action.label : undefined}
             >
               <Icon className={cn(iconSizeClasses[size], isLoading && "animate-pulse", iconColor)} />
               {label && <span className={size === "md" ? LABEL : "hidden sm:inline"}>{isLoading ? "..." : label}</span>}
             </button>
           );
 
-          return (
+          const target = actionTargets?.[action.id] ?? actionTargets?.default;
+          const control = (
             <React.Fragment key={action.id}>
-              {idx === firstPushRightIdx && <div className="ml-auto" />}
-              {opensExerciseModal ? (
+              {idx === firstPushRightIdx && !target && <div className="ml-auto" />}
+              {opensExerciseModal && !target ? (
                 <ExerciseHoverCard exercises={session.exercises} type={action.id === "cw" ? "CW" : "HW"}>
                   {button}
                 </ExerciseHoverCard>
               ) : button}
             </React.Fragment>
           );
+          return target ? createPortal(control, target, action.id) : control;
           }), trimmed && (
             <button
               key="more"
@@ -617,7 +625,7 @@ export function SessionActionButtons({
           session={session}
           isOpen={true}
           onClose={() => setIsMakeupMsgOpen(false)}
-          usePortal={!disablePushRight}
+          usePortal={!!actionTargets || !disablePushRight}
         />
       )}
 
