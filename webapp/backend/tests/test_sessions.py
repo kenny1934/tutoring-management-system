@@ -1469,3 +1469,42 @@ class TestLessonNumberDuplicateGuard:
             cookies={"access_token": token},
         )
         assert resp.status_code == 200
+
+
+def test_session_list_orders_same_day_times_before_paginating(
+    client, db_session, sample_enrollment, sample_tutor
+):
+    rows = []
+    for day, time, status in [
+        (date(2026, 12, 8), "15:00 - 16:30", "Attended"),
+        (date(2026, 12, 8), "16:45 - 18:15", "Attended (Make-up)"),
+        (date(2026, 12, 8), "16:45 - 18:15", "Cancelled"),
+        (date(2026, 12, 15), "15:00 - 16:30", "Scheduled"),
+    ]:
+        row = SessionLog(
+            enrollment_id=sample_enrollment.id,
+            student_id=sample_enrollment.student_id,
+            tutor_id=sample_tutor.id,
+            session_date=day,
+            time_slot=time,
+            location="Main Center",
+            session_status=status,
+            financial_status="Paid",
+        )
+        db_session.add(row)
+        db_session.flush()
+        rows.append(row.id)
+    db_session.commit()
+    cookies = {"access_token": make_auth_token(sample_tutor.id)}
+    for scope in [
+        {"student_id": sample_enrollment.student_id},
+        {"enrollment_id": sample_enrollment.id},
+    ]:
+        response = client.get("/api/sessions", params=scope, cookies=cookies)
+        assert response.status_code == 200
+        assert [row["id"] for row in response.json()] == list(reversed(rows))
+        page = client.get(
+            "/api/sessions", params={**scope, "limit": 2, "offset": 1}, cookies=cookies
+        )
+        assert page.status_code == 200
+        assert [row["id"] for row in page.json()] == [rows[2], rows[1]]

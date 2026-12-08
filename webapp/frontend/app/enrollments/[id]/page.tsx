@@ -35,6 +35,7 @@ import { PageTransition, StickyNote } from "@/lib/design-system";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn, formatError } from "@/lib/utils";
 import { getSessionStatusConfig, getDisplayStatus, isSupersededSession } from "@/lib/session-status";
+import { compareSessionChronology } from "@/lib/session-order";
 import { SessionDetailPopover } from "@/components/sessions/SessionDetailPopover";
 import { TutorLink } from "@/components/tutors/TutorLink";
 import { SessionLessonBadge } from "@/components/sessions/LessonNumberBadge";
@@ -527,10 +528,10 @@ export default function EnrollmentDetailPage() {
     }
   }, [enrollmentSessions, popoverSession]);
 
-  // Sort sessions by date (most recent first)
+  // Sort sessions by date and time (most recent first)
   const sortedSessions = useMemo(() => {
     return [...enrollmentSessions].sort((a, b) =>
-      new Date(b.session_date).getTime() - new Date(a.session_date).getTime()
+      compareSessionChronology(b, a)
     );
   }, [enrollmentSessions]);
 

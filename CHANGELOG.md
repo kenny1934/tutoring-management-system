@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.4.27](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.26...v2.4.27) (2026-12-08)
+
+### Bug Fixes
+
+* **Lesson order**: Keep lessons on the same day in a consistent time order on student profiles and enrolment details, including when switching between newest and oldest first.
+
 ## [2.4.26](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.25...v2.4.26) (2026-12-08)
 
 ### Improvements
