@@ -28,6 +28,7 @@ import { PageTransition, StickyNote } from "@/lib/design-system";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { cn, formatError } from "@/lib/utils";
 import { getSessionStatusConfig, getDisplayStatus, isSupersededSession } from "@/lib/session-status";
+import { compareSessionChronology } from "@/lib/session-order";
 import { getExerciseDisplayName, getDisplayName } from "@/lib/exercise-utils";
 import { UrlBadge } from "@/components/ui/url-badge";
 import { Autocomplete } from "@/components/ui/autocomplete";
@@ -259,10 +260,10 @@ export default function StudentDetailPage() {
     );
   }, [calendarEvents, student]);
 
-  // Sort sessions by date (most recent first)
+  // Sort sessions by date and time (most recent first)
   const sortedSessions = useMemo(() => {
     return [...sessions].sort((a, b) =>
-      new Date(b.session_date).getTime() - new Date(a.session_date).getTime()
+      compareSessionChronology(b, a)
     );
   }, [sessions]);
 
@@ -272,7 +273,7 @@ export default function StudentDetailPage() {
 
     return sessions
       .filter(s => s.exercises && s.exercises.length > 0)
-      .sort((a, b) => new Date(b.session_date).getTime() - new Date(a.session_date).getTime())
+      .sort((a, b) => compareSessionChronology(b, a))
       .flatMap(session =>
         session.exercises!.map(ex => ({
           ...ex,
@@ -1639,8 +1640,7 @@ function CopyLessonDatesButton({
         upcoming.push(session);
       }
     }
-    const byDate = (a: Session, b: Session) =>
-      new Date(a.session_date).getTime() - new Date(b.session_date).getTime();
+    const byDate = compareSessionChronology;
     upcoming.sort(byDate);
     past.sort(byDate);
     all.sort(byDate);
@@ -1835,10 +1835,10 @@ function SessionsTab({
       grouped.get(enrollmentId)!.push(session);
     });
 
-    // Sort sessions within each group by date (most recent first)
+    // Sort sessions within each group by date and time (most recent first)
     grouped.forEach((enrollmentSessions) => {
       enrollmentSessions.sort((a, b) =>
-        new Date(b.session_date).getTime() - new Date(a.session_date).getTime()
+        compareSessionChronology(b, a)
       );
     });
 
@@ -1883,9 +1883,7 @@ function SessionsTab({
   const sortedSessions = useMemo(() => {
     if (viewMode !== 'by-date') return visibleSessions;
     return [...visibleSessions].sort((a, b) => {
-      const dateA = new Date(a.session_date).getTime();
-      const dateB = new Date(b.session_date).getTime();
-      return sortOrder === 'desc' ? dateB - dateA : dateA - dateB;
+      return sortOrder === 'desc' ? compareSessionChronology(b, a) : compareSessionChronology(a, b);
     });
   }, [visibleSessions, viewMode, sortOrder]);
 

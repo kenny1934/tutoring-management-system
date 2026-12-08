@@ -232,8 +232,10 @@ def get_sessions(
             sessions_after_last_day_clause()
         )
 
-    # Order by most recent first
-    query = query.order_by(SessionLog.session_date.desc())
+    # Keep same-day lessons and pagination in a consistent newest-first order.
+    query = query.order_by(
+        SessionLog.session_date.desc(), SessionLog.time_slot.desc(), SessionLog.id.desc()
+    )
 
     # Apply pagination
     sessions = query.offset(offset).limit(limit).all()
