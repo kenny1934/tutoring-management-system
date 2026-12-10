@@ -117,7 +117,49 @@ describe('overdue combined-payment batch entry', () => {
     expect(mocks.batchMarkPaid).not.toHaveBeenCalled();
   });
 
-  it.each(['branch', 'read-only', 'user', 'search', 'urgency'] as const)('unmounts the dialog and clears checked IDs when %s changes', async kind => {
+  it('accumulates payments across searches, reviews hidden students and retains unfinished payments', async () => {
+    show([combined(7, { student_name: 'Alice' }), combined(8, { student_name: 'Beatrice' }), combined(9, { student_name: 'Caroline' })]);
+    const search = screen.getByRole('textbox', { name: 'Search overdue enrollments' });
+    fireEvent.change(search, { target: { value: 'Alice' } });
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Select Beatrice' })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Alice' }));
+    fireEvent.change(search, { target: { value: 'Beatrice' } });
+    await screen.findByRole('checkbox', { name: 'Select Beatrice' });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Beatrice' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByText('1 outside current results')).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'zzzzzz' } });
+    await screen.findByText('No results found');
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review selection' }));
+    const review = await screen.findByRole('dialog', { name: 'Selected students' });
+    expect(within(review).getByText('Alice')).toBeInTheDocument();
+    fireEvent.click(within(review).getByRole('button', { name: 'Remove Beatrice from selection' }));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.change(search, { target: { value: '' } });
+    await screen.findByRole('checkbox', { name: 'Select Alice' });
+    expect(screen.getByRole('checkbox', { name: 'Select Alice' })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Beatrice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Record payments' }));
+    expect(mocks.batch.mock.lastCall![0].targets.map((target: PaymentBatchTarget) => target.paymentId)).toEqual(['payment-7', 'payment-8']);
+    fireEvent.click(screen.getByRole('button', { name: 'Complete first payment' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Alice' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Beatrice' })).toBeChecked();
+  });
+
+  it('selects only displayed eligible rows, retaining selections outside the search', async () => {
+    show(Array.from({ length: 15 }, (_, i) => combined(i + 1)));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Student 1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select every enrollment in 1-7 days overdue' }));
+    expect(screen.getByText('10 selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Record payments' }));
+    expect(mocks.batch.mock.lastCall![0].targets).toHaveLength(10);
+    await act(async () => {});
+  });
+
+  it.each(['branch', 'read-only', 'user', 'urgency'] as const)('unmounts the dialog and clears checked IDs when %s changes', async kind => {
     const view = show([combined()]);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select Student 7' }));
     fireEvent.click(screen.getByRole('button', { name: 'Record payments' }));
@@ -126,8 +168,7 @@ describe('overdue combined-payment batch entry', () => {
     if (kind === 'read-only') mocks.auth.mockReturnValue({ ...mocks.auth(), isReadOnly: true });
     if (kind === 'user') mocks.auth.mockReturnValue({ ...mocks.auth(), user: { id: 2 } });
     if (kind === 'urgency') mocks.params.mockReturnValue(new URLSearchParams('urgency=new'));
-    if (kind === 'search') fireEvent.change(screen.getByRole('textbox', { name: 'Search overdue enrollments' }), { target: { value: 'Student' } });
-    else view.rerender(<OverduePaymentsPage />);
+    view.rerender(<OverduePaymentsPage />);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(screen.queryByText('1 selected')).not.toBeInTheDocument());
     expect(mocks.unmount).toHaveBeenCalledTimes(1);

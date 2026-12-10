@@ -28,6 +28,7 @@ import { BillingPaymentSettings } from './BillingPaymentSettings';
 import { BillingRenewalWorkspace } from './BillingRenewalWorkspace';
 import { BillingBatchRenewModal } from './BillingBatchRenewModal';
 import { BillingPaymentBatchModal } from './BillingPaymentBatchModal';
+import { BatchSelectionReview } from './BatchSelectionReview';
 import { BillingCardFeeMessage, cardFeeMessageTarget } from './BillingCardFeeMessage';
 import { RenewalTools, RenewalMenuItems, renewalMenuItemClass } from './RenewalTools';
 import { RenewalPagination } from './RenewalPagination';
@@ -264,7 +265,8 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
     setWorkspace(current => current && current.scope !== scope ? null : current);
     return () => navigationRequest.current?.abort();
   }, [scope]);
-  const batchScope = JSON.stringify([scope, search.trim(), auth.isReadOnly]);
+  // Search and pagination change the visible results, while checked rows form a separate worklist.
+  const batchScope = JSON.stringify([billingDraftAuthScope(auth), location, tutorId, month, stage, queueSort, needsChecking, filters, auth.isReadOnly]);
   const [selection, setSelection] = useState<{ scope: string; rows: BillingQueueRow[] }>({ scope: '', rows: [] });
   const [batchOpen, setBatchOpen] = useState<string | null>(null);
   const [paymentBatch, setPaymentBatch] = useState<{ scope: string; action: PaymentBatchAction; targets: PaymentBatchTarget[] } | null>(null);
@@ -529,9 +531,13 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
       </>}
     </section>
     <AnimatePresence>{canSelect && selectedRows.length > 0 && <motion.div initial={{ y: 100, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 100, opacity: 0 }} transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-      className="fixed bottom-[calc(1rem+var(--app-bottom-inset))] sm:bottom-[calc(1.5rem+var(--app-bottom-inset))] left-4 right-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40">
+      className="fixed bottom-[calc(1rem+var(--app-bottom-inset))] sm:bottom-[calc(1.5rem+var(--app-bottom-inset))] left-4 right-4 md:left-[calc(var(--sidebar-width,72px)+1rem)] md:mx-auto md:w-fit md:max-w-[calc(100vw-var(--sidebar-width,72px)-2rem)] z-40">
       <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-3 py-2 sm:px-4 sm:py-3 bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-gray-200 dark:border-gray-700">
         <span className="text-sm font-medium text-foreground">{selectedRows.length} selected</span>
+        <BatchSelectionReview key={batchScope} items={selectedRows.map(row => ({ key: row.key, name: row.student.student_name,
+          studentNumber: row.student.school_student_id, detail: row.student.grade ?? undefined,
+          visible: !!current?.rows.some(item => item.key === row.key),
+        }))} onRemove={key => setSelection({ scope: batchScope, rows: selectedRows.filter(row => row.key !== key) })} />
         <div className="w-px h-6 bg-gray-200 dark:bg-gray-700 hidden sm:block" />
         <Button ref={batchTrigger} variant="primary" icon={selectionAction === 'sent' ? Send : selectionAction === 'paid' ? CreditCard : RefreshCw} disabled={!options || searchPending || !!error} onClick={() => {
           setWorkspace(null);

@@ -457,13 +457,44 @@ describe('enrollment renewal queue', () => {
     expect(mocks.batch.mock.lastCall![0].rows.map((value: BillingQueueRow) => value.student.id)).toEqual([4, 5]);
   });
 
-  it('clears batch selection immediately when searching and does not resurrect it after a scope change', async () => {
+  it('accumulates different search results, removes hidden students and submits the remaining batch', async () => {
+    const alice = { ...row(), student: { ...row().student, student_name: 'Alice' } };
+    const beatrice = { ...row(), key: 'student-5', draft_id: 'draft-5', student: { ...row().student, id: 5, student_name: 'Beatrice' } };
+    mocks.queue.mockImplementation(({ search }: { search?: string }) => Promise.resolve(response(search === 'Alice' ? [alice] : search === 'Beatrice' ? [beatrice] : search ? [] : [alice, beatrice])));
+    show();
+    const search = screen.getByRole('textbox', { name: 'Find a student' });
+    fireEvent.change(search, { target: { value: 'Alice' } });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Alice' }));
+    fireEvent.change(search, { target: { value: 'Beatrice' } });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Beatrice' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByText('1 outside current results')).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'Nobody' } });
+    await screen.findByText('No students match this search.');
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review selection' }));
+    const review = await screen.findByRole('dialog', { name: 'Selected students' });
+    fireEvent.click(within(review).getByRole('button', { name: 'Remove Alice from selection' }));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.change(search, { target: { value: '' } });
+    expect(await screen.findByRole('checkbox', { name: 'Select Beatrice' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Alice' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Batch renew' }));
+    expect(mocks.batch.mock.lastCall![0].rows.map((value: BillingQueueRow) => value.student.id)).toEqual([5]);
+    fireEvent.click(screen.getByRole('button', { name: 'Complete batch' }));
+    await waitFor(() => expect(screen.queryByText('1 selected')).not.toBeInTheDocument());
+  });
+
+  it('retains batch selection when searching and does not resurrect it after a branch change', async () => {
     const view = show();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Synthetic Student' }));
     expect(screen.getByText('1 selected')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Find a student' }), { target: { value: 'Synthetic' } });
-    await waitFor(() => expect(screen.queryByText('1 selected')).not.toBeInTheDocument());
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Synthetic Student' }));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    await waitFor(() => expect(mocks.queue.mock.lastCall![0].search).toBe('Synthetic'));
+    expect((await screen.findByRole('checkbox', { name: 'Select Synthetic Student' }))).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Batch renew' }));
     mocks.location.mockReturnValue({ selectedLocation: 'MSB' });
     view.rerender(<BillingRenewalQueue onShowLegacy={vi.fn()} onShowTaught={vi.fn()} />);

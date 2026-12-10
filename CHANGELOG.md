@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.4.28](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.27...v2.4.28) (2026-12-10)
+
+### Improvements
+
+* **Batch selection**: Keep selected students while searching for more in Overdue payments and Renewals, then review the list and remove individuals before confirming the batch.
+
+### Bug Fixes
+
+* **Overdue payments layout**: Keep payment buttons fully visible when the sidebar is expanded or the screen is narrow, with details and actions arranged to fit the available space.
+
 ## [2.4.27](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.26...v2.4.27) (2026-12-08)
 
 ### Bug Fixes
