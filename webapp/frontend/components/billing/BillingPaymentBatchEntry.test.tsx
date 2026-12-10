@@ -141,7 +141,24 @@ describe('combined-payment batch entry in renewals', () => {
     expect(mocks.batch.mock.lastCall![0].targets.map((target: PaymentBatchTarget) => target.paymentId)).toEqual(['payment-5']);
   });
 
-  it.each(['branch', 'read-only', 'user', 'month', 'search', 'stage'] as const)('unmounts the active batch and clears selection when %s changes', async kind => {
+  it.each(['send', 'awaiting_payment'] as const)('accumulates payment selections across searches in %s', async stage => {
+    const rows = [row(4, { stage }), row(5, { stage })];
+    mocks.queue.mockImplementation(({ search }: { search?: string }) => Promise.resolve(response(search ? rows.filter(value => value.student.school_student_id === search) : rows)));
+    show(stage);
+    const search = screen.getByRole('textbox', { name: 'Find a student' });
+    fireEvent.change(search, { target: { value: '4' } });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Student 4' }));
+    fireEvent.change(search, { target: { value: '5' } });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Student 5' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: stage === 'send' ? 'Mark messages sent' : 'Record payments' }));
+    expect(mocks.batch.mock.lastCall![0].targets.map((value: PaymentBatchTarget) => value.paymentId)).toEqual(['payment-4', 'payment-5']);
+    fireEvent.click(screen.getByRole('button', { name: 'Complete first payment' }));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select Student 5' })).toBeChecked();
+  });
+
+  it.each(['branch', 'read-only', 'user', 'month', 'stage'] as const)('unmounts the active batch and clears selection when %s changes', async kind => {
     const view = show();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Student 4' }));
     fireEvent.click(screen.getByRole('button', { name: 'Mark messages sent' }));
@@ -150,7 +167,6 @@ describe('combined-payment batch entry in renewals', () => {
     if (kind === 'read-only') { mocks.auth.mockReturnValue({ ...mocks.auth(), isReadOnly: true }); rerenderQueue(view); }
     if (kind === 'user') { mocks.auth.mockReturnValue({ ...mocks.auth(), user: { id: 2 } }); rerenderQueue(view); }
     if (kind === 'month') fireEvent.change(screen.getByLabelText('Collection month'), { target: { value: '2026-12' } });
-    if (kind === 'search') fireEvent.change(screen.getByRole('textbox', { name: 'Find a student' }), { target: { value: 'Student' } });
     if (kind === 'stage') fireEvent.click(screen.getByRole('tab', { name: /Awaiting payment/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(mocks.unmount).toHaveBeenCalledTimes(1);

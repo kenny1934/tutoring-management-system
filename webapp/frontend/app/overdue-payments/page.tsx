@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
+import styles from "./overdue-payments.module.css";
+import { BatchSelectionReview } from "@/components/billing/BatchSelectionReview";
 import { BillingSupplementPaymentButton } from "@/components/billing/BillingSupplementPaymentButton";
 import { BillingWorkflowLink } from "@/components/billing/BillingWorkflowLink";
 import { PaymentMethodBadge } from "@/components/payments/PaymentMethodBadge";
@@ -186,7 +188,7 @@ export default function OverduePaymentsPage() {
     effectiveTutorId
   );
 
-  const batchScope = JSON.stringify([billingDraftAuthScope(auth), isReadOnly, effectiveLocation, effectiveTutorId, searchQuery, urgencyFilter]);
+  const batchScope = JSON.stringify([billingDraftAuthScope(auth), isReadOnly, effectiveLocation, effectiveTutorId, urgencyFilter]);
   const selectablePayment = useCallback((row: OverdueEnrollment) => {
     const family = overduePaymentFamily(row);
     return !!family && (!selectionFamily || family === selectionFamily);
@@ -502,7 +504,7 @@ export default function OverduePaymentsPage() {
     <PageSurface>
       <AdminPageGuard accessDeniedMessage="Admin access required to view overdue payments">
       <PageTransition>
-        <div className="min-h-full">
+        <div className={cn("min-h-full min-w-0", checkedIds.size > 0 && "pb-32")}>
           <div className="flex flex-col gap-3 p-4 sm:p-6 xl:p-8">
             {/* Toolbar: the page header and search stay stuck to the top. The
                 background is solid so rows don't show through as they scroll. */}
@@ -582,7 +584,7 @@ export default function OverduePaymentsPage() {
             </div>
 
             {/* Main content */}
-            <div className="space-y-4">
+            <div className={cn("space-y-4 min-w-0", styles.container)}>
               {/* Urgency Stats Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
                 {(['critical', 'high', 'medium', 'new', 'dueSoon'] as UrgencyLevel[]).map((level) => {
@@ -638,6 +640,7 @@ export default function OverduePaymentsPage() {
                   {(['critical', 'high', 'medium', 'new', 'dueSoon'] as UrgencyLevel[]).map((level) => {
                     const enrollments = filteredEnrollmentsByUrgency[level];
                     if (enrollments.length === 0) return null;
+                    const visibleEnrollments = enrollments.slice(0, sectionLimits[level]);
                     const config = URGENCY_LEVELS[level];
                     const isDueSoon = level === 'dueSoon';
 
@@ -651,7 +654,7 @@ export default function OverduePaymentsPage() {
                         )}
                       >
                         <div className={cn(
-                          "px-4 py-3 border-b flex items-center justify-between",
+                          "px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2",
                           config.bgColor,
                           config.borderColor
                         )}>
@@ -659,6 +662,15 @@ export default function OverduePaymentsPage() {
                             {isDueSoon ? <Calendar className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
                             {config.sectionLabel}
                           </h2>
+                          <div className="flex items-center gap-3">
+                          {showCheckboxes && <label className={cn(styles.sectionSelect, "items-center gap-2 text-xs")}>
+                            <input type="checkbox" checked={isAllSectionChecked(visibleEnrollments)}
+                              disabled={!visibleEnrollments.some(selectablePayment) || isReadOnly}
+                              ref={el => { if (el) el.indeterminate = isSomeSectionChecked(visibleEnrollments) && !isAllSectionChecked(visibleEnrollments); }}
+                              onChange={() => toggleSectionCheck(visibleEnrollments)}
+                              aria-label={`Select displayed enrollments in ${config.sectionLabel}`} className="h-4 w-4 rounded border-gray-300" />
+                            Select shown
+                          </label>}
                           <span className={cn(
                             "px-2 py-0.5 rounded-full text-xs font-medium",
                             config.badgeBg,
@@ -666,21 +678,22 @@ export default function OverduePaymentsPage() {
                           )}>
                             {enrollments.length}
                           </span>
+                          </div>
                         </div>
 
                         {/* Table */}
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-sm">
+                        <div className="min-w-0">
+                          <table className={cn("w-full text-sm", styles.table)}>
                             <thead className="bg-muted/50">
                               <tr>
                                 <th className="px-2 py-3 w-8">
                                   {showCheckboxes && (
                                     <input
                                       type="checkbox"
-                                      checked={isAllSectionChecked(enrollments)}
-                                      disabled={!enrollments.some(selectablePayment) || isReadOnly}
-                                      ref={el => { if (el) el.indeterminate = isSomeSectionChecked(enrollments) && !isAllSectionChecked(enrollments); }}
-                                      onChange={() => toggleSectionCheck(enrollments)}
+                                      checked={isAllSectionChecked(visibleEnrollments)}
+                                      disabled={!visibleEnrollments.some(selectablePayment) || isReadOnly}
+                                      ref={el => { if (el) el.indeterminate = isSomeSectionChecked(visibleEnrollments) && !isAllSectionChecked(visibleEnrollments); }}
+                                      onChange={() => toggleSectionCheck(visibleEnrollments)}
                                       aria-label={`Select every enrollment in ${config.sectionLabel}`}
                                       className="h-4 w-4 rounded border-gray-300 cursor-pointer"
                                     />
@@ -699,7 +712,7 @@ export default function OverduePaymentsPage() {
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-line">
-                              {enrollments.slice(0, sectionLimits[level]).map((enrollment) => (
+                              {visibleEnrollments.map((enrollment) => (
                                 <OverdueRow
                                   key={enrollment.id}
                                   enrollment={enrollment}
@@ -791,12 +804,17 @@ export default function OverduePaymentsPage() {
               animate={{ y: 0, opacity: 1 }}
               exit={{ y: 100, opacity: 0 }}
               transition={{ type: "spring", stiffness: 300, damping: 30 }}
-              className="fixed bottom-[calc(1rem+var(--app-bottom-inset))] sm:bottom-[calc(1.5rem+var(--app-bottom-inset))] left-4 right-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40"
+              className="fixed bottom-[calc(1rem+var(--app-bottom-inset))] sm:bottom-[calc(1.5rem+var(--app-bottom-inset))] left-4 right-4 md:left-[calc(var(--sidebar-width,72px)+1rem)] md:mx-auto md:w-fit md:max-w-[calc(100vw-var(--sidebar-width,72px)-2rem)] z-40"
             >
               <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-3 py-2 sm:px-4 sm:py-3 bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-gray-200 dark:border-gray-700">
                 <span className="text-sm font-medium text-foreground">
                   {checkedIds.size} selected
                 </span>
+                <BatchSelectionReview key={batchScope} items={overdueEnrollments.filter(row => checkedIds.has(row.id)).map(row => ({
+                  key: String(row.id), name: row.student_name, studentNumber: row.school_student_id,
+                  detail: [row.grade, row.assigned_day, row.assigned_time].filter(Boolean).join(" · "),
+                  visible: filteredEnrollmentsByUrgency[getUrgencyLevel(row.days_overdue)].slice(0, sectionLimits[getUrgencyLevel(row.days_overdue)]).some(item => item.id === row.id),
+                }))} onRemove={key => toggleCheck(Number(key))} />
                 <div className="w-px h-6 bg-gray-200 dark:bg-gray-700 hidden sm:block" />
                 <Button
                   ref={batchTrigger}
@@ -939,7 +957,7 @@ function OverdueRow({
   return (
     <tr className="group hover:bg-tint/50 transition-colors">
       {/* Checkbox */}
-      <td className="px-2 py-3">
+      <td data-label="" className="px-2 py-3">
         <div className={cn(
           "flex items-center justify-center transition-opacity",
           showCheckbox ? "opacity-100" : "[@media(hover:hover)]:opacity-0 group-hover:opacity-100"
@@ -956,11 +974,11 @@ function OverdueRow({
         </div>
       </td>
       {/* ID */}
-      <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">
+      <td data-label="ID#" className="px-4 py-3 font-mono text-xs whitespace-nowrap">
         {showLocationPrefix && enrollment.location && `${enrollment.location}-`}{enrollment.school_student_id || "-"}
       </td>
       {/* Name */}
-      <td className="px-4 py-3 font-medium whitespace-nowrap">
+      <td data-label="Student" className="px-4 py-3 font-medium whitespace-nowrap">
         <Link
           href={`/students/${enrollment.student_id}`}
           className="hover:text-accent-ink hover:underline"
@@ -971,13 +989,13 @@ function OverdueRow({
         {enrollment.billing_payment_id && <div className="mt-1"><PaymentMethodBadge method={enrollment.billing_payment_method ?? null} /></div>}
       </td>
       {/* Grade */}
-      <td className="px-4 py-3">{enrollment.grade || "-"}</td>
+      <td data-label="Grade" className="px-4 py-3">{enrollment.grade || "-"}</td>
       {/* Tutor */}
-      <td className="px-4 py-3 whitespace-nowrap">{(enrollment.billing_payment_line_count ?? 0) > 1 ? "See payment" : enrollment.tutor_name || "-"}</td>
+      <td data-label="Tutor" className="px-4 py-3 whitespace-nowrap">{(enrollment.billing_payment_line_count ?? 0) > 1 ? "See payment" : enrollment.tutor_name || "-"}</td>
       {/* Schedule */}
-      <td className="px-4 py-3 text-xs whitespace-nowrap">{(enrollment.billing_payment_line_count ?? 0) > 1 ? `${enrollment.billing_payment_line_count} weekly classes` : schedule}</td>
+      <td data-label="Schedule" className="px-4 py-3 text-xs whitespace-nowrap">{(enrollment.billing_payment_line_count ?? 0) > 1 ? `${enrollment.billing_payment_line_count} weekly classes` : schedule}</td>
       {/* First Lesson — or payment_deadline for Summer tiers */}
-      <td className="px-4 py-3 text-xs">
+      <td data-label="Deadline" className="px-4 py-3 text-xs">
         {enrollment.billing_payment_due_date ? enrollment.billing_payment_due_date : enrollment.payment_deadline && enrollment.deadline_source === "payment_deadline" ? (
           <span className="flex flex-col">
             <span className="font-medium text-accent-ink">{enrollment.payment_deadline}</span>
@@ -988,7 +1006,7 @@ function OverdueRow({
         )}
       </td>
       {/* Days Overdue / Until */}
-      <td className="px-4 py-3 text-center whitespace-nowrap">
+      <td data-label="Days" className="px-4 py-3 text-center whitespace-nowrap">
         <span className={cn(
           "px-2 py-0.5 rounded-full text-xs font-medium inline-block",
           urgencyConfig.badgeBg,
@@ -1002,15 +1020,15 @@ function OverdueRow({
         </span>
       </td>
       {/* Lessons Paid */}
-      <td className="px-4 py-3 text-center font-medium">
+      <td data-label="Lessons" className="px-4 py-3 text-center font-medium">
         {enrollment.billing_payment_lesson_count ?? enrollment.lessons_paid}
       </td>
       {/* Fee — total tuition from the fee message */}
-      <td className="px-4 py-3 text-right font-medium whitespace-nowrap">
+      <td data-label="Fee" className="px-4 py-3 text-right font-medium whitespace-nowrap">
         {(enrollment.billing_payment_total_fee ?? enrollment.total_fee) != null ? `$${(enrollment.billing_payment_total_fee ?? enrollment.total_fee)!.toLocaleString()}` : "-"}
       </td>
       {/* Actions */}
-      <td className="px-4 py-3 text-right whitespace-nowrap">
+      <td data-label="" className="px-4 py-3 text-right whitespace-nowrap">
         <div className="flex items-center justify-end gap-2 flex-nowrap">
           {enrollment.billing_payment_id && !!enrollment.billing_supplement_amount ? <BillingSupplementPaymentButton paymentId={enrollment.billing_payment_id} studentId={enrollment.student_id} /> : enrollment.billing_payment_id ? <BillingWorkflowLink studentId={enrollment.student_id} paymentId={enrollment.billing_payment_id} /> : <Button
             size="sm"
