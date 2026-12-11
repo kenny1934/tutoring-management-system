@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { expectedSeasonalResponse, readMethod, allowedOrigin } = require('./smoke.cjs');
+const { expectedSeasonalResponse, readMethod, allowedOrigin, unexpectedApiResponse } = require('./smoke.cjs');
 
 test('only the exact documented off-season response is expected', () => {
   const url = 'https://demo.invalid/api/summer/public/config';
@@ -26,4 +26,17 @@ test('public weather and fonts are allowed while other app origins remain blocke
     assert.equal(allowedOrigin(hostname, frontend), true);
   for (const hostname of ['production.example.invalid', 'other-service.run.app', 'api.open-meteo.com.attacker.invalid'])
     assert.equal(allowedOrigin(hostname, frontend), false);
+});
+
+test('HTTP response validation retains the exact seasonal exception before browser delivery', async () => {
+  const url = 'https://demo.invalid/api/summer/public/config';
+  for (const [status, body, expected] of [
+    [404, { detail: 'No active summer course found' }, false],
+    [404, { detail: 'Not Found' }, true],
+    [403, { detail: 'No active summer course found' }, true],
+    [500, { detail: 'No active summer course found' }, true],
+    [404, { detail: 'No active summer course found', extra: true }, true],
+  ]) assert.equal(await unexpectedApiResponse({ url: () => url, status: () => status, json: async () => body }), expected);
+  assert.equal(await unexpectedApiResponse({ url: () => url, status: () => 404,
+    json: async () => { throw new Error('unreadable body'); } }), true);
 });
