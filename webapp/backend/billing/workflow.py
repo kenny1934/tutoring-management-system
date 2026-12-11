@@ -528,8 +528,8 @@ def confirm_draft(db, student_id, draft_id, data, actor, *, as_of, policy=POLICY
     return finish_payment_operation(db, account, payment, data, payload_hash, 'confirmed', actor)
 
 
-def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, policy=POLICY, manual_only=False):
-    if kind in {'receipt', 'sent'} or manual_only:
+def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, policy=POLICY, manual_only=False, guard_collection=False):
+    if kind in {'receipt', 'sent'} or manual_only or guard_collection:
         # Use the owning account for an existing payment. Receipt follow-up
         # survives rollover; guarded batch actions explain earlier-year holds.
         db.query(Student.id).filter_by(id=student_id).with_for_update().first()
@@ -554,7 +554,7 @@ def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, poli
     detail = payment_detail(db, payment)
     if detail.review_issues:
         raise DraftConflict(' '.join(detail.review_issues))
-    if (manual_only or kind in {'sent', 'charges'}) and detail.batch_action_issue:
+    if (manual_only or guard_collection or kind in {'sent', 'charges'}) and detail.batch_action_issue:
         raise DraftConflict(detail.batch_action_issue)
     if manual_only and (detail.review.period.collection.method != 'manual'
                         or data.method not in {'cash', 'bank_transfer'}):

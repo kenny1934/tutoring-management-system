@@ -101,7 +101,7 @@ export const billingAPI = {
   markPaymentSent: (id: string, data: { language: 'zh' | 'en'; expected_version: number; idempotency_key: string }, signal?: AbortSignal) =>
     fetchAPI<BillingPaymentDetail>(`/billing/payments/${encodeURIComponent(id)}/sent`, { method: 'POST', body: JSON.stringify(data), signal }),
   recordPayment: (id: string, data: BillingRecordPaymentRequest, signal?: AbortSignal) =>
-    fetchAPI<BillingPaymentDetail>(`/billing/payments/${encodeURIComponent(id)}/paid`, { method: 'POST', body: JSON.stringify(data), signal }),
+    fetchAPI<BillingPaymentDetail>(`/billing/payments/${encodeURIComponent(id)}/reviewed-paid`, { method: 'POST', body: JSON.stringify(data), signal }),
   recordManualPayment: (id: string, data: Omit<BillingRecordPaymentRequest, 'method'> & { method: 'cash' | 'bank_transfer' }, signal?: AbortSignal) =>
     fetchAPI<BillingPaymentDetail>(`/billing/payments/${encodeURIComponent(id)}/manual-paid`, { method: 'POST', body: JSON.stringify(data), signal }),
   recordReceipt: (id: string, data: { receipt_reference: string; expected_version: number; idempotency_key: string; coupon_selected?: boolean; coupon_used_on?: string; acknowledge_duplicate_receipt?: boolean }, signal?: AbortSignal) =>

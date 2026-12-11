@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.29](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.28...v2.4.29) (2026-12-11)
+
+### Bug Fixes
+
+* **Autopay payments**: Record autopay payments in batches from Overdue payments and Renewals, with manual payments kept in separate batches.
+* **Bank collections**: Show why payments included in a bank run need to be recorded through bank results, with a link to the relevant Autopay list.
+* **Payment retries**: Retry an interrupted payment with its original details, and confirm receipt again after editing supplementary payment details.
+
 ## [2.4.28](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.27...v2.4.28) (2026-12-10)
 
 ### Improvements

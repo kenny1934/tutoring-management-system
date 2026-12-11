@@ -78,10 +78,10 @@ describe('overdue combined-payment batch entry', () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  it('keeps legacy and combined selections separate and leaves Autopay unselectable', async () => {
+  it('keeps legacy, manual and autopay selections separate', async () => {
     show([combined(), row(8), combined(9, { billing_payment_method: 'autopay' }), row(10, { billing_managed: true })]);
     await act(async () => {});
-    expect(screen.getByRole('checkbox', { name: 'Select Student 9' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Select Student 9' })).toBeEnabled();
     expect(screen.getByRole('checkbox', { name: 'Select Student 10' })).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select Student 7' }));
     expect(screen.getByRole('checkbox', { name: 'Select Student 8' })).toBeDisabled();
@@ -205,4 +205,17 @@ it('offers direct supplementary collection and excludes it from whole-bill batch
   expect(screen.getByRole('checkbox', { name: 'Select Student 7' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Record payment' })).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Open payment' })).not.toBeInTheDocument();
+});
+
+
+it('selects overdue autopay separately from manual and legacy and opens the reviewed payment flow', async () => {
+  show([combined(7, { billing_payment_method: 'autopay', days_overdue: 19 }), combined(8), row(9)]);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Student 7' }));
+  expect(screen.getByRole('checkbox', { name: 'Select Student 8' })).toBeDisabled();
+  expect(screen.getByRole('checkbox', { name: 'Select Student 9' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Record payments' }));
+  expect(mocks.batch.mock.lastCall![0].targets).toEqual([expect.objectContaining({ paymentId: 'payment-7', collectionMethod: 'autopay' })]);
+  expect(mocks.batchMarkPaid).not.toHaveBeenCalled(); expect(mocks.update).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Complete first payment' }));
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Select Student 7' })).not.toBeChecked());
 });

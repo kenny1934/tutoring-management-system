@@ -7,11 +7,12 @@ export interface PaymentBatchTarget {
   paymentId: string;
   student: BillingStudent;
   enrollmentIds?: number[];
+  collectionMethod?: 'manual' | 'autopay';
 }
 export interface PaymentBatchInput {
   language: 'zh' | 'en';
   paymentDate: string;
-  method: 'cash' | 'bank_transfer';
+  method: 'cash' | 'bank_transfer' | 'autopay';
 }
 export interface PaymentBatchItem {
   target: PaymentBatchTarget;
@@ -24,11 +25,11 @@ export function queuePaymentBatchAction(row: BillingQueueRow): PaymentBatchActio
   if (row.supplementary_payment) return null;
   if (row.origin !== 'payment' || !row.payment_id || row.payment_ids.some(id => id !== row.payment_id)) return null;
   if (row.stage === 'send') return 'sent';
-  return row.stage === 'awaiting_payment' && row.collection?.method === 'manual' ? 'paid' : null;
+  return row.stage === 'awaiting_payment' && row.collection ? 'paid' : null;
 }
 
 export function paymentBatchTarget(row: BillingQueueRow): PaymentBatchTarget {
-  return { paymentId: row.payment_id!, student: row.student, enrollmentIds: row.enrollment_ids };
+  return { paymentId: row.payment_id!, student: row.student, enrollmentIds: row.enrollment_ids, collectionMethod: row.collection?.method };
 }
 
 export function localPaymentDate() {
@@ -54,7 +55,7 @@ export function paymentBatchIssues(target: PaymentBatchTarget, payment: BillingP
     if (payment.sent_at) issues.push('Message already marked sent.');
     if (!payment.can_copy) issues.push(...payment.review.message.blocked_reasons, 'Check the fee message first.');
   } else {
-    if (payment.review.period.collection.method !== 'manual') issues.push('Record this collection through the Autopay list.');
+    if (target.collectionMethod && payment.review.period.collection.method !== target.collectionMethod) issues.push('The collection method changed. Select this payment again.');
     if (!Number.isSafeInteger(payment.review.period.total_fee) || payment.review.period.total_fee! <= 0) issues.push('Check the full payment amount.');
   }
   return [...new Set(issues)];
@@ -79,7 +80,7 @@ function evidence(payment: BillingPaymentDetail) {
 }
 
 type SentBody = Parameters<typeof billingAPI.markPaymentSent>[1];
-type PaidBody = Parameters<typeof billingAPI.recordManualPayment>[1];
+type PaidBody = Parameters<typeof billingAPI.recordManualPayment>[1] | (Omit<Parameters<typeof billingAPI.recordPayment>[1], 'method'> & { method: 'autopay' });
 type Pending = { item: PaymentBatchItem; action: 'sent'; body: SentBody } | { item: PaymentBatchItem; action: 'paid'; body: PaidBody };
 
 /** One existing transaction per payment. A lost response retains its exact request. */
@@ -103,6 +104,7 @@ export class PaymentBatchRunner {
         if (!fresh.payment || fresh.issues.length) return { ...fresh, outcome: { kind: 'error', text: fresh.issues[0], retryable: false } };
         if (evidence(fresh.payment) !== evidence(item.payment)) return { ...fresh, issues: ['This payment changed. Check it again.'], outcome: { kind: 'error', text: 'This payment changed. Check it again.', retryable: false } };
         if (action === 'sent' && !fresh.payment.review.message[input.language]) return { ...fresh, issues: ['This language is not available. Open the fee message.'] };
+        if (action === 'paid' && (input.method === 'autopay') !== (fresh.payment.review.period.collection.method === 'autopay')) return { ...fresh, issues: ['Use the collection method confirmed for this payment.'] };
         const common = { expected_version: fresh.payment.version, idempotency_key: crypto.randomUUID() };
         operation = action === 'sent'
           ? { item: fresh, action, body: { ...common, language: input.language } }
@@ -113,7 +115,9 @@ export class PaymentBatchRunner {
       writing = true;
       const result = operation.action === 'sent'
         ? await billingAPI.markPaymentSent(operation.item.target.paymentId, operation.body, signal)
-        : await billingAPI.recordManualPayment(operation.item.target.paymentId, operation.body, signal);
+        : operation.body.method === 'autopay'
+          ? await billingAPI.recordPayment(operation.item.target.paymentId, operation.body, signal)
+          : await billingAPI.recordManualPayment(operation.item.target.paymentId, operation.body, signal);
       if (result.id !== operation.item.target.paymentId || result.student_id !== operation.item.target.student.id
           || result.review.student.id !== operation.item.target.student.id || result.review_issues.length
           || JSON.stringify(sorted(result.lines.map(line => line.enrollment_id))) !== JSON.stringify(sorted(operation.item.target.enrollmentIds!))

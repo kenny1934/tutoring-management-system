@@ -18,7 +18,7 @@ beforeEach(() => {
     supplementary_payments: [{ id: 'extra', enrollment_id: 20, amount: 800, status: 'Pending Payment', lessons: [{ session_id: 1, date: '2027-01-22', time_slot: '16:00 - 17:30', location: 'MSA' }] }], review: { student: { student_name: 'Synthetic student' } } } as unknown as BillingPaymentDetail;
   mocks.payment.mockImplementation(async () => current);
   mocks.options.mockResolvedValue({ workflow_writes_available: true });
-  mocks.supplementPaid.mockImplementation(async () => ({ ...current, version: 5, outstanding_supplement_amount: 0, supplementary_payments: current.supplementary_payments!.map(item => ({ ...item, status: 'Paid' })) }));
+  mocks.supplementPaid.mockImplementation(async (_id, body) => ({ ...current, version: 5, outstanding_supplement_amount: 0, supplementary_payments: current.supplementary_payments!.map(item => ({ ...item, status: 'Paid', payment_date: body.payment_date, received_method: body.method })) }));
 });
 function show(enrollmentId?: number) {
   return render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, revalidateOnFocus: false }}><BillingSupplementPaymentButton paymentId="payment" studentId={101} enrollmentId={enrollmentId} onChanged={mocks.changed} /></SWRConfig>);
@@ -72,7 +72,7 @@ it('rejects data for another student', async () => {
 it('continues with the next addition after collecting one and closes after the last', async () => {
   current.supplementary_payments!.push({ ...current.supplementary_payments![0], id: 'other', enrollment_id: 21, amount: 400 });
   mocks.supplementPaid.mockImplementation(async (_id, body) => {
-    current = { ...current, version: current.version + 1, supplementary_payments: current.supplementary_payments!.map(item => item.id === body.supplement_id ? { ...item, status: 'Paid' } : item) };
+    current = { ...current, version: current.version + 1, supplementary_payments: current.supplementary_payments!.map(item => item.id === body.supplement_id ? { ...item, status: 'Paid', payment_date: body.payment_date, received_method: body.method } : item) };
     return current;
   });
   show(); const dialog = await open();
@@ -84,4 +84,18 @@ it('continues with the next addition after collecting one and closes after the l
   fireEvent.click(within(dialog).getByRole('button', { name: 'Record payment' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(mocks.supplementPaid).toHaveBeenNthCalledWith(2, 'payment', expect.objectContaining({ supplement_id: 'other', amount: 400, expected_version: 5 }));
+});
+
+
+it('holds addition switching until an uncertain supplementary payment is replayed',async()=>{
+ current.supplementary_payments!.push({...current.supplementary_payments![0],id:'other',enrollment_id:21,amount:400});
+ mocks.supplementPaid.mockRejectedValueOnce(new Error('Response lost.'));
+ show();const dialog=await open();
+ fireEvent.click(within(dialog).getByRole('checkbox'));fireEvent.click(within(dialog).getByRole('button',{name:'Record payment'}));
+ await screen.findByText('Response lost.');
+ expect(within(dialog).getByLabelText('Additional payment')).toBeDisabled();
+ expect(within(dialog).getByRole('button',{name:'Cancel'})).toBeDisabled();
+ fireEvent.click(within(dialog).getByRole('button',{name:'Retry payment'}));
+ await waitFor(()=>expect(mocks.changed).toHaveBeenCalledOnce());
+ expect(mocks.supplementPaid.mock.calls[1][1]).toBe(mocks.supplementPaid.mock.calls[0][1]);
 });
