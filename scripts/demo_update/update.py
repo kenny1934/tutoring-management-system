@@ -465,6 +465,8 @@ class Controller:
         self.save()
         self.smoke(tutor, session, version, candidate=False)
         self.reset_is_paused()
+        for component in SERVICES:
+            self.unchanged(component, expected_revision=self.state['candidates'][component]['revision'])
         self.state['complete'] = True
         self.save()
         return 'updated'
