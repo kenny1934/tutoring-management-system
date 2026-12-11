@@ -102,7 +102,7 @@ It covers SQL files under `database/` and backend model files. It is deliberatel
 conservative: even a harmless edit to one of those files requires a baseline
 review. It is never refreshed automatically.
 
-Install verifier dependencies with `pip install -r scripts/demo_update/requirements.txt`
+Install verifier dependencies with `python -m pip install -r scripts/demo_update/requirements.txt`
 and the existing frontend dependencies with `npm ci --ignore-scripts --prefix webapp/frontend`.
 Use the Playwright container version recorded in the workflow. A manual first
 run can be enabled briefly using the same flag, then inspected before leaving

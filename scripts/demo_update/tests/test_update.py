@@ -211,6 +211,19 @@ class SafetyTests(unittest.TestCase):
         self.assert_original_traffic()
         self.assertTrue(self.controller.state['recovered'])
 
+    def test_an_operator_rollback_during_final_smoke_is_not_marked_complete(self):
+        original = self.controller.smoke
+        def operator_rollback(*args, candidate):
+            original(*args, candidate=candidate)
+            if not candidate:
+                self.controller.services['frontend']['status']['traffic'] = [
+                    {'revisionName': 'frontend-old', 'percent': 100}]
+        self.controller.smoke = operator_rollback
+        with self.assertRaises(update.Hold):
+            self.attempt_and_recover()
+        self.assert_original_traffic()
+        self.assertFalse(self.controller.state.get('complete'))
+
     def test_remote_success_with_local_error_still_recovers_both(self):
         self.controller.failures.add('remote-promotion')
         with self.assertRaises(RuntimeError):

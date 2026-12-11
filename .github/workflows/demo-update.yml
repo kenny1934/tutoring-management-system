@@ -68,7 +68,7 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - name: Install verifier dependencies
         run: |
-          pip install -r scripts/demo_update/requirements.txt
+          "${pythonLocation}/bin/python" -m pip install -r scripts/demo_update/requirements.txt
           npm ci --ignore-scripts --prefix webapp/frontend
       - name: Reconcile the demo
         id: update
@@ -76,13 +76,13 @@ jobs:
           RETRY: ${{ github.event_name == 'workflow_dispatch' && inputs.retry || false }}
         run: |
           if [ "$RETRY" = "true" ]; then
-            python scripts/demo_update/update.py --state-dir "$DEMO_STATE_DIR" --retry
+            "${pythonLocation}/bin/python" scripts/demo_update/update.py --state-dir "$DEMO_STATE_DIR" --retry
           else
-            python scripts/demo_update/update.py --state-dir "$DEMO_STATE_DIR"
+            "${pythonLocation}/bin/python" scripts/demo_update/update.py --state-dir "$DEMO_STATE_DIR"
           fi
       - name: Recover interrupted promotions
         if: ${{ always() && steps.update.outcome != 'skipped' && steps.update.outcome != 'success' }}
-        run: python scripts/demo_update/update.py --state-dir "$DEMO_STATE_DIR" --recover
+        run: '"${pythonLocation}/bin/python" scripts/demo_update/update.py --state-dir "$DEMO_STATE_DIR" --recover'
       - name: Maintain one attention issue
         if: ${{ always() }}
         uses: actions/github-script@v8
