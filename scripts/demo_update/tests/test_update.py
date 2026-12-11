@@ -146,6 +146,23 @@ class SafetyTests(unittest.TestCase):
             'candidate-smoke', 'traffic-backend-new', 'traffic-frontend-new', 'live-smoke'])
         self.assertTrue(self.controller.state['complete'])
 
+    def test_browser_receives_only_the_short_lived_token_over_stdin(self):
+        self.controller.state['candidates'] = {
+            component: {'url': f'https://candidate-{component}.example.invalid'}
+            for component in update.SERVICES}
+        self.controller.secret = Mock(return_value='synthetic-demo-signing-key')
+        self.controller.execute = Mock(return_value='')
+        with patch.dict(os.environ, {'DEMO_BROWSER_IMAGE': update.BROWSER_IMAGE}):
+            update.Controller.smoke(self.controller,
+                (5, 'example@example.invalid', 'Example Tutor', 'Super Admin', None), (1, 2), '1.0.0', candidate=True)
+        args, kwargs = self.controller.execute.call_args
+        payload = json.loads(kwargs['input'])
+        self.assertEqual(args[0][0], 'docker')
+        self.assertIn('token', payload)
+        self.assertNotIn(payload['token'], ' '.join(args[0]))
+        self.assertNotIn('synthetic-demo-signing-key', ' '.join(args[0]))
+        self.assertNotIn('--env', args[0])
+
     def test_live_schema_drift_holds_before_building(self):
         self.controller.schema = '0' * 64
         with self.assertRaises(update.Hold):
@@ -275,6 +292,22 @@ class SafetyTests(unittest.TestCase):
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_browser_container_mounts_only_verifier_code_and_dependencies(self):
+        command = update.browser_command('smoke.cjs', update.BROWSER_IMAGE)
+        self.assertEqual(command[:4], ['docker', 'run', '--rm', '-i'])
+        mounts = [command[i + 1] for i, arg in enumerate(command) if arg == '--mount']
+        self.assertEqual(len(mounts), 2)
+        self.assertTrue(all(mount.endswith(',readonly') for mount in mounts))
+        self.assertTrue(any('/scripts/demo_update,target=' in mount for mount in mounts))
+        self.assertTrue(any('/webapp/frontend/node_modules,target=' in mount for mount in mounts))
+        self.assertNotIn('DEMO_UPDATE_CONFIG', ' '.join(command))
+        self.assertNotIn('access_token', ' '.join(command))
+        self.assertEqual(command[-1], '/work/scripts/demo_update/smoke.cjs')
+
+    def test_browser_container_rejects_other_images_and_entry_points(self):
+        with self.assertRaises(update.Hold): update.browser_command('smoke.cjs', 'unknown-image')
+        with self.assertRaises(update.Hold): update.browser_command('../../credentials.json', update.BROWSER_IMAGE)
+
     def test_failed_commands_do_not_publish_credentials_or_private_output(self):
         process = type('Result', (), {'returncode': 1, 'stdout': 'private-output', 'stderr': 'private-password'})()
         output = io.StringIO()

@@ -33,8 +33,6 @@ jobs:
         github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 55
-    container:
-      image: mcr.microsoft.com/playwright:v1.58.1-noble
     permissions:
       contents: read
       actions: read
@@ -44,6 +42,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       DEMO_UPDATE_CONFIG: ${{ vars.DEMO_UPDATE_CONFIG }}
       DEMO_STATE_DIR: /tmp/csm-demo-update
+      DEMO_BROWSER_IMAGE: mcr.microsoft.com/playwright:v1.58.1-noble
     steps:
       # The controller always comes from trusted main, never a workflow_run
       # artifact or PR checkout. Candidate source is resolved independently
@@ -68,8 +67,11 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - name: Install verifier dependencies
         run: |
+          "${pythonLocation}/bin/python" -c "import ssl; print(ssl.OPENSSL_VERSION)"
           "${pythonLocation}/bin/python" -m pip install -r scripts/demo_update/requirements.txt
           npm ci --ignore-scripts --prefix webapp/frontend
+      - name: Verify isolated browser runtime
+        run: '"${pythonLocation}/bin/python" scripts/demo_update/update.py --probe-browser --state-dir "$DEMO_STATE_DIR"'
       - name: Reconcile the demo
         id: update
         env:
