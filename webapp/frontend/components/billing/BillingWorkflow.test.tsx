@@ -38,7 +38,7 @@ beforeEach(() => {
   mocks.payments.mockResolvedValue([payment()]);
   mocks.payment.mockResolvedValue(payment());
   mocks.markPaymentSent.mockResolvedValue({ ...payment(), version: 2, sent_at: '2026-10-18', sent_language: 'zh' });
-  mocks.recordPayment.mockResolvedValue({ ...payment(), version: 2, status: 'Paid', can_copy: false, payment_date: '2026-10-18', received_method: 'cash' });
+  mocks.recordPayment.mockImplementation(async (_id, body) => ({ ...payment(), version: 2, status: 'Paid', can_copy: false, payment_date: body.payment_date, received_method: body.method }));
   mocks.recordReceipt.mockResolvedValue({ ...payment(), version: 3, status: 'Paid', can_copy: false, receipt_reference: 'KMS-123', coupon_status: 'recorded_in_kms' });
   mocks.cancelPayment.mockResolvedValue({ ...payment(), version: 2, status: 'Cancelled', can_copy: false, note: 'Parent postponed the return.' });
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: mocks.copy.mockResolvedValue(undefined) } });
