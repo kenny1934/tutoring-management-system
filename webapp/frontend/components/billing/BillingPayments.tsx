@@ -13,6 +13,7 @@ import { Modal } from '@/components/ui/modal';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { useAuth } from '@/contexts/AuthContext';
 import { billingToday } from '@/lib/billing-clock';
+import { paymentBatchDateValid } from '@/lib/billing-payment-batch';
 import { BillingPaymentStatus, BillingPaymentMessageStatus, billingPaymentStatus } from './BillingPaymentStatus';
 import { BillingChecks } from './BillingChecks';
 import { BillingEnrollmentSessions } from './BillingEnrollmentSessions';
@@ -128,7 +129,6 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
   const receiptReady = !receipt.trim() || ((!couponReceipt || couponSelected) && (!duplicateReceipt || duplicateAcknowledged));
   const changeReceipt = (value: string) => { setReceipt(value); setCouponSelected(false); setCouponUsedOn(''); setDuplicateReceipt(false); setDuplicateAcknowledged(false); };
   const [note, setNote] = useState('');
-  const [received, setReceived] = useState(false);
   useEffect(() => () => operation.current?.abort(), [identity]);
   useEffect(() => {
     // A completed action can remove the form that held keyboard focus.
@@ -190,7 +190,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       if ((kind === 'receipt' || (kind === 'paid' && !replayPaid)) && !receiptReady) return;
       if (kind === 'receipt' && !receipt.trim()) return;
       if (kind === 'cancel' && (!cancelConfirmed || !cancelReason.trim())) return;
-      if (kind === 'paid' && !replayPaid && (!received || !date)) return;
+      if (kind === 'paid' && !replayPaid && !paymentBatchDateValid(date)) return;
       if (kind === 'charges' && !chargesReady) return;
       const content = JSON.stringify([identity, kind, body]);
       if (retry.current?.content !== content) retry.current = { content, token: crypto.randomUUID() };
@@ -209,7 +209,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       if (kind === 'paid') { pendingPaid.current = null; setPaymentRetry(false); }
       if (abort.signal.aborted || current.current !== identity || !active.current) return;
       if (kind === 'receipt' && result.receipt_reference?.trim()) onReceiptSaved?.(result);
-      setCollecting(false); setCancelling(false); setEditingCharges(false); setReceived(false);
+      setCollecting(false); setCancelling(false); setEditingCharges(false);
       setNotice({ text: kind === 'charges' ? (detail.sent_at ? 'Charges updated. Send the revised fee message to the parent.' : 'Charges and fee message updated.') : kind === 'cancel' ? 'The linked enrollments have been cancelled.' : kind === 'receipt' ? 'KMS receipt reference saved.' : kind === 'sent' ? 'Fee message marked sent.' : 'Payment recorded for every linked enrollment.' });
     } catch (failure) {
       if (!abort.signal.aborted && current.current === identity) {
@@ -294,18 +294,17 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
         onClose={() => action ? onActionClose?.() : setMessageOpen(false)} closeLabel="Close fee message"
         error={!detail.saved_message?.[language] ? 'The saved fee message is unavailable for this payment.' : undefined} />
     </div>;
-  const collectionHold = !paymentRetry && detail.batch_action_issue && <div role="status" className="space-y-2 text-sm"><p>{detail.batch_action_issue}</p>{detail.batch_action_issue === 'Open this payment in the Autopay list.' && <Link className="text-accent-ink hover:underline" href={`/admin/autopay${detail.review.period.collection.debit_from ? `?collection_month=${detail.review.period.collection.debit_from.slice(0, 7)}` : ''}`}>Open Autopay list</Link>}</div>;
+  const collectionHold = !paymentRetry && detail.batch_action_issue && <p role="status" className="text-sm text-ink-subtle">{detail.batch_action_issue}</p>;
   const collectionForm = collecting && auth.isAdmin && canWrite && (detail.status === 'Pending Payment' || paymentRetry) && (!detail.batch_action_issue || paymentRetry) && <form aria-label="Record received payment" className={presentation === 'default' ? "space-y-4" : "space-y-4 rounded-lg border border-line bg-wash p-4"} onSubmit={event => { event.preventDefault(); void run('paid'); }}>
       <fieldset disabled={paymentRetry} className="space-y-4">
       {!action && presentation === 'renewal' && <h3 className="font-semibold">Record received payment</h3>}
       <p className="text-sm">${detail.review.period.total_fee?.toLocaleString('en-US')} covers all {plural(detail.review.period.lesson_count, 'session')}.</p>
-      <div className="grid gap-3 sm:grid-cols-2"><Field label="Payment date" id="received-payment-date"><Input id="received-payment-date" type="date" required value={date} max={localToday()} disabled={busy} onChange={event => { setDate(event.target.value); setReceived(false); }} /></Field><Field label="Received by" id="received-payment-method"><Select id="received-payment-method" value={method} disabled={busy} onChange={event => { setMethod(event.target.value as BillingReceiptMethod); setReceived(false); }}>{detail.review.period.collection.method === 'autopay' ? <option value="autopay">Autopay</option> : <><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option></>}</Select></Field></div>
+      <div className="grid gap-3 sm:grid-cols-2"><Field label="Payment date" id="received-payment-date"><Input id="received-payment-date" type="date" required value={date} max={localToday()} disabled={busy} onChange={event => setDate(event.target.value)} /></Field><Field label="Received by" id="received-payment-method"><Select id="received-payment-method" value={method} disabled={busy} onChange={event => setMethod(event.target.value as BillingReceiptMethod)}>{detail.review.period.collection.method === 'autopay' ? <option value="autopay">Autopay</option> : <><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option></>}</Select></Field></div>
       <Field label="KMS receipt reference (optional)" id="payment-receipt"><Input id="payment-receipt" value={receipt} maxLength={100} disabled={busy} onChange={event => changeReceipt(event.target.value)} /></Field>
       <p className="text-xs text-ink-subtle">Enter a reference only after the receipt has been issued in KMS.</p>
       <Field label="Payment note (optional)" id="payment-note"><Textarea id="payment-note" value={note} maxLength={5000} disabled={busy} onChange={event => setNote(event.target.value)} /></Field>
       {receipt.trim() && couponReceipt && <ReceiptCouponCheck selected={couponSelected} onSelect={setCouponSelected} usedOn={couponUsedOn} onDate={setCouponUsedOn} busy={busy} />}{duplicateReceipt && <DuplicateReceiptCheck checked={duplicateAcknowledged} onChange={setDuplicateAcknowledged} busy={busy} />}
-      <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={received} disabled={busy} onChange={event => setReceived(event.target.checked)} />The full payment has been received.</label>
-      <div className="flex flex-wrap justify-end gap-2"><Button disabled={busy} onClick={() => action ? onActionClose?.() : setCollecting(false)}>Cancel</Button><Button type="submit" icon={Check} variant="primary" loading={busy} disabled={!safe || !received || !date || !receiptReady}>Confirm payment</Button></div>
+      <div className="flex flex-wrap justify-end gap-2"><Button disabled={busy} onClick={() => action ? onActionClose?.() : setCollecting(false)}>Cancel</Button><Button type="submit" icon={Check} variant="primary" loading={busy} disabled={!safe || !paymentBatchDateValid(date) || !receiptReady}>Confirm payment</Button></div>
       </fieldset>
       {paymentRetry && <div className="space-y-2"><p className="text-sm">The payment result is unconfirmed. Retry the original payment before changing its details.</p><Button type="button" disabled={busy} onClick={() => { void run('paid'); }}>Retry payment</Button></div>}
     </form>;

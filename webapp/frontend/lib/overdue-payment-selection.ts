@@ -2,9 +2,9 @@ import type { OverdueEnrollment } from '@/types';
 import type { PaymentBatchTarget } from './billing-payment-batch';
 
 /** Historical payments keep their original Summer/date/discount workflow. */
-export function overduePaymentFamily(row: OverdueEnrollment): 'combined' | 'autopay' | 'legacy' | null {
+export function overduePaymentFamily(row: OverdueEnrollment): 'combined' | 'legacy' | null {
   if (row.billing_supplement_amount) return null;
-  if (row.billing_payment_id) return row.billing_payment_method === 'manual' ? 'combined' : row.billing_payment_method === 'autopay' ? 'autopay' : null;
+  if (row.billing_payment_id) return row.billing_payment_method === 'manual' || row.billing_payment_method === 'autopay' ? 'combined' : null;
   return row.billing_managed ? null : 'legacy';
 }
 

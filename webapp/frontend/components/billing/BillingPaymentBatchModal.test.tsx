@@ -37,13 +37,13 @@ async function ready() {
   await waitFor(() => expect(screen.getByRole('dialog')).toBeVisible());
 }
 function row(id: number) { return screen.getByRole('article', { name: `Payment for Synthetic Student ${id}` }); }
-function acknowledge(action: PaymentBatchAction = 'paid') { fireEvent.click(screen.getByRole('checkbox', { name: action === 'paid' ? 'The full amounts shown have been received.' : 'The selected fee messages have been sent.' })); }
-function confirm(action: PaymentBatchAction = 'paid') { fireEvent.click(screen.getByRole('button', { name: action === 'paid' ? 'Confirm payments' : 'Mark sent' })); }
+function acknowledge(action: PaymentBatchAction = 'paid') { if (action === 'sent') fireEvent.click(screen.getByRole('checkbox', { name: 'The selected fee messages have been sent.' })); }
+function confirm(action: PaymentBatchAction = 'paid') { fireEvent.click(screen.getByRole('button', { name: action === 'paid' ? /^Confirm payments?$/ : 'Mark sent' })); }
 function sharedDate() { return screen.getByLabelText('Payment date', { selector: '#batch-payment-date' }); }
-function sharedMethod() { return screen.getByLabelText('Received by', { selector: '#batch-payment-method' }); }
+function sharedMethod() { return within(row(10)).getByLabelText('Manual payment received by'); }
 function sharedLanguage() { return screen.getByLabelText('Message language', { selector: '#batch-message-language' }); }
 function selectStudent(id: number) { fireEvent.click(within(row(id)).getByRole('checkbox', { name: `Select Synthetic Student ${id}` })); }
-function openIndividualPayment(id: number) { fireEvent.click(within(row(id)).getByText(/^(Cash|Bank transfer) ·/)); }
+function openIndividualPayment() { const button = screen.queryByRole('button', { name: 'Use individual dates' }); if (button) fireEvent.click(button); }
 
 beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
@@ -51,7 +51,7 @@ beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.auth.mockReturnValue({ user: { id: 1 }, isAdmin: true, effectiveRole: 'Admin', isReadOnly: false });
   mocks.payment.mockImplementation(async (id: string) => payment(studentId(id)));
-  mocks.recordManualPayment.mockImplementation(async (id: string, body: { payment_date: string; method: 'cash' | 'bank_transfer' }) => ({ ...payment(studentId(id)), version: 3, status: 'Paid', payment_date: body.payment_date, received_method: body.method }));
+  mocks.recordManualPayment.mockImplementation(async (id: string, body: { payment_date: string; method: 'bank_transfer' | 'cash' }) => ({ ...payment(studentId(id)), version: 3, status: 'Paid', payment_date: body.payment_date, received_method: body.method }));
   mocks.markPaymentSent.mockImplementation(async (id: string, body: { language: 'zh' | 'en' }) => ({ ...payment(studentId(id)), version: 3, sent_at: '2026-10-22T01:00:00', sent_language: body.language }));
   mocks.invalidate.mockResolvedValue(undefined);
 });
@@ -68,110 +68,38 @@ describe('combined-payment batch review', () => {
     expect(mocks.recordManualPayment).not.toHaveBeenCalled(); expect(mocks.markPaymentSent).not.toHaveBeenCalled(); expect(mocks.clipboard).not.toHaveBeenCalled();
   });
 
-  it('requires explicit receipt acknowledgement and resets it after selection or individual input changes', async () => {
+  it('confirms directly without receipt acknowledgement and validates dates', async () => {
     show(); await ready();
-    const submit = screen.getByRole('button', { name: 'Confirm payments' }); expect(submit).toBeDisabled();
-    acknowledge(); expect(submit).toBeEnabled();
-    fireEvent.click(within(row(10)).getByRole('checkbox', { name: 'Select Synthetic Student 10' })); expect(submit).toBeDisabled();
-    acknowledge(); expect(submit).toBeEnabled();
-    fireEvent.click(within(row(2)).getByText(/^Cash ·/));
-    fireEvent.change(within(row(2)).getByLabelText('Received by'), { target: { value: 'bank_transfer' } });
-    expect(submit).toBeDisabled(); expect(mocks.recordManualPayment).not.toHaveBeenCalled();
-  });
-
-  it('changes selected payments immediately and reflects preserved unselected values when reselected', async () => {
-    show(); await ready();
-    expect(screen.queryByRole('button', { name: 'Apply to selected' })).not.toBeInTheDocument();
-    openIndividualPayment(2);
-    fireEvent.change(within(row(2)).getByLabelText('Payment date'), { target: { value: '2026-10-19' } });
-    selectStudent(2);
+    const submit = screen.getByRole('button', { name: /^Confirm payments?$/ });
+    expect(submit).toBeEnabled();
+    expect(sharedMethod()).toHaveValue('bank_transfer');
+    expect(Array.from((sharedMethod() as HTMLSelectElement).options).map(option => option.text)).toEqual(['Bank transfer', 'Cash']);
+    expect(screen.queryByRole('checkbox', { name: /full amounts/ })).not.toBeInTheDocument();
+    fireEvent.change(sharedDate(), { target: { value: '' } });
+    expect(submit).toBeDisabled();
     fireEvent.change(sharedDate(), { target: { value: '2026-10-20' } });
-    acknowledge();
-    fireEvent.change(sharedMethod(), { target: { value: 'bank_transfer' } });
-    expect(screen.getByRole('button', { name: 'Confirm payments' })).toBeDisabled();
-    expect(within(row(2)).getByLabelText('Payment date')).toHaveValue('2026-10-19'); expect(within(row(2)).getByLabelText('Received by')).toHaveValue('cash');
-    expect(within(row(10)).getByText(/^Bank transfer ·/)).toBeVisible();
-    selectStudent(2);
-    expect(sharedMethod()).toHaveDisplayValue('Mixed');
-    expect(sharedDate()).toHaveValue('');
-    expect(screen.getByText('Dates vary')).toBeVisible();
-    acknowledge(); confirm();
-    await waitFor(() => expect(screen.getByText('2 completed')).toBeVisible());
-    expect(mocks.recordManualPayment).toHaveBeenNthCalledWith(1, 'payment-2', expect.objectContaining({ amount: 2900, method: 'cash', payment_date: '2026-10-19' }), expect.any(AbortSignal));
-    expect(mocks.recordManualPayment).toHaveBeenNthCalledWith(2, 'payment-10', expect.objectContaining({ amount: 2900, method: 'bank_transfer', payment_date: '2026-10-20' }), expect.any(AbortSignal));
-    expect(mocks.changed).toHaveBeenCalledOnce(); expect(mocks.invalidate).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('checkbox', { name: /^Select Synthetic/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Confirm payments' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: /^Close$/ }));
-    expect(mocks.close).toHaveBeenCalledWith(['payment-2', 'payment-10']);
-  });
-
-  it('records the changed shared method without an extra apply step and preserves individual dates', async () => {
-    show(); await ready();
-    const originalDate = (sharedDate() as HTMLInputElement).value;
-    openIndividualPayment(2);
-    fireEvent.change(within(row(2)).getByLabelText('Payment date'), { target: { value: '2026-10-19' } });
-    acknowledge();
-    fireEvent.change(sharedMethod(), { target: { value: 'bank_transfer' } });
-    expect(sharedMethod()).toHaveDisplayValue('Bank transfer');
-    expect(within(row(2)).getByLabelText('Payment date')).toHaveValue('2026-10-19');
-    expect(within(row(2)).getByLabelText('Received by')).toHaveValue('bank_transfer');
-    expect(within(row(10)).getByText(/^Bank transfer ·/)).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Confirm payments' })).toBeDisabled();
-    acknowledge(); confirm();
-    await waitFor(() => expect(screen.getByText('2 completed')).toBeVisible());
-    expect(mocks.recordManualPayment).toHaveBeenNthCalledWith(1, 'payment-2', expect.objectContaining({ method: 'bank_transfer', payment_date: '2026-10-19' }), expect.any(AbortSignal));
-    expect(mocks.recordManualPayment).toHaveBeenNthCalledWith(2, 'payment-10', expect.objectContaining({ method: 'bank_transfer', payment_date: originalDate }), expect.any(AbortSignal));
-  });
-
-  it('updates only the shared date while preserving mixed individual methods', async () => {
-    show(); await ready();
-    openIndividualPayment(2);
-    fireEvent.change(within(row(2)).getByLabelText('Received by'), { target: { value: 'bank_transfer' } });
-    expect(sharedMethod()).toHaveDisplayValue('Mixed');
-    acknowledge();
-    fireEvent.change(sharedDate(), { target: { value: '2026-10-20' } });
-    expect(sharedDate()).toHaveValue('2026-10-20');
-    expect(sharedMethod()).toHaveDisplayValue('Mixed');
-    expect(screen.queryByText('Dates vary')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Confirm payments' })).toBeDisabled();
-    acknowledge(); confirm();
-    await waitFor(() => expect(screen.getByText('2 completed')).toBeVisible());
-    expect(mocks.recordManualPayment).toHaveBeenNthCalledWith(1, 'payment-2', expect.objectContaining({ method: 'bank_transfer', payment_date: '2026-10-20' }), expect.any(AbortSignal));
-    expect(mocks.recordManualPayment).toHaveBeenNthCalledWith(2, 'payment-10', expect.objectContaining({ method: 'cash', payment_date: '2026-10-20' }), expect.any(AbortSignal));
-  });
-
-  it('derives shared fields from selected students and disables editing when none are selected', async () => {
-    show(); await ready();
-    const originalDate = (sharedDate() as HTMLInputElement).value;
-    openIndividualPayment(2);
-    fireEvent.change(within(row(2)).getByLabelText('Received by'), { target: { value: 'bank_transfer' } });
-    fireEvent.change(within(row(2)).getByLabelText('Payment date'), { target: { value: '2026-10-19' } });
-    expect(sharedMethod()).toHaveDisplayValue('Mixed');
-    expect(screen.getByText('Dates vary')).toBeVisible();
-    selectStudent(2);
-    expect(sharedMethod()).toHaveDisplayValue('Cash');
-    expect(sharedDate()).toHaveValue(originalDate);
-    expect(screen.queryByText('Dates vary')).not.toBeInTheDocument();
-    selectStudent(10);
-    expect(sharedMethod()).toBeDisabled(); expect(sharedDate()).toBeDisabled();
-    expect(screen.queryByRole('checkbox', { name: 'The full amounts shown have been received.' })).not.toBeInTheDocument();
-    selectStudent(2);
-    expect(sharedMethod()).toHaveDisplayValue('Bank transfer');
-    expect(sharedDate()).toHaveValue('2026-10-19');
-    expect(screen.getByRole('button', { name: 'Confirm payments' })).toBeDisabled();
+    expect(submit).toBeEnabled();
     expect(mocks.recordManualPayment).not.toHaveBeenCalled();
   });
 
+
+
+
+
+
+
+
+
   it('holds confirmation for an empty common date without describing matching dates as mixed', async () => {
-    show(); await ready(); acknowledge();
+    show(); await ready();
     fireEvent.change(sharedDate(), { target: { value: '' } });
     expect(sharedDate()).toHaveValue('');
     expect(screen.queryByText('Dates vary')).not.toBeInTheDocument();
+    openIndividualPayment();
     for (const id of [2, 10]) expect(within(row(id)).getByLabelText('Payment date')).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Confirm payments' })).toBeDisabled();
-    acknowledge();
-    expect(screen.getByRole('button', { name: 'Confirm payments' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Confirm payments?$/ })).toBeDisabled();
+
+    expect(screen.getByRole('button', { name: /^Confirm payments?$/ })).toBeDisabled();
     expect(mocks.recordManualPayment).not.toHaveBeenCalled();
   });
 
@@ -226,43 +154,28 @@ describe('combined-payment batch review', () => {
     expect(within(row(3)).getByText('Payment is already in a bank file.')).toBeVisible();
     expect(within(row(2)).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(within(row(3)).queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(screen.getByText('2 to check')).toBeVisible();
-    fireEvent.change(sharedMethod(), { target: { value: 'bank_transfer' } });
-    acknowledge(); confirm();
+    expect(screen.queryByText('2 to check')).not.toBeInTheDocument();
+    fireEvent.change(sharedMethod(), { target: { value: 'cash' } });
+     confirm();
     await waitFor(() => expect(screen.getByText('1 completed')).toBeVisible());
     expect(mocks.recordManualPayment).toHaveBeenCalledOnce(); expect(mocks.recordManualPayment.mock.calls[0][0]).toBe('payment-10');
-    expect(mocks.recordManualPayment.mock.calls[0][1]).toEqual(expect.objectContaining({ method: 'bank_transfer' }));
+    expect(mocks.recordManualPayment.mock.calls[0][1]).toEqual(expect.objectContaining({ method: 'cash' }));
   });
 
-  it('stops a changed latest payment and retains separate successful results for the other student', async () => {
-    show(); await ready();
-    mocks.payment.mockImplementation(async (id: string) => { const value = payment(studentId(id)); if (id === 'payment-2') value.version = 3; return value; });
-    acknowledge(); confirm();
-    await waitFor(() => expect(screen.getByText('1 completed')).toBeVisible());
-    expect(within(row(2)).getByRole('alert')).toHaveTextContent('This payment changed. Check it again.');
-    expect(within(row(10)).getByRole('status')).toHaveTextContent('Payment recorded');
-    expect(mocks.recordManualPayment).toHaveBeenCalledOnce();
-    expect(screen.getByText('1 to check')).toBeVisible();
-    fireEvent.click(within(row(2)).getByRole('button', { name: 'Recheck' }));
-    await waitFor(() => expect(within(row(2)).getByRole('checkbox', { name: 'Select Synthetic Student 2' })).toBeChecked());
-    acknowledge(); confirm();
-    await waitFor(() => expect(screen.getByText('2 completed')).toBeVisible());
-    expect(mocks.recordManualPayment).toHaveBeenCalledTimes(2);
-    expect(mocks.recordManualPayment.mock.calls.map(call => call[0])).toEqual(['payment-10', 'payment-2']);
-  });
+
 
   it('keeps successful students complete while an uncertain request retries its exact original body', async () => {
-    mocks.recordManualPayment.mockImplementation(async (id: string, body: { payment_date: string; method: 'cash' | 'bank_transfer' }) => {
+    mocks.recordManualPayment.mockImplementation(async (id: string, body: { payment_date: string; method: 'bank_transfer' | 'cash' }) => {
       if (id === 'payment-2' && mocks.recordManualPayment.mock.calls.filter(call => call[0] === id).length === 1) throw new TypeError('Response lost.');
       return { ...payment(studentId(id)), version: 3, status: 'Paid', payment_date: body.payment_date, received_method: body.method };
     });
-    show(); await ready(); acknowledge(); confirm();
+    show(); await ready();  confirm();
     await waitFor(() => expect(screen.getByText('1 completed')).toBeVisible());
     const request = mocks.recordManualPayment.mock.calls[0][1];
     expect(within(row(2)).getByRole('alert')).toHaveTextContent('Response lost.');
     expect(within(row(2)).queryByLabelText('Payment date')).not.toBeInTheDocument();
     expect(within(row(2)).queryByRole('button', { name: 'Recheck' })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Received by'), { target: { value: 'bank_transfer' } });
+
     fireEvent.click(within(row(2)).getByRole('button', { name: 'Retry action' }));
     await waitFor(() => expect(screen.getByText('2 completed')).toBeVisible());
     expect(mocks.recordManualPayment.mock.calls.map(call => call[0])).toEqual(['payment-2', 'payment-10', 'payment-2']);
@@ -271,36 +184,7 @@ describe('combined-payment batch review', () => {
     expect(within(row(10)).queryByRole('button', { name: 'Retry action' })).not.toBeInTheDocument();
   });
 
-  it('keeps an uncertain cash request frozen when another ready payment changes to bank transfer', async () => {
-    mocks.recordManualPayment.mockImplementation(async (id: string, body: { payment_date: string; method: 'cash' | 'bank_transfer' }) => {
-      if (id === 'payment-2' && mocks.recordManualPayment.mock.calls.filter(call => call[0] === id).length === 1) throw new TypeError('Response lost.');
-      return { ...payment(studentId(id)), version: 4, status: 'Paid', payment_date: body.payment_date, received_method: body.method };
-    });
-    show('paid', [target(2), target(3), target(10)]); await ready();
-    mocks.payment.mockImplementation(async (id: string) => { const value = payment(studentId(id)); if (id === 'payment-3') value.version = 3; return value; });
-    acknowledge(); confirm();
-    await waitFor(() => expect(screen.getByText('1 completed')).toBeVisible());
-    const originalRequest = mocks.recordManualPayment.mock.calls[0][1];
-    expect(originalRequest).toEqual(expect.objectContaining({ method: 'cash' }));
-    expect(within(row(2)).getByRole('button', { name: 'Retry action' })).toBeVisible();
-    fireEvent.click(within(row(3)).getByRole('button', { name: 'Recheck' }));
-    await waitFor(() => expect(within(row(3)).getByRole('checkbox', { name: 'Select Synthetic Student 3' })).toBeChecked());
-    fireEvent.change(sharedMethod(), { target: { value: 'bank_transfer' } });
-    fireEvent.change(sharedDate(), { target: { value: '2026-10-20' } });
-    expect(within(row(3)).getByText(/^Bank transfer ·/)).toBeVisible();
-    expect(within(row(2)).queryByLabelText('Received by')).not.toBeInTheDocument();
-    expect(within(row(10)).queryByLabelText('Received by')).not.toBeInTheDocument();
-    fireEvent.click(within(row(2)).getByRole('button', { name: 'Retry action' }));
-    await waitFor(() => expect(screen.getByText('2 completed')).toBeVisible());
-    expect(mocks.recordManualPayment.mock.calls[2][0]).toBe('payment-2');
-    expect(mocks.recordManualPayment.mock.calls[2][1]).toBe(originalRequest);
-    expect(sharedMethod()).toHaveDisplayValue('Bank transfer');
-    expect(sharedDate()).toHaveValue('2026-10-20');
-    acknowledge(); confirm();
-    await waitFor(() => expect(screen.getByText('3 completed')).toBeVisible());
-    expect(mocks.recordManualPayment.mock.calls.map(call => call[0])).toEqual(['payment-2', 'payment-10', 'payment-2', 'payment-3']);
-    expect(mocks.recordManualPayment.mock.calls[3][1]).toEqual(expect.objectContaining({ method: 'bank_transfer', payment_date: '2026-10-20' }));
-  });
+
 
   it('shows a missing language as a review issue and never marks that message sent', async () => {
     mocks.payment.mockImplementation(async (id: string) => { const value = payment(studentId(id)); value.review.message.en = null; return value; });
@@ -314,11 +198,11 @@ describe('combined-payment batch review', () => {
 
   it.each(['read-only role', 'another administrator', 'writes disabled'] as const)('aborts a held write and stops remaining students on %s change', async change => {
     const held = deferred<BillingPaymentDetail>(); mocks.recordManualPayment.mockReturnValue(held.promise);
-    const view = show(); await ready(); acknowledge(); confirm();
+    const view = show(); await ready();  confirm();
     await waitFor(() => expect(mocks.recordManualPayment).toHaveBeenCalledOnce());
     const signal = mocks.recordManualPayment.mock.calls[0][2] as AbortSignal;
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
-    expect(screen.getAllByText('Open payment').every(element => element.tagName === 'SPAN')).toBe(true);
+    expect(screen.queryByText('Open payment')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Close$/ })).toBeDisabled();
     fireEvent.keyDown(document, { key: 'Escape' }); expect(mocks.close).not.toHaveBeenCalled();
     const nextProps = { ...view.props };
@@ -344,8 +228,8 @@ describe('combined-payment batch review', () => {
   it('keeps disabled activation and read-only access from confirming payments', async () => {
     const view = show('paid', [target(2)], false); await ready();
     expect(screen.getByText('Payment recording is not enabled yet.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Confirm payments' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: 'The full amounts shown have been received.' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Confirm payments?$/ })).toBeDisabled();
+    expect(screen.queryByRole('checkbox', { name: 'The full amounts shown have been received.' })).not.toBeInTheDocument();
     mocks.auth.mockReturnValue({ user: { id: 1 }, isAdmin: false, effectiveRole: 'Tutor', isReadOnly: true });
     view.rerender(<BillingPaymentBatchModal {...view.props} />);
     await waitFor(() => expect(screen.getByText('Read-only access.')).toBeVisible());
@@ -357,30 +241,105 @@ describe('combined-payment batch review', () => {
     const ref = { current: trigger } as RefObject<HTMLButtonElement>;
     const props = { targets: [target(2)], action: 'paid' as const, writesAvailable: true, trigger: ref, onClose: mocks.close, onChanged: mocks.changed };
     const view = render(<BillingPaymentBatchModal {...props} />, { wrapper: Wrapper }); await ready();
-    expect(screen.getByRole('dialog', { name: 'Record payments' })).toBeVisible();
-    acknowledge(); confirm();
+    expect(screen.getByRole('dialog', { name: /^Record payments?$/ })).toBeVisible();
+     confirm();
     const result = await screen.findByRole('heading', { name: /1 payment.*1 completed/ }); await waitFor(() => expect(result).toHaveFocus());
     view.unmount(); expect(trigger).toHaveFocus(); trigger.remove();
   });
 });
 
 
-it('reviews autopay with a fixed received method, editable date and explicit acknowledgement', async () => {
+it('reviews autopay with a fixed received method, editable date and direct confirmation', async () => {
   function autopay(id: string) { const value = payment(studentId(id)); value.review.period.collection.method = 'autopay'; return value; }
   mocks.payment.mockImplementation(async (id: string) => autopay(id));
   mocks.recordPayment.mockImplementation(async (id: string, body) => ({ ...autopay(id), version: 3, status: 'Paid', payment_date: body.payment_date, received_method: body.method }));
   show(); await ready();
-  expect(sharedMethod()).toHaveValue('autopay'); expect(sharedMethod()).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Confirm payments' })).toBeDisabled();
-  fireEvent.click(within(row(2)).getByText(/^Autopay ·/));
-  expect(within(row(2)).getByLabelText('Received by')).toHaveValue('autopay');
-  expect(within(row(2)).getByLabelText('Received by')).toBeDisabled();
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^Confirm payments?$/ })).toBeEnabled();
+  expect(within(row(2)).getByText('Autopay')).toBeVisible();
   fireEvent.change(sharedDate(), { target: { value: '2026-10-20' } });
-  acknowledge(); confirm();
+   confirm();
   await waitFor(() => expect(screen.getByText('2 completed')).toBeVisible());
   expect(mocks.recordPayment).toHaveBeenCalledTimes(2);
   expect(mocks.recordPayment).toHaveBeenNthCalledWith(1, 'payment-2', expect.objectContaining({ method: 'autopay', payment_date: '2026-10-20', amount: 2900 }), expect.any(AbortSignal));
   expect(mocks.recordManualPayment).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: /^Close$/ }));
   expect(mocks.close).toHaveBeenCalledWith(['payment-2', 'payment-10']);
+});
+
+it('records mixed manual and autopay selections with shared dates and a manual-only method control',async()=>{
+ const getPayment=(id:string)=>{const value=payment(studentId(id));if(id==='payment-2')value.review.period.collection.method='autopay';return value;};
+ mocks.payment.mockImplementation(async(id:string)=>getPayment(id));
+ mocks.recordPayment.mockImplementation(async(id:string,body)=>({...getPayment(id),version:3,status:'Paid',payment_date:body.payment_date,received_method:body.method}));
+ show();await ready();
+ const manualMethod=within(row(10)).getByLabelText('Manual payment received by');
+ expect(manualMethod).toHaveValue('bank_transfer');expect(manualMethod).toBeEnabled();
+ expect(screen.queryByRole('option',{name:'Mixed'})).not.toBeInTheDocument();
+ expect(screen.queryByRole('checkbox',{name:/full amounts/})).not.toBeInTheDocument();
+ expect(within(row(2)).queryByRole('combobox')).not.toBeInTheDocument();
+ fireEvent.change(manualMethod,{target:{value:'cash'}});
+ fireEvent.change(sharedDate(),{target:{value:'2026-10-20'}});
+ expect(within(row(2)).getByText('Autopay')).toBeVisible();
+ confirm();await waitFor(()=>expect(screen.getByText('2 completed')).toBeVisible());
+ expect(mocks.recordPayment).toHaveBeenCalledExactlyOnceWith('payment-2',expect.objectContaining({method:'autopay',payment_date:'2026-10-20'}),expect.any(AbortSignal));
+ expect(mocks.recordManualPayment).toHaveBeenCalledExactlyOnceWith('payment-10',expect.objectContaining({method:'cash',payment_date:'2026-10-20'}),expect.any(AbortSignal));
+});
+
+
+it('preserves separate manual methods and dates when updating selected payment dates', async () => {
+ show('paid', [target(2), target(3), target(10)]); await ready();
+ expect(screen.queryByRole('link', { name: 'Open payment' })).not.toBeInTheDocument();
+ expect(screen.queryByRole('button', { name: 'Recheck' })).not.toBeInTheDocument();
+ expect(within(row(2)).queryByLabelText('Payment date')).not.toBeInTheDocument();
+ openIndividualPayment();
+ fireEvent.change(within(row(2)).getByLabelText('Payment date'), {target:{value:'2026-10-19'}});
+ fireEvent.change(within(row(2)).getByLabelText('Manual payment received by'), {target:{value:'cash'}});
+ selectStudent(2);
+ fireEvent.change(sharedDate(), {target:{value:'2026-10-20'}});
+ selectStudent(2);
+ expect(screen.getByText('Dates vary')).toBeVisible();
+ expect(within(row(2)).getByLabelText('Payment date')).toHaveValue('2026-10-19');
+ confirm(); await waitFor(()=>expect(screen.getByText('3 completed')).toBeVisible());
+ expect(mocks.recordManualPayment).toHaveBeenNthCalledWith(1,'payment-2',expect.objectContaining({method:'cash',payment_date:'2026-10-19'}),expect.any(AbortSignal));
+ expect(mocks.recordManualPayment).toHaveBeenNthCalledWith(2,'payment-3',expect.objectContaining({method:'bank_transfer',payment_date:'2026-10-20'}),expect.any(AbortSignal));
+});
+
+it('holds changed records without recheck controls while completing unchanged payments', async () => {
+ show(); await ready();
+ mocks.payment.mockImplementation(async (id: string) => {const value=payment(studentId(id));if(id==='payment-2')value.version=3;return value;});
+ confirm();await waitFor(()=>expect(screen.getByText('1 completed')).toBeVisible());
+ expect(within(row(2)).getByRole('alert')).toHaveTextContent('This payment changed. Check it again.');
+ expect(screen.queryByRole('button',{name:'Recheck'})).not.toBeInTheDocument();
+ expect(mocks.recordManualPayment).toHaveBeenCalledOnce();
+});
+
+
+it('keeps an uncertain payment frozen while another manual entry changes method', async () => {
+ mocks.recordManualPayment.mockImplementation(async (id: string, body) => {
+  if(id === 'payment-2' && mocks.recordManualPayment.mock.calls.filter(call=>call[0]===id).length===1) throw new TypeError('Response lost.');
+  return {...payment(studentId(id)),version:3,status:'Paid',payment_date:body.payment_date,received_method:body.method};
+ });
+ show();await ready();selectStudent(10);confirm();
+ await within(row(2)).findByRole('button',{name:'Retry action'});
+ const original=mocks.recordManualPayment.mock.calls[0][1];
+ fireEvent.change(within(row(10)).getByLabelText('Manual payment received by'),{target:{value:'cash'}});
+ selectStudent(10);fireEvent.change(sharedDate(),{target:{value:'2026-10-20'}});
+ fireEvent.click(within(row(2)).getByRole('button',{name:'Retry action'}));
+ await waitFor(()=>expect(screen.getByText('1 completed')).toBeVisible());
+ expect(mocks.recordManualPayment.mock.calls[1][1]).toBe(original);
+ confirm();await waitFor(()=>expect(screen.getByText('2 completed')).toBeVisible());
+ expect(mocks.recordManualPayment.mock.calls[2][1]).toEqual(expect.objectContaining({method:'cash',payment_date:'2026-10-20'}));
+});
+
+
+it('shows a plain date field without batch controls when confirming one payment', async () => {
+ show('paid', [target(2)]); await ready();
+ expect(screen.queryByText('Selected payments')).not.toBeInTheDocument();
+ expect(screen.queryByRole('button', {name:'Use individual dates'})).not.toBeInTheDocument();
+ expect(sharedDate()).toBeEnabled();
+ fireEvent.change(sharedDate(), {target:{value:'2026-10-20'}});
+ fireEvent.change(within(row(2)).getByLabelText('Manual payment received by'), {target:{value:'cash'}});
+ expect(screen.getByRole('button',{name:'Confirm payment',exact:true})).toBeEnabled();
+ confirm(); await screen.findByText('1 completed');
+ expect(mocks.recordManualPayment).toHaveBeenCalledExactlyOnceWith('payment-2',expect.objectContaining({payment_date:'2026-10-20',method:'cash'}),expect.any(AbortSignal));
 });

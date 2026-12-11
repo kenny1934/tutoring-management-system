@@ -5,16 +5,27 @@ const changelogData = [
     "date": "2026-12-11",
     "sections": [
       {
+        "title": "Improvements",
+        "items": [
+          {
+            "description": "**Payment batches**: Select manual and autopay students together in Overdue payments and Renewals, with a separate Bank transfer or Cash choice for each manual payment and optional individual payment dates."
+          },
+          {
+            "description": "**Payment confirmation**: Confirm payments directly from Overdue payments, with Bank transfer listed first, fewer confirmation steps and no unnecessary navigation or review controls."
+          },
+          {
+            "description": "**Overdue payments layout**: Give payment details more balanced column widths and match floating batch toolbars to the light and dark themes."
+          }
+        ]
+      },
+      {
         "title": "Bug Fixes",
         "items": [
           {
-            "description": "**Autopay payments**: Record autopay payments in batches from Overdue payments and Renewals, with manual payments kept in separate batches."
+            "description": "**Autopay status**: Stop showing collection warnings for payments that have already been recorded, while keeping unpaid bank-file payments protected from duplicate recording."
           },
           {
-            "description": "**Bank collections**: Show why payments included in a bank run need to be recorded through bank results, with a link to the relevant Autopay list."
-          },
-          {
-            "description": "**Payment retries**: Retry an interrupted payment with its original details, and confirm receipt again after editing supplementary payment details."
+            "description": "**Payment retries**: Retry an interrupted payment with its original details, including supplementary payments."
           }
         ]
       }

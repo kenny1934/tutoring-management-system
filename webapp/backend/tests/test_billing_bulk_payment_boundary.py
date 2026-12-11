@@ -394,3 +394,16 @@ def test_reviewed_autopay_recording_and_bank_claim_boundary(autopay_env, monkeyp
         assert response.json()['status'] == 'Paid'
         assert client.post(f'/api/billing/payments/{stored.id}/reviewed-paid', json=body).json() == response.json()
         assert db.query(BillingOperation).filter_by(payment_id=stored.id, kind='paid').count() == 1
+
+
+def test_paid_bank_claim_has_no_collection_warning(workflow_env, monkeypatch):
+    client, db, _ = workflow_env
+    _, _, payment = confirmed(client)
+    result = client.post(manual_url(payment), json=pay_payload(payment))
+    assert result.status_code == 200, result.text
+    monkeypatch.setenv('BILLING_AUTOPAY_RUN_STORAGE_ENABLED', 'true')
+    saved_claim(db, payment['id'])
+    read = client.get(f"/api/billing/payments/{payment['id']}")
+    assert read.status_code == 200, read.text
+    assert read.json()['status'] == 'Paid'
+    assert read.json()['batch_action_issue'] is None

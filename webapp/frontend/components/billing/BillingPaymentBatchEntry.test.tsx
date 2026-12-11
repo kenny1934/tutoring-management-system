@@ -192,18 +192,15 @@ describe('combined-payment batch entry in renewals', () => {
 });
 
 
-it('keeps manual and autopay Paid batches separate and preserves the selected collection method', async () => {
+it('selects manual and autopay together and retains each collection method', async () => {
  const manual=row(4,{stage:'awaiting_payment'});
  const autopay=row(5,{stage:'awaiting_payment',collection:{...manual.collection!,method:'autopay'}});
  mocks.queue.mockResolvedValue(response([manual,autopay]));show('awaiting_payment');
  fireEvent.click(await screen.findByRole('checkbox',{name:'Select Student 5'}));
- expect(screen.queryByRole('checkbox',{name:'Select Student 4'})).not.toBeInTheDocument();
- fireEvent.click(screen.getByRole('button',{name:'Record payments'}));
- expect(mocks.batch.mock.lastCall![0].targets).toEqual([expect.objectContaining({paymentId:'payment-5',collectionMethod:'autopay'})]);
- fireEvent.click(screen.getByRole('button',{name:'Complete first payment'}));
- await waitFor(()=>expect(screen.getByRole('checkbox',{name:'Select Student 4'})).toBeEnabled());
  fireEvent.click(screen.getByRole('checkbox',{name:'Select Student 4'}));
- expect(screen.queryByRole('checkbox',{name:'Select Student 5'})).not.toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Record payments'}));
- expect(mocks.batch.mock.lastCall![0].targets).toEqual([expect.objectContaining({paymentId:'payment-4',collectionMethod:'manual'})]);
+ expect(mocks.batch.mock.lastCall![0].targets).toEqual([expect.objectContaining({paymentId:'payment-5',collectionMethod:'autopay'}),expect.objectContaining({paymentId:'payment-4',collectionMethod:'manual'})]);
+ fireEvent.click(screen.getByRole('button',{name:'Complete first payment'}));
+ await waitFor(()=>expect(screen.getByRole('checkbox',{name:'Select Student 4'})).toBeChecked());
+ expect(screen.getByRole('checkbox',{name:'Select Student 5'})).not.toBeChecked();
 });

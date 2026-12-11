@@ -22,8 +22,7 @@ it('requires receipt of the exact supplementary amount before recording it', asy
   render(<BillingSupplementaryPayments detail={detail()} canWrite onUpdate={onUpdate} />);
   expect(screen.getByText(/Partially paid/)).toHaveTextContent('800');
   const record = screen.getByRole('button', { name: 'Record payment' });
-  expect(record).toBeDisabled();
-  fireEvent.click(screen.getByRole('checkbox'));
+  expect(record).toBeEnabled();
   fireEvent.click(record);
   await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(updated, true));
   expect(mocks.collect).toHaveBeenCalledWith('payment', expect.objectContaining({ amount: 800, enrollment_id: 20, supplement_id: 'extra', expected_version: 4, payment_date: '2026-11-25' }));
@@ -31,7 +30,6 @@ it('requires receipt of the exact supplementary amount before recording it', asy
 it('reuses the operation key after an interrupted collection', async () => {
   mocks.collect.mockRejectedValueOnce(new Error('Connection interrupted')).mockResolvedValueOnce(paid({payment_date:'2026-11-25',method:'bank_transfer'}));
   render(<BillingSupplementaryPayments detail={detail()} canWrite onUpdate={vi.fn()} />);
-  fireEvent.click(screen.getByRole('checkbox'));
   fireEvent.click(screen.getByRole('button', { name: 'Record payment' }));
   await screen.findByText('Connection interrupted');
   expect(screen.getByLabelText('Payment date')).toBeDisabled();
@@ -58,17 +56,18 @@ it('copies the selected server-prepared language and amount', async () => {
 });
 
 
-it.each(['Payment date','Payment method','KMS receipt (optional)'])('requires renewed acknowledgement after changing %s',label=>{
+it.each(['Payment date','Payment method','KMS receipt (optional)'])('records edited %s directly without acknowledgement',async label=>{
+ mocks.collect.mockImplementation(async (_id,body)=>paid(body));
  render(<BillingSupplementaryPayments detail={detail()} canWrite onUpdate={vi.fn()} />);
- fireEvent.click(screen.getByRole('checkbox'));
  fireEvent.change(screen.getByLabelText(label),{target:{value:label==='Payment date'?'2026-11-24':label==='Payment method'?'cash':'KMS-001'}});
- expect(screen.getByRole('checkbox')).not.toBeChecked();
- expect(screen.getByRole('button',{name:'Record payment'})).toBeDisabled();
+ expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Record payment'}));
+ await waitFor(()=>expect(mocks.collect).toHaveBeenCalledOnce());
 });
 it('holds an unverifiable supplementary response for exact replay',async()=>{
  mocks.collect.mockResolvedValueOnce(detail()).mockImplementationOnce(async (_id,body)=>paid(body));
  const onUpdate=vi.fn();render(<BillingSupplementaryPayments detail={detail()} canWrite onUpdate={onUpdate} />);
- fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(screen.getByRole('button',{name:'Record payment'}));
+ fireEvent.click(screen.getByRole('button',{name:'Record payment'}));
  await screen.findByText('Could not verify this payment. Retry the original payment.');
  expect(onUpdate).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Retry payment'}));
  await waitFor(()=>expect(onUpdate).toHaveBeenCalledOnce());
@@ -77,8 +76,14 @@ it('holds an unverifiable supplementary response for exact replay',async()=>{
 it('releases a known rejected request and requires acknowledgement of changed details',async()=>{
  mocks.collect.mockRejectedValueOnce(Object.assign(new Error('Payment changed. Refresh it.'),{status:409}));
  render(<BillingSupplementaryPayments detail={detail()} canWrite onUpdate={vi.fn()} />);
- fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(screen.getByRole('button',{name:'Record payment'}));
+ fireEvent.click(screen.getByRole('button',{name:'Record payment'}));
  await screen.findByText('Payment changed. Refresh it.');
  expect(screen.queryByRole('button',{name:'Retry payment'})).not.toBeInTheDocument();
  expect(screen.getByLabelText('Payment date')).toBeEnabled();
+});
+
+it.each(['','2999-01-01'])('withholds supplementary recording for invalid date %s',paymentDate=>{
+ render(<BillingSupplementaryPayments detail={detail()} canWrite onUpdate={vi.fn()} />);
+ fireEvent.change(screen.getByLabelText('Payment date'),{target:{value:paymentDate}});
+ expect(screen.getByRole('button',{name:'Record payment'})).toBeDisabled();expect(mocks.collect).not.toHaveBeenCalled();
 });

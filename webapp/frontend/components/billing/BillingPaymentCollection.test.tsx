@@ -28,18 +28,18 @@ function show(value=payment(1),action?:'paid') {
  return render(<SWRConfig value={{provider:()=>new Map(),shouldRetryOnError:false,revalidateOnFocus:false}}><BillingPayments inline action={action} initialDetail={value} initialPaymentId={value.id} studentId={1} canWrite onChanged={mocks.changed} /></SWRConfig>);
 }
 async function open() {fireEvent.click(await screen.findByRole('button',{name:'Record payment'}));}
-function confirm() {fireEvent.click(screen.getByRole('checkbox',{name:'The full payment has been received.'}));fireEvent.click(screen.getByRole('button',{name:'Confirm payment'}));}
+function confirm() {fireEvent.click(screen.getByRole('button',{name:'Confirm payment'}));}
 beforeEach(()=>{
  vi.resetAllMocks();
  mocks.auth.mockReturnValue({user:{id:1},effectiveRole:'Admin',isAdmin:true,isReadOnly:false});
  mocks.payment.mockResolvedValue(payment(1));mocks.payments.mockResolvedValue([payment(1)]);
  mocks.recordPayment.mockImplementation(async (_id,body)=>({...payment(1),version:3,status:'Paid',payment_date:body.payment_date,received_method:body.method}));
 });
-it.each([undefined,'paid'] as const)('withholds bank-claimed collection controls for action %s and links the collection month',async action=>{
+it.each([undefined,'paid'] as const)('withholds bank-claimed collection controls for action %s without an outbound collection link',async action=>{
  const value=payment(1);value.batch_action_issue='Open this payment in the Autopay list.';value.review.period.collection.method='autopay';value.review.period.collection.debit_from='2026-11-20';mocks.payment.mockResolvedValue(value);mocks.payments.mockResolvedValue([value]);
  show(value,action);
  await screen.findByText(value.batch_action_issue);
- expect(screen.getByRole('link',{name:'Open Autopay list'})).toHaveAttribute('href','/admin/autopay?collection_month=2026-11');
+ expect(screen.queryByRole('link',{name:'Open Autopay list'})).not.toBeInTheDocument();
  if(!action)expect(screen.getByRole('button',{name:'Record payment'})).toBeDisabled();
  expect(screen.queryByRole('button',{name:'Confirm payment'})).not.toBeInTheDocument();
  expect(mocks.recordPayment).not.toHaveBeenCalled();
@@ -67,4 +67,10 @@ it('does not retain a replay for a definitive rejection',async()=>{
  await screen.findByText('Payment changed.');
  expect(screen.queryByRole('button',{name:'Retry payment'})).not.toBeInTheDocument();
  expect(screen.getByRole('button',{name:'Refresh payment'})).toBeEnabled();
+});
+
+it.each(['','2999-01-01'])('withholds direct confirmation for invalid payment date %s',async paymentDate=>{
+ show();await open();fireEvent.change(screen.getByLabelText('Payment date'),{target:{value:paymentDate}});
+ expect(screen.queryByRole('checkbox',{name:'The full payment has been received.'})).not.toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Confirm payment'})).toBeDisabled();expect(mocks.recordPayment).not.toHaveBeenCalled();
 });

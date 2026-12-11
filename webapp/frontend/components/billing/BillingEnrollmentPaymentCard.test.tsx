@@ -281,13 +281,14 @@ it('resurfaces Record payment on the enrollment for outstanding additional tuiti
   current.status = 'Paid';
   current.outstanding_supplement_amount = 800;
   current.supplementary_payments = [{ id: 'extra', enrollment_id: 20, status: 'Pending Payment', amount: 800,
-    lessons: [{ session_id: 30, date: '2027-01-22', time_slot: '16:00 - 17:30', location: 'MSA' }], reason: 'Schedule change' }];
+    lessons: [{ session_id: 30, date: '2027-01-22', time_slot: '16:00 - 17:30', location: 'MSA' }], reason: 'Schedule change', payment_date: null, received_method: null, receipt_reference: null }];
   show();
   const record = await screen.findByRole('button', { name: 'Record payment' });
   fireEvent.click(record);
   const dialog = await screen.findByRole('dialog', { name: 'Record payment' });
   await within(dialog).findByLabelText('Received by');
-  expect(within(dialog).getByRole('checkbox')).toHaveAccessibleName(/800/);
+  expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(within(dialog).getByText(/1 additional session/)).toHaveTextContent('800');
   expect(within(dialog).queryByText('Payment plan')).not.toBeInTheDocument();
   expect(mocks.recordPayment).not.toHaveBeenCalled();
 });
