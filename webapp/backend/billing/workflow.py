@@ -352,8 +352,8 @@ def payment_detail(db, payment, *, include_pending_event=None):
     from .bank_runs import claimed_payments
     batch_issue = ('Open this earlier-year payment for review.' if account.academic_start != POLICY.academic_start else
                    'This payment account is inactive. Review it first.' if not account.active else
-                   'Open this payment in the Autopay list.' if claimed_payments(db, [payment.id])
-                   and not (payment.status == 'Paid' and any(item['status'] != 'Paid' for item in payment.snapshot.get('supplementary_payments', []))) else None)
+                   'This payment is included in an Autopay bank file.' if payment.status != 'Paid'
+                   and claimed_payments(db, [payment.id]) else None)
     from copy import deepcopy
     shown_supplements = deepcopy(payment.snapshot.get('supplementary_payments', []))
     for supplement in shown_supplements:

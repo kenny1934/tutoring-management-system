@@ -79,7 +79,7 @@ function EnrollmentPaymentCard({ enrollment, onChanged }: { enrollment: Enrollme
       {admin && options.error && <div role="alert" className="space-y-2 text-sm"><p>Could not load payment settings. Payment changes are unavailable.</p><Button size="sm" onClick={() => { void options.mutate(); }}>Retry settings</Button></div>}
       {admin && !options.error && !options.data && <p role="status" className="text-xs text-ink-subtle">Checking payment settings…</p>}
       {admin && options.data && !options.data.workflow_writes_available && <p className="text-xs text-ink-subtle">Payment changes are currently disabled.</p>}
-      {detail.batch_action_issue && <p className="text-xs text-amber-800 dark:text-amber-300">{detail.batch_action_issue}</p>}
+      {detail.batch_action_issue && <p className="text-xs text-ink-subtle">{detail.batch_action_issue}</p>}
       {detail.message_needs_resend && <p role="status" className="text-sm text-amber-800 dark:text-amber-300">Charges changed after the fee message was sent. Send the revised message to the parent.</p>}
       {detail.status === 'Cancelled' && detail.note && <section className="space-y-1"><h4 className="text-xs font-medium text-ink-subtle">Reason for cancellation</h4><p className="whitespace-pre-wrap break-words text-sm">{detail.note}</p></section>}
       <div className="space-y-2 border-t border-line pt-3">

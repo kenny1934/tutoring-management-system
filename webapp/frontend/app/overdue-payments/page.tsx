@@ -5,7 +5,6 @@ import Link from "next/link";
 import styles from "./overdue-payments.module.css";
 import { BatchSelectionReview } from "@/components/billing/BatchSelectionReview";
 import { BillingSupplementPaymentButton } from "@/components/billing/BillingSupplementPaymentButton";
-import { BillingWorkflowLink } from "@/components/billing/BillingWorkflowLink";
 import { PaymentMethodBadge } from "@/components/payments/PaymentMethodBadge";
 import { BillingPaymentBatchModal } from "@/components/billing/BillingPaymentBatchModal";
 import { billingDraftAuthScope } from "@/components/billing/BillingDraftReview";
@@ -287,12 +286,17 @@ export default function OverduePaymentsPage() {
   [urgencyCounts]);
 
   // Open payment modal
-  const handleMarkPaid = useCallback((enrollment: OverdueEnrollment) => {
-    if (enrollment.billing_payment_id) return;
+  const handleMarkPaid = useCallback((enrollment: OverdueEnrollment, trigger?: HTMLButtonElement) => {
+    if (!isAdmin || isReadOnly) return;
+    if (enrollment.billing_payment_id) {
+      batchTrigger.current = trigger ?? null;
+      setPaymentBatch({ scope: batchScope, targets: [overduePaymentTarget(enrollment)] });
+      return;
+    }
     setSelectedEnrollment(enrollment);
     setPaymentDate(billingToday());
     setShowPaymentModal(true);
-  }, []);
+  }, [isAdmin, isReadOnly, batchScope]);
 
   // Open the enrollment detail popover anchored at the click position.
   const handleView = useCallback((enrollment: OverdueEnrollment, e: React.MouseEvent) => {
@@ -429,7 +433,7 @@ export default function OverduePaymentsPage() {
     if (checkedIds.size === 0 || !isAdmin || isReadOnly) return;
     const selected = overdueEnrollments.filter(row => checkedIds.has(row.id));
     if (selected.length !== checkedIds.size) { clearChecked(); return; }
-    if ((selectionFamily === 'combined' || selectionFamily === 'autopay') && selected.every(row => overduePaymentFamily(row) === selectionFamily)) {
+    if (selectionFamily === 'combined' && selected.every(row => overduePaymentFamily(row) === selectionFamily)) {
       setPaymentBatch({ scope: batchScope, targets: selected.map(overduePaymentTarget) });
       return;
     }
@@ -806,7 +810,7 @@ export default function OverduePaymentsPage() {
               transition={{ type: "spring", stiffness: 300, damping: 30 }}
               className="fixed bottom-[calc(1rem+var(--app-bottom-inset))] sm:bottom-[calc(1.5rem+var(--app-bottom-inset))] left-4 right-4 md:left-[calc(var(--sidebar-width,72px)+1rem)] md:mx-auto md:w-fit md:max-w-[calc(100vw-var(--sidebar-width,72px)-2rem)] z-40"
             >
-              <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-3 py-2 sm:px-4 sm:py-3 bg-white dark:bg-gray-800 rounded-xl shadow-xl border border-gray-200 dark:border-gray-700">
+              <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-3 py-2 sm:px-4 sm:py-3 bg-paper rounded-xl shadow-xl border border-line">
                 <span className="text-sm font-medium text-foreground">
                   {checkedIds.size} selected
                 </span>
@@ -815,7 +819,7 @@ export default function OverduePaymentsPage() {
                   detail: [row.grade, row.assigned_day, row.assigned_time].filter(Boolean).join(" · "),
                   visible: filteredEnrollmentsByUrgency[getUrgencyLevel(row.days_overdue)].slice(0, sectionLimits[getUrgencyLevel(row.days_overdue)]).some(item => item.id === row.id),
                 }))} onRemove={key => toggleCheck(Number(key))} />
-                <div className="w-px h-6 bg-gray-200 dark:bg-gray-700 hidden sm:block" />
+                <div className="w-px h-6 bg-line hidden sm:block" />
                 <Button
                   ref={batchTrigger}
                   variant="primary"
@@ -825,7 +829,7 @@ export default function OverduePaymentsPage() {
                   disabled={isReadOnly}
                   title={isReadOnly ? "Read-only access" : undefined}
                 >
-                  {selectionFamily === 'combined' || selectionFamily === 'autopay' ? 'Record payments' : 'Confirm payment'}
+                  {selectionFamily === 'combined' ? 'Record payments' : 'Confirm payment'}
                 </Button>
                 <IconButton icon={X} label="Clear selection" onClick={clearChecked} />
               </div>
@@ -840,7 +844,7 @@ export default function OverduePaymentsPage() {
           setPaymentBatch(null);
           const completed = new Set(completedIds);
           setCheckedIds(previous => new Set([...previous].filter(id => !paymentBatch.targets.some(target => completed.has(target.paymentId) && overdueEnrollments.some(row => row.id === id && row.billing_payment_id === target.paymentId)))));
-          requestAnimationFrame(() => (batchTrigger.current ?? searchInputRef.current)?.focus());
+          requestAnimationFrame(() => (completedIds.length > 0 ? searchInputRef.current : batchTrigger.current?.isConnected ? batchTrigger.current : searchInputRef.current)?.focus());
         }} />}
 
       {/* WeCom Send Modal */}
@@ -936,7 +940,7 @@ function OverdueRow({
   onView,
 }: {
   enrollment: OverdueEnrollment;
-  onMarkPaid: (enrollment: OverdueEnrollment) => void;
+  onMarkPaid: (enrollment: OverdueEnrollment, trigger?: HTMLButtonElement) => void;
   isMarking: boolean;
   urgencyConfig: UrgencyConfig;
   showLocationPrefix: boolean;
@@ -960,7 +964,7 @@ function OverdueRow({
       <td data-label="" className="px-2 py-3">
         <div className={cn(
           "flex items-center justify-center transition-opacity",
-          showCheckbox ? "opacity-100" : "[@media(hover:hover)]:opacity-0 group-hover:opacity-100"
+          showCheckbox ? "opacity-100" : "[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100"
         )}>
           <input
             type="checkbox"
@@ -1030,11 +1034,11 @@ function OverdueRow({
       {/* Actions */}
       <td data-label="" className="px-4 py-3 text-right whitespace-nowrap">
         <div className="flex items-center justify-end gap-2 flex-nowrap">
-          {enrollment.billing_payment_id && !!enrollment.billing_supplement_amount ? <BillingSupplementPaymentButton paymentId={enrollment.billing_payment_id} studentId={enrollment.student_id} /> : enrollment.billing_payment_id ? <BillingWorkflowLink studentId={enrollment.student_id} paymentId={enrollment.billing_payment_id} /> : <Button
+          {enrollment.billing_payment_id && !!enrollment.billing_supplement_amount ? <BillingSupplementPaymentButton paymentId={enrollment.billing_payment_id} studentId={enrollment.student_id} /> : <Button
             size="sm"
             icon={Check}
             iconClassName="text-green-600 dark:text-green-400"
-            onClick={() => onMarkPaid(enrollment)}
+            onClick={event => onMarkPaid(enrollment, event.currentTarget)}
             loading={isMarking}
             disabled={readOnly}
             title={readOnly ? "Read-only access" : undefined}

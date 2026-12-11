@@ -211,7 +211,6 @@ describe('combined payment collection', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Payments' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Record payment' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'The full payment has been received.' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm payment' }));
     await screen.findByText('Payment recorded for every linked enrollment.');
     expect(mocks.recordPayment).toHaveBeenCalledWith('payment-1', expect.objectContaining({ amount: 2800, method: 'bank_transfer', expected_version: 1 }), expect.any(AbortSignal));
@@ -225,9 +224,8 @@ describe('combined payment collection', () => {
     expect(screen.queryByRole('option', { name: 'Autopay' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Received by')).toHaveValue('bank_transfer');
     fireEvent.change(screen.getByLabelText('Received by'), { target: { value: 'cash' } });
-    expect(screen.getByRole('button', { name: 'Confirm payment' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Confirm payment' })).toBeEnabled();
     fireEvent.change(screen.getByLabelText('Payment date'), { target: { value: '2026-10-18' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'The full payment has been received.' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm payment' }));
     await screen.findByText('Payment recorded for every linked enrollment.');
     expect(mocks.recordPayment).toHaveBeenCalledWith('payment-1', expect.objectContaining({ amount: 2800, method: 'cash', payment_date: '2026-10-18', expected_version: 1 }), expect.any(AbortSignal));

@@ -2,11 +2,16 @@
 
 ## [2.4.29](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.28...v2.4.29) (2026-12-11)
 
+### Improvements
+
+* **Payment batches**: Select manual and autopay students together in Overdue payments and Renewals, with a separate Bank transfer or Cash choice for each manual payment and optional individual payment dates.
+* **Payment confirmation**: Confirm payments directly from Overdue payments, with Bank transfer listed first, fewer confirmation steps and no unnecessary navigation or review controls.
+* **Overdue payments layout**: Give payment details more balanced column widths and match floating batch toolbars to the light and dark themes.
+
 ### Bug Fixes
 
-* **Autopay payments**: Record autopay payments in batches from Overdue payments and Renewals, with manual payments kept in separate batches.
-* **Bank collections**: Show why payments included in a bank run need to be recorded through bank results, with a link to the relevant Autopay list.
-* **Payment retries**: Retry an interrupted payment with its original details, and confirm receipt again after editing supplementary payment details.
+* **Autopay status**: Stop showing collection warnings for payments that have already been recorded, while keeping unpaid bank-file payments protected from duplicate recording.
+* **Payment retries**: Retry an interrupted payment with its original details, including supplementary payments.
 
 ## [2.4.28](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.27...v2.4.28) (2026-12-10)
 

@@ -78,7 +78,7 @@ describe('overdue combined-payment batch entry', () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  it('keeps legacy, manual and autopay selections separate', async () => {
+  it('keeps legacy selections separate while allowing manual and autopay together', async () => {
     show([combined(), row(8), combined(9, { billing_payment_method: 'autopay' }), row(10, { billing_managed: true })]);
     await act(async () => {});
     expect(screen.getByRole('checkbox', { name: 'Select Student 9' })).toBeEnabled();
@@ -98,8 +98,8 @@ describe('overdue combined-payment batch entry', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select every enrollment in 1-7 days overdue' }));
     expect(screen.getByRole('checkbox', { name: 'Select Student 8' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Select Student 9' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Select Student 10' })).not.toBeChecked();
-    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select Student 10' })).toBeChecked();
+    expect(screen.getByText('3 selected')).toBeInTheDocument();
   });
 
   it('removes all selected enrollment rows of a completed payment while retaining other payments', async () => {
@@ -208,14 +208,32 @@ it('offers direct supplementary collection and excludes it from whole-bill batch
 });
 
 
-it('selects overdue autopay separately from manual and legacy and opens the reviewed payment flow', async () => {
+it('selects overdue autopay with manual and opens the reviewed payment flow', async () => {
   show([combined(7, { billing_payment_method: 'autopay', days_overdue: 19 }), combined(8), row(9)]);
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select Student 7' }));
-  expect(screen.getByRole('checkbox', { name: 'Select Student 8' })).toBeDisabled();
+  expect(screen.getByRole('checkbox', { name: 'Select Student 8' })).toBeEnabled();
   expect(screen.getByRole('checkbox', { name: 'Select Student 9' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Student 8' }));
   fireEvent.click(screen.getByRole('button', { name: 'Record payments' }));
-  expect(mocks.batch.mock.lastCall![0].targets).toEqual([expect.objectContaining({ paymentId: 'payment-7', collectionMethod: 'autopay' })]);
+  expect(mocks.batch.mock.lastCall![0].targets).toEqual([expect.objectContaining({ paymentId: 'payment-7', collectionMethod: 'autopay' }), expect.objectContaining({ paymentId: 'payment-8', collectionMethod: 'manual' })]);
   expect(mocks.batchMarkPaid).not.toHaveBeenCalled(); expect(mocks.update).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Complete first payment' }));
   await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Select Student 7' })).not.toBeChecked());
+});
+
+it.each(['manual','autopay'] as const)('opens direct confirmation for a %s overdue payment',async method=>{
+ show([combined(7,{billing_payment_method:method})]);
+ const studentRow=screen.getByRole('checkbox',{name:'Select Student 7'}).closest('tr')!;
+ fireEvent.click(within(studentRow).getByRole('button',{name:'Confirm payment'}));
+ await waitFor(()=>expect(mocks.batch.mock.lastCall![0].writesAvailable).toBe(true));
+ expect(mocks.batch.mock.lastCall![0].targets).toEqual([expect.objectContaining({paymentId:'payment-7',collectionMethod:method})]);
+ expect(mocks.batchMarkPaid).not.toHaveBeenCalled();expect(mocks.update).not.toHaveBeenCalled();
+ expect(within(studentRow).queryByRole('link',{name:'Open payment'})).not.toBeInTheDocument();
+});
+
+it('returns focus to search after direct confirmation even before the completed row disappears',async()=>{
+ show([combined()]);const studentRow=screen.getByRole('checkbox',{name:'Select Student 7'}).closest('tr')!;
+ fireEvent.click(within(studentRow).getByRole('button',{name:'Confirm payment'}));
+ fireEvent.click(screen.getByRole('button',{name:'Complete first payment'}));
+ await waitFor(()=>expect(screen.getByRole('textbox',{name:'Search overdue enrollments'})).toHaveFocus());
 });

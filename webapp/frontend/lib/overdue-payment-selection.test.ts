@@ -15,9 +15,9 @@ describe('overdue payment selection boundary', () => {
   it.each([null, undefined] as const)('excludes a linked payment with collection method %s', billing_payment_method => {
     expect(overduePaymentFamily(row({ billing_payment_id: 'combined', billing_payment_method }))).toBeNull();
   });
-  it('routes autopay separately and freezes its collection method for review', () => {
+  it('groups autopay with manual while retaining its collection method for review', () => {
     const value = row({ billing_payment_id: 'autopay-payment', billing_payment_method: 'autopay' });
-    expect(overduePaymentFamily(value)).toBe('autopay');
+    expect(overduePaymentFamily(value)).toBe('combined');
     expect(overduePaymentTarget(value).collectionMethod).toBe('autopay');
     expect(overduePaymentFamily({ ...value, billing_supplement_amount: 800 })).toBeNull();
   });

@@ -36,7 +36,7 @@ it('opens the collection form directly and records only the extra tuition', asyn
   expect(within(dialog).getByText(/Jan 22, 2027/)).toBeVisible();
   expect(within(dialog).queryByText('Copy payment message')).not.toBeInTheDocument();
   const record = within(dialog).getByRole('button', { name: 'Record payment' });
-  expect(record).toBeDisabled(); fireEvent.click(within(dialog).getByRole('checkbox')); fireEvent.click(record);
+  expect(record).toBeEnabled(); fireEvent.click(record);
   await waitFor(() => expect(mocks.supplementPaid).toHaveBeenCalledWith('payment', expect.objectContaining({ amount: 800, enrollment_id: 20, supplement_id: 'extra', expected_version: 4, method: 'bank_transfer' })));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(mocks.changed).toHaveBeenCalled(); expect(screen.queryByRole('button', { name: 'Record payment' })).not.toBeInTheDocument();
@@ -45,13 +45,13 @@ it('filters collection to the selected enrollment and excludes settled additions
   current.supplementary_payments!.push({ ...current.supplementary_payments![0], id: 'other', enrollment_id: 21, amount: 400 }, { ...current.supplementary_payments![0], id: 'settled', status: 'Paid' });
   show(20); const dialog = await open();
   expect(within(dialog).queryByLabelText('Additional payment')).not.toBeInTheDocument();
-  expect(within(dialog).getAllByRole('checkbox')).toHaveLength(1);
+  expect(within(dialog).queryAllByRole('checkbox')).toHaveLength(0);
 });
 it('allows overdue collection across additions while keeping exact amounts separate', async () => {
   current.supplementary_payments!.push({ ...current.supplementary_payments![0], id: 'other', enrollment_id: 21, amount: 400 });
   show(); const dialog = await open();
   fireEvent.change(within(dialog).getByLabelText('Additional payment'), { target: { value: 'other' } });
-  expect(within(dialog).getByRole('checkbox')).toHaveAccessibleName(/400/);
+  expect(within(dialog).getByText(/1 additional session/)).toHaveTextContent('400');
 });
 it.each(['Tutor', 'Read-only'])('does not expose collection for %s', role => {
   mocks.auth.mockReturnValue({ user: { id: 1 }, effectiveRole: role, isAdmin: role !== 'Tutor', isReadOnly: role === 'Read-only' });
@@ -76,11 +76,9 @@ it('continues with the next addition after collecting one and closes after the l
     return current;
   });
   show(); const dialog = await open();
-  fireEvent.click(within(dialog).getByRole('checkbox'));
   fireEvent.click(within(dialog).getByRole('button', { name: 'Record payment' }));
-  await waitFor(() => expect(within(dialog).getByRole('checkbox')).toHaveAccessibleName(/400/));
+  await waitFor(() => expect(within(dialog).getByText(/1 additional session/)).toHaveTextContent('400'));
   await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled());
-  fireEvent.click(within(dialog).getByRole('checkbox'));
   fireEvent.click(within(dialog).getByRole('button', { name: 'Record payment' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(mocks.supplementPaid).toHaveBeenNthCalledWith(2, 'payment', expect.objectContaining({ supplement_id: 'other', amount: 400, expected_version: 5 }));
@@ -91,7 +89,7 @@ it('holds addition switching until an uncertain supplementary payment is replaye
  current.supplementary_payments!.push({...current.supplementary_payments![0],id:'other',enrollment_id:21,amount:400});
  mocks.supplementPaid.mockRejectedValueOnce(new Error('Response lost.'));
  show();const dialog=await open();
- fireEvent.click(within(dialog).getByRole('checkbox'));fireEvent.click(within(dialog).getByRole('button',{name:'Record payment'}));
+ fireEvent.click(within(dialog).getByRole('button',{name:'Record payment'}));
  await screen.findByText('Response lost.');
  expect(within(dialog).getByLabelText('Additional payment')).toBeDisabled();
  expect(within(dialog).getByRole('button',{name:'Cancel'})).toBeDisabled();
