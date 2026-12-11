@@ -27,7 +27,7 @@ interface Props {
 export function BillingPaymentBatchModal(props: Props) {
   const auth = useAuth();
   const scope = JSON.stringify([billingDraftAuthScope(auth), auth.isReadOnly, props.writesAvailable, props.action,
-    props.targets.map(target => [target.paymentId, target.student.id])]);
+    props.targets.map(target => [target.paymentId, target.student.id, target.collectionMethod])]);
   return <PaymentBatchContent key={scope} {...props} auth={auth} />;
 }
 
@@ -65,6 +65,7 @@ function PaymentBatchContent({ targets, action, writesAvailable, trigger, onClos
         const item = await loadPaymentBatchItem(target, action, tutorId, controller.signal);
         if (!active.current || controller.signal.aborted) return;
         replace(item);
+        if (item.payment?.review.period.collection.method === 'autopay') setInputs(previous => ({ ...previous, [target.paymentId]: { ...previous[target.paymentId], method: 'autopay' } }));
         if (!item.issues.length && item.payment) setSelected(previous => new Set(previous).add(target.paymentId));
       }
     }
@@ -92,6 +93,8 @@ function PaymentBatchContent({ targets, action, writesAvailable, trigger, onClos
   const datesVary = chosen.some(item => inputs[item.target.paymentId].paymentDate !== inputs[chosen[0].target.paymentId].paymentDate);
   const sharedMethod = sharedValue('method');
   const sharedLanguage = sharedValue('language');
+  const autopayOnly = chosen.length > 0 && chosen.every(item => item.payment!.review.period.collection.method === 'autopay');
+  const hasAutopay = chosen.some(item => item.payment!.review.period.collection.method === 'autopay');
 
   function changeInput(id: string, value: Partial<PaymentBatchInput>) {
     setInputs(previous => ({ ...previous, [id]: { ...previous[id], ...value } }));
@@ -105,7 +108,8 @@ function PaymentBatchContent({ targets, action, writesAvailable, trigger, onClos
     if (busy || running.current || !writable || !chosen.length) return;
     setInputs(previous => ({ ...previous, ...Object.fromEntries(chosen.map(item => {
       const id = item.target.paymentId;
-      return [id, { ...previous[id], ...value }];
+      const method = item.payment!.review.period.collection.method === 'autopay' ? 'autopay' : value.method === 'autopay' ? previous[id].method : value.method ?? previous[id].method;
+      return [id, { ...previous[id], ...value, method }];
     })) }));
     setAcknowledged(false);
   }
@@ -118,6 +122,7 @@ function PaymentBatchContent({ targets, action, writesAvailable, trigger, onClos
       const fresh = await loadPaymentBatchItem(item.target, action, tutorId, controller.signal);
       if (!active.current || controller.signal.aborted) return;
       replace(fresh);
+      if (fresh.payment) setInputs(previous => ({ ...previous, [item.target.paymentId]: { ...previous[item.target.paymentId], method: fresh.payment!.review.period.collection.method === 'autopay' ? 'autopay' : previous[item.target.paymentId].method === 'autopay' ? 'cash' : previous[item.target.paymentId].method } }));
       setSelected(previous => { const next = new Set(previous); if (!fresh.issues.length && fresh.payment) next.add(item.target.paymentId); else next.delete(item.target.paymentId); return next; });
     } catch { /* Scope changes abort the read without replacing reviewed data. */ }
     finally { operations.current.delete(controller); if (active.current) setRechecking(null); }
@@ -165,7 +170,7 @@ function PaymentBatchContent({ targets, action, writesAvailable, trigger, onClos
         <legend className="px-1 text-xs font-medium text-ink-subtle">Selected payments</legend>
         {action === 'sent' ? <Field label="Message language" id="batch-message-language"><Select id="batch-message-language" value={sharedLanguage} disabled={busy || !writable || !chosen.length} onChange={event => updateSelected({ language: event.target.value as 'zh' | 'en' })}><option value="" disabled>{chosen.length ? 'Mixed' : 'Select payments'}</option><option value="zh">Chinese</option><option value="en">English</option></Select></Field> : <>
           <Field label="Payment date" id="batch-payment-date" hint={datesVary ? 'Dates vary' : undefined}><Input id="batch-payment-date" type="date" max={localPaymentDate()} value={sharedDate} disabled={busy || !writable || !chosen.length} onChange={event => updateSelected({ paymentDate: event.target.value })} /></Field>
-          <Field label="Received by" id="batch-payment-method"><Select id="batch-payment-method" value={sharedMethod} disabled={busy || !writable || !chosen.length} onChange={event => updateSelected({ method: event.target.value as PaymentBatchInput['method'] })}><option value="" disabled>{chosen.length ? 'Mixed' : 'Select payments'}</option><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option></Select></Field>
+          <Field label="Received by" id="batch-payment-method"><Select id="batch-payment-method" value={sharedMethod} disabled={busy || !writable || !chosen.length || hasAutopay} onChange={event => updateSelected({ method: event.target.value as PaymentBatchInput['method'] })}><option value="" disabled>{chosen.length ? 'Mixed' : 'Select payments'}</option><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option>{autopayOnly && <option value="autopay">Autopay</option>}</Select></Field>
         </>}
       </fieldset>
       {checking && <p role="status" className="flex items-center gap-2 text-sm text-ink-subtle"><Loader2 className="h-4 w-4 animate-spin" />Checking payments…</p>}
@@ -187,7 +192,7 @@ function PaymentBatchContent({ targets, action, writesAvailable, trigger, onClos
           {item.outcome && <p role={done ? 'status' : 'alert'} className={done ? 'text-xs text-green-700 dark:text-green-300' : 'text-xs text-red-700 dark:text-red-300'}>{item.outcome.text}</p>}
           {item.issues.length > 0 && !item.outcome && <p className="text-xs text-amber-800 dark:text-amber-300">{item.issues[0]}</p>}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {itemReady && (action === 'sent' ? <Select aria-label={`Message language for ${item.target.student.student_name}`} className="w-36" value={input.language} disabled={busy} onChange={event => changeInput(id, { language: event.target.value as 'zh' | 'en' })}><option value="zh">Chinese</option><option value="en">English</option></Select> : <details className="min-w-0 text-xs"><summary className="cursor-pointer text-accent-ink">{input.method === 'cash' ? 'Cash' : 'Bank transfer'} · {formatShortDate(input.paymentDate)}</summary><div className="mt-2 flex flex-wrap gap-2"><Field label="Payment date" id={`date-${id}`}><Input id={`date-${id}`} type="date" max={localPaymentDate()} value={input.paymentDate} disabled={busy} onChange={event => changeInput(id, { paymentDate: event.target.value })} /></Field><Field label="Received by" id={`method-${id}`}><Select id={`method-${id}`} value={input.method} disabled={busy} onChange={event => changeInput(id, { method: event.target.value as PaymentBatchInput['method'] })}><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option></Select></Field></div></details>)}
+            {itemReady && (action === 'sent' ? <Select aria-label={`Message language for ${item.target.student.student_name}`} className="w-36" value={input.language} disabled={busy} onChange={event => changeInput(id, { language: event.target.value as 'zh' | 'en' })}><option value="zh">Chinese</option><option value="en">English</option></Select> : <details className="min-w-0 text-xs"><summary className="cursor-pointer text-accent-ink">{input.method === 'autopay' ? 'Autopay' : input.method === 'cash' ? 'Cash' : 'Bank transfer'} · {formatShortDate(input.paymentDate)}</summary><div className="mt-2 flex flex-wrap gap-2"><Field label="Payment date" id={`date-${id}`}><Input id={`date-${id}`} type="date" max={localPaymentDate()} value={input.paymentDate} disabled={busy} onChange={event => changeInput(id, { paymentDate: event.target.value })} /></Field><Field label="Received by" id={`method-${id}`}><Select id={`method-${id}`} value={input.method} disabled={busy || period?.collection.method === 'autopay'} onChange={event => changeInput(id, { method: event.target.value as PaymentBatchInput['method'] })}><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option>{period?.collection.method === 'autopay' && <option value="autopay">Autopay</option>}</Select></Field></div></details>)}
             <div className="ml-auto flex flex-wrap gap-2">{uncertain ? <Button size="sm" disabled={busy || !writable} onClick={() => void run(item)}>Retry action</Button> : !done && !itemReady && <Button size="sm" disabled={busy} onClick={() => void recheck(item)}>Recheck</Button>}{busy ? <span className="text-xs text-ink-subtle">Open payment</span> : <Link className="text-xs text-accent-ink hover:underline" href={billingPaymentHref(item.target.student.id, id)}>Open payment</Link>}</div>
           </div>
         </article>;

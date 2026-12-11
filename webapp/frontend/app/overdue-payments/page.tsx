@@ -429,7 +429,7 @@ export default function OverduePaymentsPage() {
     if (checkedIds.size === 0 || !isAdmin || isReadOnly) return;
     const selected = overdueEnrollments.filter(row => checkedIds.has(row.id));
     if (selected.length !== checkedIds.size) { clearChecked(); return; }
-    if (selectionFamily === 'combined' && selected.every(row => overduePaymentFamily(row) === 'combined')) {
+    if ((selectionFamily === 'combined' || selectionFamily === 'autopay') && selected.every(row => overduePaymentFamily(row) === selectionFamily)) {
       setPaymentBatch({ scope: batchScope, targets: selected.map(overduePaymentTarget) });
       return;
     }
@@ -825,7 +825,7 @@ export default function OverduePaymentsPage() {
                   disabled={isReadOnly}
                   title={isReadOnly ? "Read-only access" : undefined}
                 >
-                  {selectionFamily === 'combined' ? 'Record payments' : 'Confirm payment'}
+                  {selectionFamily === 'combined' || selectionFamily === 'autopay' ? 'Record payments' : 'Confirm payment'}
                 </Button>
                 <IconButton icon={X} label="Clear selection" onClick={clearChecked} />
               </div>
@@ -965,8 +965,8 @@ function OverdueRow({
           <input
             type="checkbox"
             checked={isChecked}
-            disabled={readOnly || selectionDisabled || (!!enrollment.billing_payment_id && enrollment.billing_payment_method !== 'manual')}
-            title={enrollment.billing_supplement_amount ? "Record additional tuition individually." : enrollment.billing_payment_id && enrollment.billing_payment_method !== 'manual' ? "Record this collection through the Autopay list." : selectionDisabled ? "Clear selection to choose a different payment workflow." : undefined}
+            disabled={readOnly || selectionDisabled}
+            title={enrollment.billing_supplement_amount ? "Record additional tuition individually." : !overduePaymentFamily(enrollment) ? "Open this payment for review." : selectionDisabled ? "Clear selection to choose a different payment workflow." : undefined}
             onChange={() => onToggleCheck(enrollment.id)}
             aria-label={`Select ${enrollment.student_name}`}
             className="h-4 w-4 rounded border-gray-300 cursor-pointer"

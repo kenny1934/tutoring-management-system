@@ -254,7 +254,7 @@ def test_paid_retry_cannot_be_reinterpreted_as_another_payment(workflow_env, mut
     assert db.get(BillingPayment, payment['id']).received_method == 'cash'
 
 
-@pytest.mark.parametrize('action', ['manual-paid', 'sent'])
+@pytest.mark.parametrize('action', ['manual-paid', 'paid', 'sent'])
 @pytest.mark.parametrize('restriction', ['inactive', 'previous_year', 'claimed'])
 def test_read_and_write_boundaries_hold_restricted_accounts(workflow_env, monkeypatch, action, restriction):
     client, db, _ = workflow_env
@@ -271,7 +271,7 @@ def test_read_and_write_boundaries_hold_restricted_accounts(workflow_env, monkey
     read = client.get(f"/api/billing/payments/{payment['id']}")
     assert read.status_code == 200, read.text
     assert read.json()['batch_action_issue']
-    body = pay_payload(payment) if action == 'manual-paid' else {
+    body = pay_payload(payment) if action != 'sent' else {
         'expected_version': payment['version'], 'idempotency_key': 'restricted-batch-sent', 'language': 'zh',
     }
     result = client.post(f"/api/billing/payments/{payment['id']}/{action}", json=body)
@@ -357,6 +357,9 @@ def test_claimed_autopay_stays_with_bank_results_and_cannot_be_marked_sent_again
     db.refresh(stored)
     assert stored.sent_at == before_sent_at and stored.version == before_version
     assert client.post(manual_url(payment), json=pay_payload(payment)).status_code == 409
+    denied_direct = client.post(f'/api/billing/payments/{stored.id}/paid', json=pay_payload(payment, method='autopay'))
+    assert denied_direct.status_code == 409, denied_direct.text
+    assert_unpaid(db, payment)
     run, _ = submitted(client, run)
     monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 23))
     review = uploaded(client, run, report_for(run))
@@ -369,3 +372,25 @@ def test_claimed_autopay_stays_with_bank_results_and_cannot_be_marked_sent_again
     replay = client.post(f"/api/billing/autopay/runs/{run['id']}/results/{review['id']}/confirm", json=body)
     assert replay.status_code == 200 and replay.json() == recorded.json()
     assert db.query(BillingOperation).filter_by(payment_id=stored.id, kind='paid').count() == 1
+
+
+@pytest.mark.parametrize('claimed_after_review', [False, True])
+def test_direct_autopay_recording_and_bank_claim_boundary(autopay_env, monkeypatch, claimed_after_review):
+    client, db, _ = autopay_env
+    stored = autopay_payment(client, db)
+    payment = client.get(f'/api/billing/payments/{stored.id}').json()
+    assert payment['batch_action_issue'] is None
+    if claimed_after_review:
+        monkeypatch.setenv('BILLING_AUTOPAY_RUN_STORAGE_ENABLED', 'true')
+        saved_claim(db, stored.id)
+    body = pay_payload(payment, method='autopay')
+    response = client.post(f'/api/billing/payments/{stored.id}/paid', json=body)
+    if claimed_after_review:
+        assert response.status_code == 409, response.text
+        assert_unpaid(db, payment)
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()['received_method'] == 'autopay'
+        assert response.json()['status'] == 'Paid'
+        assert client.post(f'/api/billing/payments/{stored.id}/paid', json=body).json() == response.json()
+        assert db.query(BillingOperation).filter_by(payment_id=stored.id, kind='paid').count() == 1

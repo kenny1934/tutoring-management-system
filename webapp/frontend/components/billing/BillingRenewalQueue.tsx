@@ -404,9 +404,11 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
   function selectStage(next: Exclude<BillingQueueView, 'attention'>) { setStage(next); }
   function selectable(row: BillingQueueRow) {
     const action = canBatchRenew(row) ? 'renew' : queuePaymentBatchAction(row);
-    return !error && !!action && (!selectionAction || selectionAction === action);
+    return !error && !!action && (!selectionAction || (selectionAction === action
+      && (action !== 'paid' || selectedRows[0].collection?.method === row.collection?.method)));
   }
   function toggleBatch(row: BillingQueueRow) {
+    if (!selectable(row)) return;
     setSelection({ scope: batchScope, rows: selectedKeys.has(row.key) ? selectedRows.filter(value => value.key !== row.key) : [...selectedRows, row] });
   }
   function toggleSection(rows: BillingQueueRow[]) {

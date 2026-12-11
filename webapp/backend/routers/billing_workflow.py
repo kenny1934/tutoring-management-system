@@ -152,13 +152,13 @@ def read_payment(payment_id: UUID, request: Request, tutor_id: int | None = None
     return translated(lambda: workflow.payment_detail(db, payment))
 
 
-def payment_action(db, payment_id, data, request, user, kind, *, manual_only=False):
+def payment_action(db, payment_id, data, request, user, kind, *, manual_only=False, guard_collection=False):
     require_workflow()
     payment, student_id = find_payment(db, payment_id)
     authorise_payment(db, payment, student_id, request, user)
     return write_action(db, user, lambda actor: workflow.mutate_payment(
         db, student_id, str(payment_id), data, actor, kind=kind, as_of=today(), policy=POLICY,
-        manual_only=manual_only,
+        manual_only=manual_only, guard_collection=guard_collection,
     ))
 
 
@@ -171,7 +171,9 @@ def mark_sent(payment_id: UUID, data: BillingSentRequest, request: Request,
 @router.post('/billing/payments/{payment_id}/paid', response_model=BillingPaymentDetail)
 def record_payment(payment_id: UUID, data: BillingPaidRequest, request: Request,
                    user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
-    return payment_action(db, payment_id, data, request, user, 'paid')
+    # Direct entry must not bypass a bank run claimed after the UI review.
+    # Bank-result imports call the workflow internally under their own locks.
+    return payment_action(db, payment_id, data, request, user, 'paid', guard_collection=True)
 
 
 @router.post('/billing/payments/{payment_id}/manual-paid', response_model=BillingPaymentDetail)

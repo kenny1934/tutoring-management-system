@@ -86,7 +86,7 @@ describe('combined-payment batch entry in renewals', () => {
     expect(mocks.batch.mock.lastCall![0].targets).toHaveLength(1);
   });
 
-  it('excludes Autopay collections, multiple unpaid payments, legacy payments and attention rows', async () => {
+  it('excludes multiple unpaid payments, legacy payments and attention rows', async () => {
     const manual = row();
     mocks.queue.mockResolvedValue(response([
       manual,
@@ -97,7 +97,7 @@ describe('combined-payment batch entry in renewals', () => {
     ]));
     show();
     await screen.findByRole('article', { name: 'Student 8 renewal' });
-    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2);
     expect(screen.getByRole('checkbox', { name: 'Select Student 4' })).toBeEnabled();
   });
 
@@ -189,4 +189,21 @@ describe('combined-payment batch entry in renewals', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mark messages sent' }));
     expect(mocks.batch.mock.lastCall![0].writesAvailable).toBe(false);
   });
+});
+
+
+it('keeps manual and autopay Paid batches separate and preserves the selected collection method', async () => {
+ const manual=row(4,{stage:'awaiting_payment'});
+ const autopay=row(5,{stage:'awaiting_payment',collection:{...manual.collection!,method:'autopay'}});
+ mocks.queue.mockResolvedValue(response([manual,autopay]));show('awaiting_payment');
+ fireEvent.click(await screen.findByRole('checkbox',{name:'Select Student 5'}));
+ expect(screen.queryByRole('checkbox',{name:'Select Student 4'})).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Record payments'}));
+ expect(mocks.batch.mock.lastCall![0].targets).toEqual([expect.objectContaining({paymentId:'payment-5',collectionMethod:'autopay'})]);
+ fireEvent.click(screen.getByRole('button',{name:'Complete first payment'}));
+ await waitFor(()=>expect(screen.getByRole('checkbox',{name:'Select Student 4'})).toBeEnabled());
+ fireEvent.click(screen.getByRole('checkbox',{name:'Select Student 4'}));
+ expect(screen.queryByRole('checkbox',{name:'Select Student 5'})).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Record payments'}));
+ expect(mocks.batch.mock.lastCall![0].targets).toEqual([expect.objectContaining({paymentId:'payment-4',collectionMethod:'manual'})]);
 });

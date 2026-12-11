@@ -6,7 +6,7 @@ import { BillingPaymentBatchModal } from './BillingPaymentBatchModal';
 import type { PaymentBatchAction, PaymentBatchTarget } from '@/lib/billing-payment-batch';
 import type { BillingPaymentDetail } from '@/types/billing';
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), payment: vi.fn(), markPaymentSent: vi.fn(), recordManualPayment: vi.fn(), invalidate: vi.fn(), close: vi.fn(), changed: vi.fn(), clipboard: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordManualPayment: vi.fn(), invalidate: vi.fn(), close: vi.fn(), changed: vi.fn(), clipboard: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
 vi.mock('@/lib/billing-api', () => ({ billingAPI: mocks }));
 vi.mock('@/lib/renewal-queue', () => ({ invalidateRenewalQueueCache: mocks.invalidate }));
@@ -214,15 +214,15 @@ describe('combined-payment batch review', () => {
     expect(mocks.clipboard).not.toHaveBeenCalled(); expect(mocks.recordManualPayment).not.toHaveBeenCalled();
   });
 
-  it('blocks Autopay and bank-claimed records while leaving eligible students selected', async () => {
+  it('blocks bank-claimed records while leaving eligible students selected', async () => {
     mocks.payment.mockImplementation(async (id: string) => {
       const value = payment(studentId(id));
-      if (id === 'payment-2') value.review.period.collection.method = 'autopay';
+      if (id === 'payment-2') value.batch_action_issue = 'Open this payment in the Autopay list.';
       if (id === 'payment-3') value.batch_action_issue = 'Payment is already in a bank file.';
       return value;
     });
     show('paid', [target(2), target(3), target(10)]); await ready();
-    expect(within(row(2)).getByText('Record this collection through the Autopay list.')).toBeVisible();
+    expect(within(row(2)).getByText('Open this payment in the Autopay list.')).toBeVisible();
     expect(within(row(3)).getByText('Payment is already in a bank file.')).toBeVisible();
     expect(within(row(2)).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(within(row(3)).queryByRole('checkbox')).not.toBeInTheDocument();
@@ -362,4 +362,25 @@ describe('combined-payment batch review', () => {
     const result = await screen.findByRole('heading', { name: /1 payment.*1 completed/ }); await waitFor(() => expect(result).toHaveFocus());
     view.unmount(); expect(trigger).toHaveFocus(); trigger.remove();
   });
+});
+
+
+it('reviews autopay with a fixed received method, editable date and explicit acknowledgement', async () => {
+  function autopay(id: string) { const value = payment(studentId(id)); value.review.period.collection.method = 'autopay'; return value; }
+  mocks.payment.mockImplementation(async (id: string) => autopay(id));
+  mocks.recordPayment.mockImplementation(async (id: string, body) => ({ ...autopay(id), version: 3, status: 'Paid', payment_date: body.payment_date, received_method: body.method }));
+  show(); await ready();
+  expect(sharedMethod()).toHaveValue('autopay'); expect(sharedMethod()).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Confirm payments' })).toBeDisabled();
+  fireEvent.click(within(row(2)).getByText(/^Autopay ·/));
+  expect(within(row(2)).getByLabelText('Received by')).toHaveValue('autopay');
+  expect(within(row(2)).getByLabelText('Received by')).toBeDisabled();
+  fireEvent.change(sharedDate(), { target: { value: '2026-10-20' } });
+  acknowledge(); confirm();
+  await waitFor(() => expect(screen.getByText('2 completed')).toBeVisible());
+  expect(mocks.recordPayment).toHaveBeenCalledTimes(2);
+  expect(mocks.recordPayment).toHaveBeenNthCalledWith(1, 'payment-2', expect.objectContaining({ method: 'autopay', payment_date: '2026-10-20', amount: 2900 }), expect.any(AbortSignal));
+  expect(mocks.recordManualPayment).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: /^Close$/ }));
+  expect(mocks.close).toHaveBeenCalledWith(['payment-2', 'payment-10']);
 });

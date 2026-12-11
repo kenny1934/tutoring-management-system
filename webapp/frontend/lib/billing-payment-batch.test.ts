@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadPaymentBatchItem, paymentBatchIssues, PaymentBatchRunner, queuePaymentBatchAction, type PaymentBatchInput, type PaymentBatchItem, type PaymentBatchTarget } from './billing-payment-batch';
 import type { BillingPaymentDetail, BillingQueueRow } from '@/types/billing';
 
-const api = vi.hoisted(() => ({ payment: vi.fn(), markPaymentSent: vi.fn(), recordManualPayment: vi.fn() }));
+const api = vi.hoisted(() => ({ payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordManualPayment: vi.fn() }));
 vi.mock('./billing-api', () => ({ billingAPI: api }));
 
 function target(): PaymentBatchTarget {
@@ -35,7 +35,7 @@ describe('combined-payment batch eligibility', () => {
     const row = { origin: 'payment', payment_id: 'payment-one', payment_ids: ['payment-one'], stage: 'send', collection: { method: 'manual' }, payment_method: 'autopay' } as BillingQueueRow;
     expect(queuePaymentBatchAction(row)).toBe('sent');
     expect(queuePaymentBatchAction({ ...row, stage: 'awaiting_payment' })).toBe('paid');
-    expect(queuePaymentBatchAction({ ...row, stage: 'awaiting_payment', collection: { ...row.collection!, method: 'autopay' } })).toBeNull();
+    expect(queuePaymentBatchAction({ ...row, stage: 'awaiting_payment', collection: { ...row.collection!, method: 'autopay' } })).toBe('paid');
     expect(queuePaymentBatchAction({ ...row, payment_ids: ['payment-one', 'other'] })).toBeNull();
     expect(queuePaymentBatchAction({ ...row, origin: 'legacy' })).toBeNull();
     expect(queuePaymentBatchAction({ ...row, stage: 'awaiting_payment', supplementary_payment: true })).toBeNull();
@@ -91,10 +91,9 @@ describe('combined-payment batch eligibility', () => {
     expect(api.recordManualPayment).toHaveBeenCalledOnce();
   });
 
-  it.each(['Autopay', 'bank claim', 'earlier teaching year', 'inactive participation', 'already paid', 'cancelled'] as const)('holds %s payments', async reason => {
+  it.each(['bank claim', 'earlier teaching year', 'inactive participation', 'already paid', 'cancelled'] as const)('holds %s payments', async reason => {
     const value = payment();
-    if (reason === 'Autopay') value.review.period.collection.method = 'autopay';
-    else if (reason === 'already paid') value.status = 'Paid';
+    if (reason === 'already paid') value.status = 'Paid';
     else if (reason === 'cancelled') value.status = 'Cancelled';
     else value.batch_action_issue = `Check ${reason}.`;
     api.payment.mockResolvedValue(value);
@@ -279,5 +278,52 @@ describe('explicit per-payment batch execution', () => {
     const controller = new AbortController(); controller.abort();
     await expect(loadPaymentBatchItem(target(), 'paid', 7, controller.signal)).rejects.toThrow();
     expect(api.payment).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('autopay batch recording', () => {
+  function autopay() { const value = payment(); value.review.period.collection.method = 'autopay'; return value; }
+  beforeEach(() => {
+    api.payment.mockResolvedValue(autopay());
+    api.recordPayment.mockReset().mockImplementation(async (_id, body) => ({ ...autopay(), version: 3, status: 'Paid', payment_date: body.payment_date, received_method: body.method }));
+  });
+  it('records the full confirmed autopay amount through the general payment endpoint', async () => {
+    const item = await loadPaymentBatchItem({ ...target(), collectionMethod: 'autopay' }, 'paid');
+    expect(item.issues).toEqual([]);
+    const done = await new PaymentBatchRunner().run(item, 'paid', { ...input, method: 'autopay' });
+    expect(done.outcome?.kind).toBe('done');
+    expect(api.recordPayment).toHaveBeenCalledWith('payment-one', expect.objectContaining({ method: 'autopay', amount: 2900, expected_version: 2 }), undefined);
+    expect(api.recordManualPayment).not.toHaveBeenCalled();
+  });
+  it('holds an overdue target whose method changed before initial review', async () => {
+    api.payment.mockResolvedValue(payment());
+    const item = await loadPaymentBatchItem({ ...target(), collectionMethod: 'autopay' }, 'paid');
+    expect(item.issues).toContain('The collection method changed. Select this payment again.');
+    await new PaymentBatchRunner().run(item, 'paid', { ...input, method: 'autopay' });
+    expect(api.recordPayment).not.toHaveBeenCalled(); expect(api.recordManualPayment).not.toHaveBeenCalled();
+  });
+  it('rejects cash or transfer for an autopay collection', async () => {
+    const result = await new PaymentBatchRunner().run(reviewed(autopay()), 'paid', input);
+    expect(result.issues).toContain('Use the collection method confirmed for this payment.');
+    expect(api.recordPayment).not.toHaveBeenCalled(); expect(api.recordManualPayment).not.toHaveBeenCalled();
+  });
+  it('blocks a bank claim acquired after the review', async () => {
+    const fresh = autopay(); fresh.batch_action_issue = 'Open this payment in the Autopay list.';
+    api.payment.mockResolvedValue(fresh);
+    const result = await new PaymentBatchRunner().run(reviewed(autopay()), 'paid', { ...input, method: 'autopay' });
+    expect(result.outcome?.retryable).toBe(false); expect(result.issues).toContain(fresh.batch_action_issue);
+    expect(api.recordPayment).not.toHaveBeenCalled();
+  });
+  it('retains the exact autopay payload and endpoint when retrying a lost response', async () => {
+    api.recordPayment.mockRejectedValueOnce(new TypeError('Response lost.'));
+    const runner = new PaymentBatchRunner();
+    const failed = await runner.run(reviewed(autopay()), 'paid', { ...input, method: 'autopay' });
+    expect(failed.outcome?.retryable).toBe(true);
+    const request = api.recordPayment.mock.calls[0][1];
+    api.payment.mockRejectedValue(new Error('Do not reload during replay.'));
+    const done = await runner.run(failed, 'paid', { ...input, method: 'cash' });
+    expect(done.outcome?.kind).toBe('done'); expect(api.recordPayment.mock.calls[1][1]).toBe(request);
+    expect(api.payment).toHaveBeenCalledOnce(); expect(api.recordManualPayment).not.toHaveBeenCalled();
   });
 });
