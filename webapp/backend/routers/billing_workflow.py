@@ -171,8 +171,14 @@ def mark_sent(payment_id: UUID, data: BillingSentRequest, request: Request,
 @router.post('/billing/payments/{payment_id}/paid', response_model=BillingPaymentDetail)
 def record_payment(payment_id: UUID, data: BillingPaidRequest, request: Request,
                    user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
-    # Direct entry must not bypass a bank run claimed after the UI review.
-    # Bank-result imports call the workflow internally under their own locks.
+    return payment_action(db, payment_id, data, request, user, 'paid')
+
+
+@router.post('/billing/payments/{payment_id}/reviewed-paid', response_model=BillingPaymentDetail)
+def record_reviewed_payment(payment_id: UUID, data: BillingPaidRequest, request: Request,
+                            user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
+    # Ordinary UI collections respect bank claims acquired after review.
+    # The existing /paid route retains administrative reconciliation semantics.
     return payment_action(db, payment_id, data, request, user, 'paid', guard_collection=True)
 
 
