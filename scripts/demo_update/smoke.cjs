@@ -1,4 +1,4 @@
-/* Live smoke checks receive a short-lived demo token only through stdin. */
+/* Live checks receive a short-lived demo token only through stdin. */
 const path = require('node:path');
 
 function expectedSeasonalResponse(url, status, body) {
@@ -15,70 +15,80 @@ function allowedOrigin(hostname, frontend) {
     hostname.endsWith('.googleusercontent.com');
 }
 
+async function unexpectedApiResponse(response) {
+  if (response.status() < 400) return false;
+  let body;
+  try { body = await response.json(); } catch { return true; }
+  return !expectedSeasonalResponse(response.url(), response.status(), body);
+}
+
 async function smoke(input) {
   const { chromium } = require(path.resolve(__dirname, '../../webapp/frontend/node_modules/playwright'));
   const browser = await chromium.launch();
+  const routes = ['/', '/sessions', '/students', `/students/${input.studentId}`,
+    `/sessions/${input.sessionId}`, '/billing', '/admin/renewals', '/admin/autopay', '/whats-new'];
   let checks = 0;
   try {
     for (const mobile of [false, true]) {
-      const context = await browser.newContext({
-        viewport: { width: mobile ? 390 : 1440, height: mobile ? 844 : 1000 },
-        hasTouch: mobile, isMobile: mobile, colorScheme: mobile ? 'dark' : 'light',
-      });
-      const hostname = new URL(input.frontend).hostname;
-      await context.addCookies([{ name: 'access_token', value: input.token,
-        domain: hostname, path: '/', httpOnly: true, secure: true, sameSite: 'Lax' }]);
-      await context.addInitScript(theme => localStorage.setItem('theme', theme), mobile ? 'dark' : 'light');
-      let blocked = 0, proxyErrors = 0;
-      await context.route('**/*', async route => {
-        const request = route.request(), url = new URL(request.url());
-        if (!readMethod(request.method())) {
-          blocked++;
-          return route.abort();
-        }
-        // Candidate API reads go to the candidate backend while both services
-        // still send their normal traffic to the previous revisions. The
-        // post-promotion check exercises the actual compiled frontend rewrite.
-        if (url.hostname === hostname && url.pathname.startsWith('/api/') && input.backend) {
-          const target = new URL(url.pathname + url.search, input.backend);
-          const headers = await request.allHeaders();
-          delete headers.host;
-          delete headers[':authority'];
-          headers.cookie = 'access_token=' + input.token;
-          try {
-            const response = await route.fetch({ url: target.href, headers });
-            return route.fulfill({ response });
-          } catch {
-            proxyErrors++;
-            return route.abort();
+      for (const route of routes) {
+        // Keep navigation retries and browser response identifiers from an old
+        // document out of the next page's result. Workers must not bypass the
+        // interception which enforces read-only requests and candidate routing.
+        const context = await browser.newContext({
+          viewport: { width: mobile ? 390 : 1440, height: mobile ? 844 : 1000 },
+          hasTouch: mobile, isMobile: mobile, colorScheme: mobile ? 'dark' : 'light',
+          serviceWorkers: 'block',
+        });
+        const hostname = new URL(input.frontend).hostname;
+        await context.addCookies([{ name: 'access_token', value: input.token,
+          domain: hostname, path: '/', httpOnly: true, secure: true, sameSite: 'Lax' }]);
+        await context.addInitScript(theme => localStorage.setItem('theme', theme), mobile ? 'dark' : 'light');
+        let blocked = 0, proxyErrors = 0, failures = 0;
+        const pending = new Set();
+        await context.route('**/*', async intercepted => {
+          const request = intercepted.request(), url = new URL(request.url());
+          if (!readMethod(request.method())) {
+            blocked++;
+            return intercepted.abort();
           }
-        }
-        const allowed = allowedOrigin(url.hostname, hostname);
-        if (!allowed) {
-          blocked++;
-          return route.abort();
-        }
-        return route.continue();
-      });
-      const page = await context.newPage();
-      for (const route of ['/', '/sessions', '/students', `/students/${input.studentId}`,
-        `/sessions/${input.sessionId}`, '/billing', '/admin/renewals', '/admin/autopay', '/whats-new']) {
-        let errors = 0, failures = 0;
-        const responses = [];
-        const onError = () => errors++;
-        const onResponse = response => {
-          if (!new URL(response.url()).pathname.startsWith('/api/') || response.status() < 400) return;
-          responses.push((async () => {
-            let body;
-            try { body = await response.json(); } catch { /* An invalid body remains a failure. */ }
-            if (!expectedSeasonalResponse(response.url(), response.status(), body)) failures++;
-          })());
-        };
-        page.on('pageerror', onError); page.on('response', onResponse);
+          if (url.hostname === hostname && url.pathname.startsWith('/api/')) {
+            const work = (async () => {
+              // Candidate mode targets the candidate backend. After promotion,
+              // the unchanged frontend URL exercises its actual compiled rewrite.
+              const target = input.backend ? new URL(url.pathname + url.search, input.backend) : url;
+              const headers = await request.allHeaders();
+              delete headers.host;
+              delete headers[':authority'];
+              headers.cookie = 'access_token=' + input.token;
+              try {
+                const response = await intercepted.fetch({ url: target.href, headers });
+                // Read the complete HTTP response here, before delivery. A CDP
+                // response-body lookup can become unavailable after navigation.
+                // The exact endpoint/status/body exception remains unchanged.
+                if (await unexpectedApiResponse(response)) failures++;
+                await intercepted.fulfill({ response });
+              } catch {
+                proxyErrors++;
+                await intercepted.abort().catch(() => {});
+              }
+            })();
+            pending.add(work);
+            try { await work; } finally { pending.delete(work); }
+            return;
+          }
+          if (!allowedOrigin(url.hostname, hostname)) {
+            blocked++;
+            return intercepted.abort();
+          }
+          return intercepted.continue();
+        });
+        const page = await context.newPage();
+        let errors = 0;
+        page.on('pageerror', () => errors++);
         const response = await page.goto(input.frontend + route, { waitUntil: 'domcontentloaded', timeout: 60000 });
         await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
         await page.waitForTimeout(600);
-        await Promise.all(responses);
+        await Promise.all([...pending]);
         const body = await page.locator('body').innerText();
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
         if (response.status() !== 200 || new URL(page.url()).pathname.startsWith('/login') ||
@@ -92,15 +102,14 @@ async function smoke(input) {
           throw error;
         }
         checks++;
-        page.off('pageerror', onError); page.off('response', onResponse);
+        await context.close();
       }
-      await context.close();
     }
     console.log(JSON.stringify({ passed: true, browserChecks: checks }));
   } finally { await browser.close(); }
 }
 
-module.exports = { expectedSeasonalResponse, readMethod, allowedOrigin };
+module.exports = { expectedSeasonalResponse, readMethod, allowedOrigin, unexpectedApiResponse };
 if (require.main === module) {
   let input = '';
   process.stdin.setEncoding('utf8');

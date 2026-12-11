@@ -82,6 +82,9 @@ def run(args, *, cwd=ROOT, input=None):
                                'overflow', 'blocked', 'proxyErrors', 'versionMatches'}
                     print(json.dumps({'browser_check': {key: value for key, value in diagnostic.items()
                         if key in allowed and isinstance(value, (int, bool))}}))
+                    route = diagnostic.get('route')
+                    if isinstance(route, str) and re.fullmatch(r'/(?:students|sessions)(?:/:id)?|/(?:billing|admin/(?:renewals|autopay)|whats-new)?', route):
+                        print(json.dumps({'browser_route': route}))
             except (ValueError, KeyError, TypeError):
                 pass
         raise RuntimeError(f'{tool} command failed; private command output was not published.')

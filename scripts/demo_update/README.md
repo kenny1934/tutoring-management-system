@@ -43,7 +43,13 @@ holds are checked daily so an approved correction can unblock the workflow.
 Migrations, data refreshes, reset scheduling, live integrations and runtime
 settings are never changed by this workflow. A missing optional summer course
 is accepted only when its endpoint returns the exact documented 404 body. Other
-API errors fail the smoke checks. Page contents, screenshots, tokens, database
+API errors fail the smoke checks. Each page uses an isolated browser context;
+HTTP errors are validated from the complete intercepted response before browser
+delivery, so document teardown cannot invalidate a later body lookup. The
+post-promotion request still uses the frontend URL and its real API rewrite.
+Service workers are disabled in the verifier so requests cannot bypass its
+[network controls](https://playwright.dev/docs/network#missing-network-events-and-service-workers).
+Page contents, screenshots, tokens, database
 metadata and cloud command output are not published as Actions artifacts.
 
 ## One-time activation
@@ -109,7 +115,8 @@ provides a compatible SSL runtime. Only browser checks run inside the pinned
 Playwright image. The browser receives a short-lived demo token through stdin
 and read-only mounts for verifier code and node_modules; cloud credentials and
 the checkout root stay outside the container. CI and activation both launch a
-credential-free, server-free browser probe before relying on this runtime.
+credential-free browser probe with a synthetic loopback HTTP fixture before
+relying on this runtime. The fixture never starts the app or reads its database.
 
 Use the Playwright container version recorded in the workflow. A manual first
 run can be enabled briefly using the same flag, then inspected before leaving

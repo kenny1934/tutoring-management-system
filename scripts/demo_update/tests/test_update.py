@@ -292,6 +292,17 @@ class SafetyTests(unittest.TestCase):
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_browser_diagnostics_publish_only_fixed_routes_and_numeric_counters(self):
+        for route, expected in [('/students/:id', True), ('/students/private-name', False)]:
+            process = type('Result', (), {'returncode': 1, 'stdout': '', 'stderr': json.dumps({
+                'check': {'route': route, 'errors': 1, 'token': 'private-token'}})})()
+            output = io.StringIO()
+            with patch.object(update.subprocess, 'run', return_value=process), contextlib.redirect_stdout(output):
+                with self.assertRaises(RuntimeError): update.run(['node', '/verifier/smoke.cjs'])
+            self.assertNotIn('private-token', output.getvalue())
+            self.assertNotIn('private-name', output.getvalue())
+            self.assertEqual('browser_route' in output.getvalue(), expected)
+
     def test_browser_container_mounts_only_verifier_code_and_dependencies(self):
         command = update.browser_command('smoke.cjs', update.BROWSER_IMAGE)
         self.assertEqual(command[:4], ['docker', 'run', '--rm', '-i'])
