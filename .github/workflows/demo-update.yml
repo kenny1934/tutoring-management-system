@@ -1,0 +1,94 @@
+name: Update demo
+
+on:
+  workflow_run:
+    workflows: [Deploy to Production]
+    branches: [main]
+    types: [completed]
+  schedule:
+    - cron: '23 20 * * *'
+  workflow_dispatch:
+    inputs:
+      retry:
+        description: Retry a previously failed candidate after reviewing the issue.
+        type: boolean
+        default: false
+
+# A cancelled candidate must never interrupt another promotion or its recovery.
+concurrency:
+  group: demo-update
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reconcile:
+    if: >-
+      vars.DEMO_AUTO_UPDATE_ENABLED == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.1-noble
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEMO_UPDATE_CONFIG: ${{ vars.DEMO_UPDATE_CONFIG }}
+      DEMO_STATE_DIR: /tmp/csm-demo-update
+    steps:
+      # The controller always comes from trusted main, never a workflow_run
+      # artifact or PR checkout. Candidate source is resolved independently
+      # from successful production history and checked as an ancestor of main.
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: webapp/frontend/package-lock.json
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.DEMO_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.DEMO_UPDATER_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Install verifier dependencies
+        run: |
+          pip install -r scripts/demo_update/requirements.txt
+          npm ci --ignore-scripts --prefix webapp/frontend
+      - name: Reconcile the demo
+        id: update
+        env:
+          RETRY: ${{ github.event_name == 'workflow_dispatch' && inputs.retry || false }}
+        run: |
+          if [ "$RETRY" = "true" ]; then
+            python scripts/demo_update/update.py --state-dir "$DEMO_STATE_DIR" --retry
+          else
+            python scripts/demo_update/update.py --state-dir "$DEMO_STATE_DIR"
+          fi
+      - name: Recover interrupted promotions
+        if: ${{ always() && steps.update.outcome != 'skipped' && steps.update.outcome != 'success' }}
+        run: python scripts/demo_update/update.py --state-dir "$DEMO_STATE_DIR" --recover
+      - name: Maintain one attention issue
+        if: ${{ always() }}
+        uses: actions/github-script@v8
+        env:
+          UPDATE_OUTCOME: ${{ steps.update.outcome }}
+        with:
+          script: |
+            const { report, loadResult } = require('./scripts/demo_update/notice.cjs');
+            await report(github, context, loadResult(process.env.DEMO_STATE_DIR));
