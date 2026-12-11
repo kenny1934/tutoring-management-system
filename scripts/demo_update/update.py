@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SERVICES = {component: f'csm-demo-{component}' for component in ('backend', 'frontend')}
 SOURCE_LABEL = 'csm-demo-source'
 ISSUE_MARKER = '<!-- csm-demo-update '
+BROWSER_IMAGE = 'mcr.microsoft.com/playwright:v1.58.1-noble'
 SCHEMA_QUERIES = {
     'columns': 'SELECT table_name,column_name,column_type,is_nullable,column_default,extra,collation_name FROM information_schema.columns WHERE table_schema=%s ORDER BY table_name,ordinal_position',
     'tables': 'SELECT table_name,table_type,engine,table_collation FROM information_schema.tables WHERE table_schema=%s ORDER BY table_name',
@@ -51,6 +52,21 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def browser_command(script, image=None):
+    if script not in {'smoke.cjs', 'probe.cjs'}:
+        raise Hold('The browser entry point is not approved.')
+    if not image:
+        return ['node', str(ROOT / 'scripts/demo_update' / script)]
+    if image != BROWSER_IMAGE:
+        raise Hold('The browser image must match the reviewed Playwright runtime.')
+    # Mount only public verifier code and installed packages. In particular,
+    # the checkout root, federation file and cloud credentials are not mounted.
+    return ['docker', 'run', '--rm', '-i', '--shm-size=1g',
+        '--mount', f'type=bind,source={ROOT / "scripts/demo_update"},target=/work/scripts/demo_update,readonly',
+        '--mount', f'type=bind,source={ROOT / "webapp/frontend/node_modules"},target=/work/webapp/frontend/node_modules,readonly',
+        '--workdir', '/work', image, 'node', '/work/scripts/demo_update/' + script]
+
+
 def run(args, *, cwd=ROOT, input=None):
     process = subprocess.run(args, cwd=cwd, input=input, capture_output=True, text=True, timeout=2400)
     if process.returncode:
@@ -58,7 +74,7 @@ def run(args, *, cwd=ROOT, input=None):
         # Keep the exception suitable for public Actions output and issues.
         tool = Path(args[0]).name
         print(json.dumps({'failed_tool': tool, 'exit_code': process.returncode}))
-        if tool == 'node' and Path(args[1]).name == 'smoke.cjs':
+        if tool in {'node', 'docker'} and Path(args[-1]).name == 'smoke.cjs':
             try:
                 diagnostic = json.loads(process.stderr)['check']
                 if isinstance(diagnostic, dict):
@@ -393,7 +409,7 @@ class Controller:
             self.request(backend + path, token)
         payload = {'token': token, 'frontend': frontend, 'backend': backend if candidate else None,
                    'version': version, 'studentId': session[1], 'sessionId': session[0]}
-        self.execute(['node', str(ROOT / 'scripts/demo_update/smoke.cjs')], input=json.dumps(payload))
+        self.execute(browser_command('smoke.cjs', os.environ.get('DEMO_BROWSER_IMAGE')), input=json.dumps(payload))
 
     def promote(self):
         self.state['promotion_started'] = True
@@ -477,8 +493,12 @@ def main():
     parser.add_argument('--inspect', action='store_true', help='Print only fingerprints for an explicitly reviewed baseline.')
     parser.add_argument('--recover', action='store_true')
     parser.add_argument('--retry', action='store_true')
+    parser.add_argument('--probe-browser', action='store_true', help='Check the pinned browser container without cloud configuration or credentials.')
     parser.add_argument('--state-dir', required=True)
     args = parser.parse_args()
+    if args.probe_browser:
+        print(run(browser_command('probe.cjs', os.environ.get('DEMO_BROWSER_IMAGE', BROWSER_IMAGE))).strip())
+        return 0
     state_dir = Path(args.state_dir)
     result = {'status': 'failed', 'stage': 'configuration', 'source': None,
               'reason': 'Demo automation could not start. Check the private runner configuration.'}

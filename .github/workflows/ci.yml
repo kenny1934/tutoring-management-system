@@ -48,6 +48,8 @@ jobs:
         run: |
           node ../../scripts/demo_update/smoke.test.cjs
           node ../../scripts/demo_update/notice.test.cjs
+      - name: Verify isolated demo browser runtime
+        run: python3 ../../scripts/demo_update/update.py --probe-browser --state-dir "$RUNNER_TEMP/csm-demo-runtime"
       - name: Run unit tests
         run: npm run test:run
 

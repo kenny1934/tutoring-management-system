@@ -104,6 +104,13 @@ review. It is never refreshed automatically.
 
 Install verifier dependencies with `python -m pip install -r scripts/demo_update/requirements.txt`
 and the existing frontend dependencies with `npm ci --ignore-scripts --prefix webapp/frontend`.
+Python and cloud operations run on the native Ubuntu runner, where setup-python
+provides a compatible SSL runtime. Only browser checks run inside the pinned
+Playwright image. The browser receives a short-lived demo token through stdin
+and read-only mounts for verifier code and node_modules; cloud credentials and
+the checkout root stay outside the container. CI and activation both launch a
+credential-free, server-free browser probe before relying on this runtime.
+
 Use the Playwright container version recorded in the workflow. A manual first
 run can be enabled briefly using the same flag, then inspected before leaving
 automatic updates enabled. No separate release/version bump is needed.
