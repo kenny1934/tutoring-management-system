@@ -1,12 +1,22 @@
 # Changelog
 
+## [2.4.31](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.30...v2.4.31) (2026-12-12)
+
+### New Features
+
+* **Undo payment**: Admins can correct a cash or bank transfer entry from the Payment summary menu without cancelling lessons or changing attendance.
+
+### Improvements
+
+* **Payment history**: See who undid a payment and why, alongside the original amount, date and payment method.
+
 ## [2.4.30](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.29...v2.4.30) (2026-12-12)
 
 ### Bug Fixes
 
-* **Make-up attendance** can now be undone even if the next enrolment is unpaid. This also works for No Show, Sick Leave, Weather Cancelled and Rescheduled when the original slot is still available.
-* **Tutor changes** now work for existing make-ups, including attended lessons, without requiring payment for the next enrolment.
-* **Redo** keeps a newer attendance change safe if someone edits the lesson after you press Undo.
+* **Make-up attendance**: Undo attendance or absence changes even when the next enrolment is unpaid.
+* **Tutor changes**: Change the tutor on an existing make-up, even after marking it attended.
+* **Redo**: Keep newer attendance changes if someone edits the lesson after you press Undo.
 
 ## [2.4.29](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.28...v2.4.29) (2026-12-11)
 

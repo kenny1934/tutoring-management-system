@@ -312,6 +312,28 @@ def payment_integrity(db, payment, review, rows, *, preloaded_claims=None, prelo
     return list(dict.fromkeys(issues))
 
 
+def undo_payment_issue(db, payment, review, batch_issue):
+    """Only a standalone manual collection can be corrected here."""
+    from .bank_runs import claimed_payments
+    if payment.status != 'Paid':
+        return 'Only a recorded payment can be undone.'
+    if batch_issue:
+        return batch_issue
+    if payment.receipt_reference:
+        return 'This payment has a KMS receipt. Review the receipt before making a correction.'
+    if (payment.coupon_value or payment.coupon_status != 'none'
+            or any(item.kind != 'trial' for item in review.period.deductions)):
+        return 'This payment includes a coupon. Review the coupon records first.'
+    if payment.snapshot.get('supplementary_payments'):
+        return 'This payment has supplementary charges. Review the linked payments first.'
+    if (review.period.collection.method != 'manual' or payment.received_method not in ('cash', 'bank_transfer')
+            or claimed_payments(db, [payment.id])):
+        return 'Review this payment through bank reconciliation.'
+    if not payment.payment_date or not payment.paid_at or payment.received_amount != review.period.total_fee:
+        return 'The recorded payment details need review.'
+    return None
+
+
 def payment_detail(db, payment, *, include_pending_event=None):
     try:
         review = BillingDraftReview.model_validate(payment.snapshot['review'])
@@ -344,9 +366,19 @@ def payment_detail(db, payment, *, include_pending_event=None):
     events = db.query(BillingOperation).filter(BillingOperation.payment_id == payment.id).order_by(
         BillingOperation.id).all()
     changes = {change['idempotency_key']: change for change in payment.snapshot.get('charge_changes', [])}
-    history = [BillingPaymentHistory(kind=row.kind, actor_name=row.actor_name, created_at=utc(row.created_at),
-        **({key: changes[row.idempotency_key][key] for key in ('reason', 'previous_total', 'total')}
-           if row.kind == 'charges' and row.idempotency_key in changes else {})) for row in events]
+    history = []
+    for row in events:
+        fields = {}
+        if row.kind == 'charges' and row.idempotency_key in changes:
+            fields = {key: changes[row.idempotency_key][key] for key in ('reason', 'previous_total', 'total')}
+        elif row.kind == 'payment_undone':
+            # The immutable operation result retains the reason across later collections.
+            fields['reason'] = row.result['history'][-1]['reason']
+        elif row.kind == 'paid':
+            fields = dict(payment_date=row.result.get('payment_date'), received_method=row.result.get('received_method'),
+                          total=row.result.get('review', {}).get('period', {}).get('total_fee'))
+        history.append(BillingPaymentHistory(kind=row.kind, actor_name=row.actor_name,
+                                             created_at=utc(row.created_at), **fields))
     if include_pending_event:
         history.append(BillingPaymentHistory(**include_pending_event))
     from .bank_runs import claimed_payments
@@ -382,12 +414,17 @@ def payment_detail(db, payment, *, include_pending_event=None):
         received_method=payment.received_method, receipt_reference=payment.receipt_reference, note=payment.note,
         coupon_status=payment.coupon_status, can_copy=not message_issues and not review.message.blocked_reasons,
         review_issues=issues, batch_action_issue=batch_issue, history=history,
+        undo_payment_issue=undo_payment_issue(db, payment, review, batch_issue) if payment.status == 'Paid' else None,
     )
 
 
 def finish_payment_operation(db, account, payment, data, payload_hash, kind, actor):
     event = {'kind': kind, 'actor_name': (actor.tutor_name or str(actor.id))[:100], 'created_at': utc_now()}
-    if kind == 'charges':
+    if kind == 'payment_undone':
+        event['reason'] = data.reason.strip()
+    elif kind == 'paid':
+        event.update(payment_date=payment.payment_date, received_method=payment.received_method, total=payment.received_amount)
+    elif kind == 'charges':
         change = payment.snapshot['charge_changes'][-1]
         event.update({key: change[key] for key in ('reason', 'previous_total', 'total')})
     result = payment_detail(db, payment, include_pending_event=event)
@@ -529,7 +566,7 @@ def confirm_draft(db, student_id, draft_id, data, actor, *, as_of, policy=POLICY
 
 
 def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, policy=POLICY, manual_only=False, guard_collection=False):
-    if kind in {'receipt', 'sent'} or manual_only or guard_collection:
+    if kind in {'receipt', 'sent', 'payment_undone'} or manual_only or guard_collection:
         # Use the owning account for an existing payment. Receipt follow-up
         # survives rollover; guarded batch actions explain earlier-year holds.
         db.query(Student.id).filter_by(id=student_id).with_for_update().first()
@@ -544,6 +581,15 @@ def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, poli
     payload_hash = operation_key('manual_paid' if manual_only else kind, payment_id, data, actor)
     replay = replay_operation(db, account, data, payload_hash)
     if replay:
+        # A retry must not show an obsolete paid or unpaid result after a correction.
+        if kind == 'payment_undone' and db.query(BillingPayment.version).filter_by(
+                id=payment_id).with_for_update().scalar() != replay.result['version']:
+            raise DraftConflict('This payment has since changed. Reload before continuing.')
+        if kind == 'paid' and db.query(BillingOperation.id).filter(
+            BillingOperation.payment_id == payment_id, BillingOperation.id > replay.id,
+            BillingOperation.kind == 'payment_undone',
+        ).with_for_update().first():
+            raise DraftConflict('This payment has since changed. Reload before continuing.')
         return BillingPaymentDetail.model_validate(replay.result)
     payment = db.query(BillingPayment).filter_by(id=payment_id, account_id=account.id).populate_existing().with_for_update().first()
     if payment is None:
@@ -592,6 +638,22 @@ def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, poli
         for session in db.query(SessionLog).filter(SessionLog.enrollment_id.in_(ids)).all():
             if session.financial_status == 'Unpaid':
                 session.financial_status = 'Paid'
+                session.last_modified_by = actor.user_email
+    elif kind == 'payment_undone':
+        if payment.status != 'Paid' or detail.undo_payment_issue:
+            raise DraftConflict(detail.undo_payment_issue or 'Only a recorded payment can be undone.')
+        # Keep the confirmed fee, message, lesson claims and attendance intact.
+        payment.status = 'Pending Payment'
+        payment.paid_at = payment.payment_date = None
+        payment.received_amount = payment.received_method = None
+        payment.note = None
+        for _, enrollment, _ in rows:
+            enrollment.payment_status, enrollment.payment_date = 'Pending Payment', None
+            enrollment.last_modified_by = actor.user_email
+        ids = [line.enrollment_id for line, _, _ in rows]
+        for session in db.query(SessionLog).filter(SessionLog.enrollment_id.in_(ids)).all():
+            if session.financial_status == 'Paid':
+                session.financial_status = 'Unpaid'
                 session.last_modified_by = actor.user_email
     elif kind == 'receipt':
         if payment.status != 'Paid':

@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { Enrollment } from '@/types';
 import type { BillingPaymentDetail } from '@/types/billing';
 import { BillingEnrollmentPaymentCard } from './BillingEnrollmentPaymentCard';
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), payment: vi.fn(), payments: vi.fn(), options: vi.fn(), editCharges: vi.fn(), recordPayment: vi.fn(), markPaymentSent: vi.fn(), cancelPayment: vi.fn(), changed: vi.fn(), copy: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), payment: vi.fn(), payments: vi.fn(), options: vi.fn(), editCharges: vi.fn(), recordPayment: vi.fn(), markPaymentSent: vi.fn(), cancelPayment: vi.fn(), undoPayment: vi.fn(), changed: vi.fn(), copy: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
 vi.mock('@/lib/billing-api', () => ({ billingAPI: mocks }));
 vi.mock('@/lib/billing-clock', () => ({ billingToday: () => '2026-11-23' }));
@@ -243,6 +243,10 @@ it('keeps cancellation in the header menu and returns focus there after dismissi
   expect(screen.queryByRole('button', { name: 'Cancel enrollment' })).not.toBeInTheDocument();
   fireEvent.click(more);
   let cancel = await screen.findByRole('menuitem', { name: 'Cancel enrollment' });
+  const edit = screen.getByRole('menuitem', { name: 'Edit charges' });
+  expect(edit).toHaveFocus();
+  expect(screen.queryByRole('menuitem', { name: 'Undo payment' })).toBeNull();
+  fireEvent.keyDown(edit, { key: 'ArrowDown' });
   expect(cancel).toHaveFocus();
   fireEvent.keyDown(cancel, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
@@ -291,4 +295,63 @@ it('resurfaces Record payment on the enrollment for outstanding additional tuiti
   expect(within(dialog).getByText(/1 additional session/)).toHaveTextContent('800');
   expect(within(dialog).queryByText('Payment plan')).not.toBeInTheDocument();
   expect(mocks.recordPayment).not.toHaveBeenCalled();
+});
+
+async function openUndoMenu() {
+  const more = await screen.findByRole('button', { name: 'More payment actions' });
+  await waitFor(() => expect(more).toBeEnabled());
+  vi.spyOn(more.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(250, 10, 28, 28));
+  fireEvent.click(more);
+  const undo = await screen.findByRole('menuitem', { name: 'Undo payment' });
+  expect(undo).toHaveFocus();
+  expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+  fireEvent.click(undo);
+  const dialog = await screen.findByRole('dialog', { name: 'Undo payment' });
+  await waitFor(() => expect(within(dialog).getByRole('form', { name: 'Undo payment' })).toBeVisible());
+  return { more, dialog };
+}
+
+it('opens the correction directly from a paid enrolment and restores focus when dismissed', async () => {
+  current = { ...current, status: 'Paid', payment_date: '2026-11-20', received_method: 'cash', undo_payment_issue: null };
+  show();
+  const { more, dialog } = await openUndoMenu();
+  expect(within(dialog).getByText(/Undo payment of MOP 3,300/)).toBeVisible();
+  expect(within(dialog).getByText(/1 enrolment to Pending Payment/)).toBeVisible();
+  expect(within(dialog).getByRole('button', { name: 'Confirm undo' })).toBeDisabled();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Keep payment' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(more).toHaveFocus();
+  expect(mocks.undoPayment).not.toHaveBeenCalled();
+});
+
+it('confirms all linked enrolments and refreshes the card after undo', async () => {
+  current = { ...basePayment(), status: 'Paid', payment_date: '2026-11-20', received_method: 'bank_transfer', undo_payment_issue: null };
+  mocks.undoPayment.mockImplementation(async () => {
+    current = { ...basePayment(), version: 2 };
+    return current;
+  });
+  show();
+  const { dialog } = await openUndoMenu();
+  expect(within(dialog).getByText(/2 enrolments to Pending Payment/)).toBeVisible();
+  expect(within(dialog).getByText(/#20 · Tutor A/)).toBeVisible();
+  expect(within(dialog).getByText(/#21 · Tutor B/)).toBeVisible();
+  fireEvent.change(within(dialog).getByLabelText('Reason for undoing payment'), { target: { value: 'Wrong payment' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm undo' }));
+  await screen.findByText(/Payment returned to Pending Payment/);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Record payment' })).toBeEnabled();
+  expect(mocks.undoPayment).toHaveBeenCalledExactlyOnceWith('payment-1',
+    { reason: 'Wrong payment', expected_version: 1, idempotency_key: expect.any(String) }, expect.any(AbortSignal));
+  expect(mocks.cancelPayment).not.toHaveBeenCalled();
+  expect(mocks.changed).toHaveBeenCalledOnce();
+});
+
+it.each(['protected', 'read-only'])('hides the undo menu for %s payments', async kind => {
+  current = { ...current, status: 'Paid', received_method: 'cash', payment_date: '2026-11-20',
+    undo_payment_issue: kind === 'protected' ? 'Check KMS first.' : null };
+  if (kind === 'read-only') mocks.auth.mockReturnValue({ isAdmin: true, isReadOnly: true, effectiveRole: 'Admin' });
+  show();
+  await screen.findByText('Paid');
+  expect(screen.queryByRole('button', { name: 'More payment actions' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Open payment' })).toBeVisible();
 });

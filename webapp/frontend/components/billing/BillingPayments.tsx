@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import useSWR, { useSWRConfig } from 'swr';
-import { ArrowLeft, Calendar, Check, CreditCard, UserRound, XCircle } from 'lucide-react';
+import { ArrowLeft, Calendar, Check, CreditCard, Undo2, UserRound, XCircle } from 'lucide-react';
 import { Badge, Button, IconButton, Field, Input, Select, Textarea } from '@/components/controls';
 import { FeeMessageContent } from '@/components/enrollments/FeeMessageContent';
 import { shareOrCopy, useCanShare } from '@/lib/share';
@@ -29,7 +29,7 @@ function paymentMessageProof(detail: BillingPaymentDetail, language: 'zh' | 'en'
     detail.review.review_hash, detail.review.message, detail.saved_message, detail.can_copy, detail.review_issues, language, sourceBlocked]);
 }
 
-export type BillingPaymentAction = 'charges' | 'paid' | 'message' | 'cancel';
+export type BillingPaymentAction = 'charges' | 'paid' | 'message' | 'cancel' | 'undo';
 
 function localToday() {
   return billingToday();
@@ -98,6 +98,11 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
   const [cancelReason, setCancelReason] = useState('');
   const [cancelConfirmed, setCancelConfirmed] = useState(false);
   const cancelRegionId = useId();
+  const undoId = useId();
+  const [undoVersion, setUndoVersion] = useState<number | null>(action === 'undo' ? detail.version : null);
+  const [undoReason, setUndoReason] = useState('');
+  const undoOpen = undoVersion === detail.version && detail.status === 'Paid';
+  const undoReady = undoOpen && detail.undo_payment_issue === null && !!undoReason.trim();
   const [editingCharges, setEditingCharges] = useState(action === 'charges');
   const [chargeMaterials, setChargeMaterials] = useState(action === 'charges' && (detail.review.period.materials_fee ?? 0) > 0);
   const [keepDeduction, setKeepDeduction] = useState(true);
@@ -151,7 +156,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
   const currentCopyFeedback = copyFeedback?.key === messageProof ? copyFeedback.value : null;
   useEffect(() => { setCopyFeedback(current => current?.key === messageProof ? current : null); }, [messageProof]);
 
-  async function run(kind: 'copy' | 'copy_saved' | 'sent' | 'paid' | 'refresh' | 'receipt' | 'cancel' | 'charges', copyLanguage = language, copyText?: string) {
+  async function run(kind: 'copy' | 'copy_saved' | 'sent' | 'paid' | 'refresh' | 'receipt' | 'undo' | 'cancel' | 'charges', copyLanguage = language, copyText?: string) {
     const reading = kind === 'copy' || kind === 'copy_saved' || kind === 'refresh';
     const replayPaid = kind === 'paid' && !!pendingPaid.current;
     if ((sourceBlocked && !reading && !replayPaid) || running.current || busy || (!reading && (!auth.isAdmin || !canWrite))) return;
@@ -183,10 +188,12 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
         }
         return;
       }
-      if (!replayPaid && (!safe || detail.status === 'Cancelled' || (kind === 'sent' && !canCopy) || (detail.status === 'Paid' && kind !== 'receipt'))) return;
+      if (!replayPaid && (!safe || detail.status === 'Cancelled' || (kind === 'sent' && !canCopy) || (detail.status === 'Paid' && kind !== 'receipt' && kind !== 'undo'))) return;
       if (kind === 'paid' && detail.batch_action_issue && !replayPaid) return;
       const chargeBody = { charge_materials: chargeMaterials, keep_deduction: keepDeduction, expected_total: newChargeTotal, reason: chargeReason.trim(), expected_version: chargeVersion };
-      const body = kind === 'charges' ? chargeBody : kind === 'cancel' ? { reason: cancelReason.trim(), expected_version: detail.version } : kind === 'receipt' ? { receipt_reference: receipt.trim(), ...receiptProof, expected_version: detail.version } : kind === 'sent' ? { language, expected_version: detail.version } : { payment_date: date, amount: detail.review.period.total_fee!, method, receipt_reference: receipt.trim() || null, note: note.trim() || null, ...receiptProof, expected_version: detail.version };
+      if (kind === 'undo' && !undoReady) return;
+      const undoBody = { reason: undoReason.trim(), expected_version: detail.version };
+      const body = kind === 'undo' ? undoBody : kind === 'charges' ? chargeBody : kind === 'cancel' ? { reason: cancelReason.trim(), expected_version: detail.version } : kind === 'receipt' ? { receipt_reference: receipt.trim(), ...receiptProof, expected_version: detail.version } : kind === 'sent' ? { language, expected_version: detail.version } : { payment_date: date, amount: detail.review.period.total_fee!, method, receipt_reference: receipt.trim() || null, note: note.trim() || null, ...receiptProof, expected_version: detail.version };
       if ((kind === 'receipt' || (kind === 'paid' && !replayPaid)) && !receiptReady) return;
       if (kind === 'receipt' && !receipt.trim()) return;
       if (kind === 'cancel' && (!cancelConfirmed || !cancelReason.trim())) return;
@@ -199,18 +206,26 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
         pendingPaid.current ??= { payment_date: date, amount: detail.review.period.total_fee!, method, receipt_reference: receipt.trim() || null, note: note.trim() || null, ...receiptProof, expected_version: detail.version, idempotency_key: token };
         writingPaid = true;
       }
-      const result = kind === 'charges' ? await billingAPI.editCharges(detail.id, { ...chargeBody, idempotency_key: token }, abort.signal) : kind === 'cancel' ? await billingAPI.cancelPayment(detail.id, { reason: cancelReason.trim(), expected_version: detail.version, idempotency_key: token }, abort.signal) : kind === 'receipt' ? await billingAPI.recordReceipt(detail.id, { receipt_reference: receipt.trim(), ...receiptProof, expected_version: detail.version, idempotency_key: token }, abort.signal) : kind === 'sent'
+      const result = kind === 'undo'
+        ? await billingAPI.undoPayment(detail.id, { ...undoBody, idempotency_key: token }, abort.signal)
+        : kind === 'charges' ? await billingAPI.editCharges(detail.id, { ...chargeBody, idempotency_key: token }, abort.signal) : kind === 'cancel' ? await billingAPI.cancelPayment(detail.id, { reason: cancelReason.trim(), expected_version: detail.version, idempotency_key: token }, abort.signal) : kind === 'receipt' ? await billingAPI.recordReceipt(detail.id, { receipt_reference: receipt.trim(), ...receiptProof, expected_version: detail.version, idempotency_key: token }, abort.signal) : kind === 'sent'
         ? await billingAPI.markPaymentSent(detail.id, { language, expected_version: detail.version, idempotency_key: token }, abort.signal)
         : await billingAPI.recordPayment(detail.id, pendingPaid.current!, abort.signal);
       if (abort.signal.aborted || current.current !== identity) return;
       if (result.id !== detail.id || result.student_id !== detail.student_id || (kind === 'receipt' && (result.status !== 'Paid' || !result.receipt_reference?.trim())) || (kind === 'paid' && (result.status !== 'Paid' || result.payment_date !== pendingPaid.current!.payment_date || result.received_method !== pendingPaid.current!.method || result.review.period.total_fee !== pendingPaid.current!.amount))) throw new Error('Could not verify this payment. Refresh before continuing.');
+      if (kind === 'undo' && (result.status !== 'Pending Payment' || result.version !== detail.version + 1)) {
+        throw new Error('Could not verify the correction. Refresh the payment.');
+      }
       await onUpdate(result, true);
+      if (kind === 'undo') {
+        setUndoVersion(null); setUndoReason(''); setNote(''); changeReceipt('');
+      }
       retry.current = null;
       if (kind === 'paid') { pendingPaid.current = null; setPaymentRetry(false); }
       if (abort.signal.aborted || current.current !== identity || !active.current) return;
       if (kind === 'receipt' && result.receipt_reference?.trim()) onReceiptSaved?.(result);
       setCollecting(false); setCancelling(false); setEditingCharges(false);
-      setNotice({ text: kind === 'charges' ? (detail.sent_at ? 'Charges updated. Send the revised fee message to the parent.' : 'Charges and fee message updated.') : kind === 'cancel' ? 'The linked enrollments have been cancelled.' : kind === 'receipt' ? 'KMS receipt reference saved.' : kind === 'sent' ? 'Fee message marked sent.' : 'Payment recorded for every linked enrollment.' });
+      setNotice({ text: kind === 'undo' ? 'Payment returned to Pending Payment. Attendance and schedules are unchanged.' : kind === 'charges' ? (detail.sent_at ? 'Charges updated. Send the revised fee message to the parent.' : 'Charges and fee message updated.') : kind === 'cancel' ? 'The linked enrollments have been cancelled.' : kind === 'receipt' ? 'KMS receipt reference saved.' : kind === 'sent' ? 'Fee message marked sent.' : 'Payment recorded for every linked enrollment.' });
     } catch (failure) {
       if (!abort.signal.aborted && current.current === identity) {
         if (writingPaid) {
@@ -309,6 +324,23 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       {paymentRetry && <div className="space-y-2"><p className="text-sm">The payment result is unconfirmed. Retry the original payment before changing its details.</p><Button type="button" disabled={busy} onClick={() => { void run('paid'); }}>Retry payment</Button></div>}
     </form>;
 
+  const undoForm = (
+    <form aria-label="Undo payment" className="space-y-3 rounded-lg border border-line bg-wash p-4"
+      onSubmit={event => { event.preventDefault(); void run('undo'); }}>
+      <h3 className="font-semibold">Undo payment of {formatMOP(detail.review.period.total_fee ?? 0, 0)}?</h3>
+      <p className="text-sm">This returns {plural(detail.lines.length, 'enrolment')} to Pending Payment.
+        {' '}Attendance and schedules stay unchanged. No money will be refunded.</p>
+      <Field label="Reason for undoing payment" id={undoId}>
+        <Textarea id={undoId} required maxLength={500} value={undoReason} disabled={busy}
+          onChange={event => setUndoReason(event.target.value)} />
+      </Field>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="danger" disabled={busy || !safe || !undoReady}>Confirm undo</Button>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => action === 'undo' ? onActionClose?.() : setUndoVersion(null)}>Keep payment</Button>
+      </div>
+    </form>
+  );
+
   if (action) {
     const canEdit = auth.isAdmin && canWrite && safe;
     const hasEditableCharges = canEditMaterials || hasDeduction;
@@ -325,6 +357,12 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       {action === 'charges' && canEdit && hasEditableCharges && !detail.batch_action_issue && chargeEditor}
       {action === 'paid' && <>{collectionHold}{(canEdit || paymentRetry) && collectionForm}</>}
       {action === 'cancel' && canEdit && <>{cancellationForm}<Button disabled={busy} onClick={onActionClose}>Keep enrollment</Button></>}
+      {action === 'undo' && canEdit && (undoOpen && detail.undo_payment_issue === null
+        ? <>
+            <p className="text-sm text-ink-subtle">{formatShortDate(detail.payment_date)} · {detail.received_method === 'cash' ? 'Cash' : 'Bank transfer'}</p>
+            {undoForm}
+          </>
+        : <p role="alert" className="text-sm">{detail.undo_payment_issue || 'This payment changed. Close and reopen it to review the latest details.'}</p>)}
       {action === 'message' && messagePanel}
       {notice && <p ref={resultNotice} tabIndex={-1} role={notice.error ? 'alert' : 'status'} className="text-sm">{notice.text}</p>}
       {unverified && <Button size="sm" disabled={busy} onClick={() => { void run('refresh'); }}>Refresh payment</Button>}
@@ -368,7 +406,15 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
     {detail.status === 'Paid' && <section aria-label="Received payment" className="space-y-3 border-t border-line pt-3"><h3 className="text-sm font-semibold">Received payment</h3><dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm"><dt className="text-ink-subtle">Payment date</dt><dd>{formatShortDate(detail.payment_date)}</dd><dt className="text-ink-subtle">Received by</dt><dd>{detail.received_method === 'bank_transfer' ? 'Bank transfer' : detail.received_method === 'autopay' ? 'Autopay' : detail.received_method === 'cash' ? 'Cash' : 'Not recorded'}</dd>{detail.receipt_reference && <><dt className="text-ink-subtle">KMS receipt</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{detail.receipt_reference}</dd></>}{detail.note && <><dt className="text-ink-subtle">Payment note</dt><dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{detail.note}</dd></>}</dl></section>}
     <BillingPaymentMessageStatus detail={detail} disabled={busy} expanded={messageOpen} controls={messageRegionId} onOpen={() => setMessageOpen(value => !value)} />
     {detail.status === 'Cancelled' && detail.note && <section className="space-y-1 border-t border-line pt-3"><h3 className="text-sm font-semibold">Reason for cancellation</h3><p className="min-w-0 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{detail.note}</p></section>}
-    {detail.status === 'Paid' && !detail.receipt_reference && (couponReceipt
+    {auth.isAdmin && canWrite && detail.status === 'Paid' && detail.undo_payment_issue !== undefined && (
+      detail.undo_payment_issue
+        ? <p className="text-sm text-ink-subtle">Undo payment is unavailable. {detail.undo_payment_issue}</p>
+        : undoOpen
+          ? undoForm
+          : <Button size="sm" variant="secondary" icon={Undo2} disabled={busy || !safe}
+              onClick={() => { setUndoReason(''); setUndoVersion(detail.version); }}>Undo payment</Button>
+    )}
+    {detail.status === 'Paid' && !undoOpen && !detail.receipt_reference && (couponReceipt
       ? <section className="space-y-3 rounded border border-line p-3"><h3 className="text-sm font-semibold">Coupon receipt</h3>{receiptEntryForm}</section>
       : auth.isAdmin && canWrite && <details className="rounded border border-line p-3"><summary className="cursor-pointer text-sm">Add KMS receipt (optional)</summary><div className="mt-3">{receiptEntryForm}</div></details>)}
 
@@ -386,7 +432,15 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       </section> : detail.lines.map(line => <div key={line.enrollment_id} className="space-y-2">{detail.lines.length > 1 && <h4 className="text-sm font-medium">Enrollment #{line.enrollment_id}</h4>}<BillingEnrollmentSessions enrollmentId={line.enrollment_id} studentId={detail.student_id} /></div>)}
     </section>
     <BillingChecks issues={renewalNotes} presentation="renewal" />
-    <details className="border-t border-line pt-3"><summary className="cursor-pointer text-sm">Payment history</summary><ol className="mt-3 space-y-2 text-xs">{detail.history.map((event, index) => <li key={index}>{({ schedule_adjusted: 'Enrollment schedule updated', supplement_paid: 'Additional tuition received', charges: 'Charges updated', confirmed: 'Enrollment created', sent: 'Message marked sent', paid: 'Payment recorded', receipt: 'KMS receipt recorded', kms_receipt: 'KMS receipt linked automatically', cancelled: 'Enrollment cancelled', cancel: 'Enrollment cancelled' } as Record<string, string>)[event.kind] ?? event.kind} · {event.actor_name} · {formatShortDate(event.created_at)}{event.reason && <p className="mt-1 whitespace-pre-wrap">{event.reason} · {formatMOP(event.previous_total ?? 0, 0)} → {formatMOP(event.total ?? 0, 0)}</p>}</li>)}</ol></details>
+    <details className="border-t border-line pt-3"><summary className="cursor-pointer text-sm">Payment history</summary><ol className="mt-3 space-y-2 text-xs">{detail.history.map((event, index) => <li key={index}>{({ schedule_adjusted: 'Enrollment schedule updated', supplement_paid: 'Additional tuition received', charges: 'Charges updated', confirmed: 'Enrollment created', sent: 'Message marked sent', paid: 'Payment recorded', payment_undone: 'Payment undone', receipt: 'KMS receipt recorded', kms_receipt: 'KMS receipt linked automatically', cancelled: 'Enrollment cancelled', cancel: 'Enrollment cancelled' } as Record<string, string>)[event.kind] ?? event.kind} · {event.actor_name} · {formatShortDate(event.created_at)}
+        {event.kind === 'paid' && event.total != null && <p className="mt-1">
+          {formatMOP(event.total, 0)} · {event.received_method === 'bank_transfer' ? 'Bank transfer' : event.received_method === 'autopay' ? 'Autopay' : 'Cash'}
+          {event.payment_date && ` · ${formatShortDate(event.payment_date)}`}
+        </p>}
+        {event.reason && <p className="mt-1 whitespace-pre-wrap break-words">{event.reason}
+          {event.previous_total != null && event.total != null && ` · ${formatMOP(event.previous_total, 0)} → ${formatMOP(event.total, 0)}`}
+        </p>}
+      </li>)}</ol></details>
     {notice && <p ref={resultNotice} tabIndex={-1} role={notice.error ? 'alert' : 'status'} className="text-sm">{notice.text}</p>}
     {unverified && <Button size="sm" disabled={busy} onClick={() => { void run('refresh'); }}>Refresh payment</Button>}
   </div>;
