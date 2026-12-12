@@ -104,12 +104,23 @@ def test_unpaid_increase_revises_bill_and_collection_pays_all_five(env):
     assert all(row.financial_status == 'Paid' for row in db.query(SessionLog).filter_by(enrollment_id=enrollment.id))
 
 
+def settle_extras(db, actor, payment, enrollment):
+    item = payment.snapshot['supplementary_payments'][0]
+    data = BillingSupplementPaidRequest(expected_version=payment.version, idempotency_key='settle-extras',
+        supplement_id=item['id'], enrollment_id=enrollment.id, amount=item['amount'],
+        payment_date=date(2026, 11, 25), method='bank_transfer')
+    record_supplement(db, payment, data, actor, as_of=date(2026, 11, 25))
+    db.commit()
+
+
 @pytest.mark.parametrize('paid', [True, False])
 def test_five_to_three_keeps_all_five_entitlements_and_original_fee(env, paid):
     _, db, actor, payment, enrollment = fixture_payment(env, paid=paid)
     _, payload = change(db, enrollment)
     apply(db, enrollment.id, payload, actor, as_of=date(2026, 11, 25))
     db.commit()
+    if paid:
+        settle_extras(db, actor, payment, enrollment)
     before = deepcopy(payment.snapshot['review'])
     proposal, payload = change(db, enrollment, day='Tue', key='change-back')
     assert len(proposal['pending_session_ids']) == 2 and proposal['additional_amount'] == 0
@@ -171,6 +182,8 @@ def test_repeated_decrease_then_increase_reuses_pending_entitlements(env):
             assert proposal['additional_amount'] == 0 and proposal['added_dates'] == []
         apply(db, enrollment.id, payload, actor, as_of=date(2026, 11, 25))
         db.commit()
+        if key == 'first-increase':
+            settle_extras(db, actor, payment, enrollment)
         assert_integrity(db, payment)
     assert enrollment.lessons_paid == 5
     assert len(payment.snapshot['supplementary_payments']) == 1
@@ -377,6 +390,7 @@ def test_decrease_cannot_create_entitlements_outside_existing_makeup_deadline(en
     _, payload = change(db, enrollment)
     apply(db, enrollment.id, payload, actor, as_of=date(2026, 11, 25))
     db.commit()
+    settle_extras(db, actor, payment, enrollment)
     monkeypatch.setattr(schedule_adjustments, 'BillingPolicy', lambda: SimpleNamespace(makeup_end=date(2027, 1, 20)))
     request = ScheduleChangeRequest(assigned_day='Tue', assigned_time='16:00 - 17:30', location='MSA', tutor_id=1, effective_date=date(2027, 1, 1))
     proposal = preview(db, enrollment, request, as_of=date(2026, 11, 25))
@@ -573,3 +587,142 @@ def test_undo_payment_keeps_supplementary_charges_intact(env):
     assert response.status_code == 409 and 'supplementary' in response.text
     assert payment.version == before and payment.status == 'Paid'
     assert enrollment.payment_status == 'Partially Paid'
+
+
+def test_shrink_only_unpaid_extras_then_restore_original_balance(env):
+    from billing.queue import pending_rows
+    from billing.evidence import load_contexts
+    _, db, actor, payment, enrollment = fixture_payment(env)
+    today = date(2026, 11, 25)
+    original = deepcopy(payment.snapshot['review'])
+    deadline = enrollment.payment_deadline
+    receipt = payment.received_amount, payment.payment_date
+    paid_ids = {row.id for row in db.query(SessionLog).filter_by(enrollment_id=enrollment.id)}
+    _, payload = change(db, enrollment)
+    apply(db, enrollment.id, payload, actor, as_of=today)
+    db.commit()
+    for day, count, balance in [('Wed', 4, 400), ('Tue', 3, 0)]:
+        proposal, payload = change(db, enrollment, day=day, key='reduce-' + day)
+        assert proposal['pending_session_ids'] == []
+        assert proposal['new_count'] == count
+        assert proposal['outstanding_before'] == balance + 400
+        assert proposal['outstanding_after'] == balance
+        assert proposal['removed_amount'] == 400
+        assert len(proposal['removed_sessions']) == 1
+        result = apply(db, enrollment.id, payload, actor, as_of=today)
+        db.commit()
+        assert apply(db, enrollment.id, payload, actor, as_of=today) == result
+        detail = assert_integrity(db, payment)
+        assert detail.outstanding_supplement_amount == balance
+        assert enrollment.lessons_paid == count and enrollment.revenue_total == count * 400
+        assert enrollment.payment_status == ('Partially Paid' if balance else 'Paid')
+        assert enrollment.payment_deadline == (date(2027, 1, 27) if balance else deadline)
+        assert payment.snapshot['review'] == original
+        assert (payment.received_amount, payment.payment_date) == receipt
+        assert payment.snapshot['period_schedule_changes'][-1]['reduced_supplements'][0]['amount'] == balance + 400
+        roots = db.query(SessionLog).filter_by(enrollment_id=enrollment.id).all()
+        assert len(roots) == count
+        assert {row.id for row in roots if row.financial_status == 'Paid'} == paid_ids
+        context = load_contexts(db, [enrollment.student_id], set(), as_of=today, basis='include_pending')[enrollment.student_id]
+        rows = pending_rows(context, [payment], {payment.id: [enrollment.id]}, {enrollment.id}, {}, today, date(2027, 1, 31))
+        if balance:
+            assert rows[0].total_fee == balance and rows[0].first_lesson_date == date(2027, 1, 27)
+        else:
+            assert not rows and not detail.supplementary_payments
+
+
+@pytest.mark.parametrize('activity', ['paid', 'notes', 'attended', 'classwork'])
+def test_new_activity_blocks_stale_removal(env, activity):
+    _, db, actor, payment, enrollment = fixture_payment(env)
+    today = date(2026, 11, 25)
+    _, payload = change(db, enrollment)
+    apply(db, enrollment.id, payload, actor, as_of=today)
+    db.commit()
+    proposal, payload = change(db, enrollment, day='Tue', key='reduce-all')
+    assert len(proposal['removed_sessions']) == 2
+    lesson = db.get(SessionLog, proposal['removed_sessions'][0]['session_id'])
+    if activity == 'paid':
+        settle_extras(db, actor, payment, enrollment)
+    elif activity == 'classwork':
+        from models import SessionExercise
+        db.add(SessionExercise(session_id=lesson.id, exercise_type='Classwork', created_by='test'))
+    elif activity == 'notes':
+        lesson.notes = 'Preserve this note'
+    else:
+        lesson.session_status = 'Attended'
+    db.commit()
+    with pytest.raises(HTTPException) as caught:
+        apply(db, enrollment.id, payload, actor, as_of=today)
+    assert caught.value.status_code == 409
+    db.rollback()
+    assert enrollment.lessons_paid == 5
+    assert_integrity(db, payment)
+
+
+@pytest.mark.parametrize('closure', [False, True])
+def test_december_six_wednesdays_to_five_or_four_tuesdays(env, closure, monkeypatch):
+    from routers import enrollments
+    client, db, actor = env
+    source = db.get(Enrollment, 11)
+    source.first_lesson_date = date(2026, 10, 16)
+    for index, row in enumerate(db.query(SessionLog).filter_by(enrollment_id=11).order_by(SessionLog.id)):
+        row.session_date = source.first_lesson_date + timedelta(weeks=index)
+    if closure:
+        db.add(Holiday(holiday_date=date(2026, 12, 29), holiday_name='Synthetic closure'))
+    db.commit()
+    _, _, detail = confirmed(client)
+    response = client.post(f"/api/billing/payments/{detail['id']}/paid", json=pay_payload(detail))
+    assert response.status_code == 200, response.text
+    payment = db.get(BillingPayment, detail['id'])
+    enrollment = db.get(Enrollment, detail['lines'][0]['enrollment_id'])
+    assert enrollment.lessons_paid == 4
+    effective = date(2026, 11, 25)
+    _, payload = change(db, enrollment, day='Wed', effective=effective)
+    apply(db, enrollment.id, payload, actor, as_of=effective)
+    db.commit()
+    assert enrollment.lessons_paid == 6
+    later, _ = change(db, enrollment, day='Tue', effective=date(2026, 12, 12))
+    assert later['new_count'] == (5 if closure else 6)
+    client.app.include_router(enrollments.router, prefix='/api')
+    monkeypatch.setattr(enrollments, 'billing_today', lambda _: date(2026, 12, 13))
+    url = f'/api/enrollments/{enrollment.id}'
+    data = dict(assigned_day='Tue', assigned_time='16:00 - 17:30', location='MSA', tutor_id=1,
+                effective_date=effective.isoformat(), review_period=True)
+    response = client.post(f'{url}/schedule-change-preview', json=data)
+    assert response.status_code == 200 and response.json()['can_apply'], response.text
+    proposal = response.json()['period_adjustment']
+    assert proposal['requires_past_confirmation']
+    assert proposal['moves'][0]['from_date'] == '2026-11-25'
+    assert [move['date'] for move in proposal['moves']] == [
+        f'2026-12-{day:02}' for day in range(1, 29 if closure else 30, 7)]
+    assert proposal['outstanding_before'] == 800
+    assert proposal['outstanding_after'] == (0 if closure else 400)
+    data.pop('review_period')
+    data.update(expected_adjustment_hash=proposal['review_hash'], idempotency_key='december-tuesday',
+                reason='Correct weekday', acknowledge_past_dates=True)
+    result = client.patch(f'{url}/apply-schedule-change', json=data)
+    assert result.status_code == 200, result.text
+    db.refresh(enrollment)
+    assert enrollment.lessons_paid == (4 if closure else 5)
+    assert payment.received_amount == 1600
+    assert_integrity(db, payment)
+
+
+def test_collect_reduced_supplement_and_preserve_paid_surplus(env, monkeypatch):
+    from routers import enrollments
+    _, db, actor, payment, enrollment = fixture_payment(env)
+    for day in ['Fri', 'Wed']:
+        _, payload = change(db, enrollment, day=day, key='switch-to-' + day)
+        apply(db, enrollment.id, payload, actor, as_of=date(2026, 11, 25))
+        db.commit()
+    monkeypatch.setattr(enrollments, 'billing_today', lambda _: date(2027, 1, 25))
+    row = next(item for item in enrollments.get_overdue_enrollments(None, None, db) if item.id == enrollment.id)
+    assert row.billing_payment_due_date == date(2027, 1, 27)
+    assert row.billing_supplement_amount == 400
+    settle_extras(db, actor, payment, enrollment)
+    proposal, payload = change(db, enrollment, day='Tue', key='shrink-after-collection')
+    assert proposal['removed_sessions'] == [] and len(proposal['pending_sessions']) == 1
+    apply(db, enrollment.id, payload, actor, as_of=date(2026, 11, 25))
+    db.commit()
+    assert enrollment.lessons_paid == 4 and enrollment.payment_status == 'Paid'
+    assert_integrity(db, payment)

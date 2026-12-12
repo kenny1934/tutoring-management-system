@@ -2879,6 +2879,7 @@ def _preview_schedule_change(enrollment_id, new_schedule, db):
     warnings = []
     today = billing_today(hk_now().date())
 
+    weekday_changed = (enrollment.assigned_day or '')[:3] != new_schedule.assigned_day[:3]
     effective = new_schedule.effective_date or today
     roots = [row.session_date for row in sessions if not row.make_up_for_id]
     coverage_from = enrollment.first_lesson_date or min(roots, default=today)
@@ -2886,7 +2887,7 @@ def _preview_schedule_change(enrollment_id, new_schedule, db):
     first_roots = [row for row in sessions if not row.make_up_for_id and row.session_date == coverage_from]
     can_move_first = first_roots and all(row.session_status == 'Scheduled' and not row.rescheduled_to_id
         and not any(other.make_up_for_id == row.id for other in sessions) for row in first_roots)
-    effective_min = None if can_move_first else coverage_from
+    effective_min = None if weekday_changed and can_move_first else coverage_from
 
     # Include backdated targets when checking holidays.
     end_range = max(today, coverage_through) + timedelta(weeks=52)
@@ -2913,17 +2914,18 @@ def _preview_schedule_change(enrollment_id, new_schedule, db):
                 reason=reason
             ))
         else:
-            # Calculate new date
+            # A tutor, time or location change preserves individual dates,
+            # including approved holidays and lessons moved off their usual day.
             new_date = calculate_new_session_date(
                 session.session_date,
                 enrollment.assigned_day,
                 new_schedule.assigned_day,
                 effective_date=new_schedule.effective_date,
-            )
+            ) if weekday_changed else session.session_date
 
             # Check for holiday
             original_new_date = new_date
-            is_holiday = new_date in holidays
+            is_holiday = weekday_changed and new_date in holidays
             holiday_name = holidays.get(new_date)
             shifted_date = None
             collision_shift = False
@@ -2940,7 +2942,7 @@ def _preview_schedule_change(enrollment_id, new_schedule, db):
             final_date = shifted_date if is_holiday else new_date
 
             # Check for collision with already-used dates (even if not a holiday)
-            if final_date in used_dates:
+            if weekday_changed and final_date in used_dates:
                 collision_shift = True
                 original_final = final_date
                 while final_date in used_dates or final_date in holidays:
@@ -2982,7 +2984,7 @@ def _preview_schedule_change(enrollment_id, new_schedule, db):
         )
 
     period_adjustment = None
-    if new_schedule.effective_date or new_schedule.review_period:
+    if weekday_changed and (new_schedule.effective_date or new_schedule.review_period):
         from billing.schedule_adjustments import preview as preview_period_adjustment
         period_adjustment = preview_period_adjustment(db, enrollment, new_schedule, as_of=today)
         if period_adjustment:
@@ -3001,6 +3003,8 @@ def _preview_schedule_change(enrollment_id, new_schedule, db):
             [(by_id[row.session_id], row.shifted_date or row.new_date, row.new_time_slot) for row in updatable_sessions],
             effective, today, effective_min, coverage_through)
         warnings.extend(backdate_issues)
+    if not weekday_changed and len(used_dates) < len(updatable_sessions):
+        warnings.append('Two sessions share a date. Choose separate times before applying this change.')
     can_apply = not conflicts and not backdate_issues and not (period_adjustment and period_adjustment['issues'])
 
     if conflicts:
@@ -3107,6 +3111,15 @@ async def apply_schedule_change(
             changes.effective_date or fresh.as_of, fresh.as_of, fresh.effective_date_min, fresh.coverage_through)
         if issues:
             raise HTTPException(409, ' '.join(issues))
+        if not backdated and (enrollment.assigned_day or '')[:3] == changes.assigned_day[:3]:
+            # Check final overrides before writing two sessions into the same slot.
+            from billing.workflow import time_range
+            by_date = {}
+            for _, day, time in legacy_targets:
+                start, end = time_range(time)
+                if any(start < stop and begin < end for begin, stop in by_date.get(day, [])):
+                    raise HTTPException(409, 'The changed sessions overlap. Choose different times.')
+                by_date.setdefault(day, []).append((start, end))
         if backdated:
             if not changes.acknowledge_past_dates:
                 raise HTTPException(422, 'Confirm the past dates before applying this schedule change.')
@@ -3856,4 +3869,4 @@ async def batch_renew(
         results=results,
         created_count=created_count,
         failed_count=failed_count
-    )
+    )

@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.4.32](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.31...v2.4.32) (2026-12-13)
+
+### Improvements
+
+* **Unpaid lessons**: When a weekday change reduces the number of lessons, review which unpaid extras will be removed and how much will still be due.
+* **Schedule changes**: Go to Enrolment detail → Edit schedule → Save to choose when a time, tutor or location change takes effect, including earlier lessons with no attendance recorded.
+
+### Bug Fixes
+
+* **Tutor selection**: After changing location, choose a tutor for the new centre before continuing to review.
+* **Payment reminders**: See the updated due date when an unpaid extra lesson moves.
+
 ## [2.4.31](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.30...v2.4.31) (2026-12-12)
 
 ### New Features

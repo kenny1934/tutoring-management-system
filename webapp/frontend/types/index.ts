@@ -2085,6 +2085,8 @@ export interface ScheduleChangePreviewResponse {
     previous_count: number; new_count: number; regular_count: number;
     moves: { session_id: number; from_date: string; from_time_slot?: string; date: string }[];
     pending_session_ids: number[]; added_dates: string[];
+    removed_sessions?: { session_id: number; date: string; time_slot: string }[];
+    removed_amount?: number; outstanding_before?: number; outstanding_after?: number;
     pending_sessions?: { session_id: number; date: string; time_slot: string }[];
     additional_amount: number; original_payment_status: string; issues: string[];
     past_dates?: string[]; requires_past_confirmation?: boolean;

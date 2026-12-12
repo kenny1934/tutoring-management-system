@@ -168,14 +168,17 @@ export function ScheduleChangeReviewModal({
     if ((adjustment || needsPastConfirmation) && !reason.trim()) return;
     if (needsPastConfirmation && !pastDatesConfirmed) return;
     submitRunning.current = true;
-    if (Object.values(overrides).some((override) => override.time && !parseTimeRange(override.time))) { submitRunning.current = false; return; }
+    if (hasInvalidTime) { submitRunning.current = false; return; }
     setIsSubmitting(true);
     try {
       // Build date and time overrides from the combined state
       const dateOverrides: Record<number, string> = {};
       const timeOverrides: Record<number, string> = {};
 
+      // A later effective date can exclude a lesson edited in the previous preview.
+      const included = new Set(preview.updatable_sessions.map(session => session.session_id));
       Object.entries(overrides).forEach(([sessionId, override]) => {
+        if (!included.has(Number(sessionId))) return;
         if (override.date) dateOverrides[Number(sessionId)] = override.date;
         if (override.time) timeOverrides[Number(sessionId)] = override.time;
       });
@@ -245,6 +248,8 @@ export function ScheduleChangeReviewModal({
   const hasWarnings = preview?.warnings && preview.warnings.length > 0;
   const reviewToday = preview?.as_of || billingToday();
   const selectedEffective = effectiveDate || preview?.period_adjustment?.effective_date || preview?.effective_date || reviewToday;
+  const hasEarlierScheduled = preview?.unchangeable_sessions.some(session =>
+    session.session_status === 'Scheduled' && session.session_date < selectedEffective);
   const targetDates = preview?.period_adjustment
     ? [...preview.period_adjustment.moves.map(move => move.date), ...preview.period_adjustment.added_dates]
     : (preview?.updatable_sessions ?? []).map(getEffectiveDate);
@@ -252,7 +257,11 @@ export function ScheduleChangeReviewModal({
   const needsPastConfirmation = !!preview && (preview.period_adjustment?.requires_past_confirmation || selectedEffective < reviewToday || pastDates.length > 0);
   const backdateProof = JSON.stringify([enrollmentId, newSchedule, selectedEffective, targetDates, overrides, preview?.period_adjustment?.review_hash]);
   useEffect(() => { setPastDatesConfirmed(false); }, [backdateProof]);
-  const canApply = !!preview && preview.enrollment_id === enrollmentId && !previewLoading && !previewError && (!(preview.period_adjustment || needsPastConfirmation) || !!reason.trim()) && (!needsPastConfirmation || pastDatesConfirmed) && (preview?.can_apply ?? false) && Object.values(overrides).every((override) => !override.time || !!parseTimeRange(override.time));
+  const hasInvalidTime = preview?.updatable_sessions.some(session => {
+    const time = overrides[session.session_id]?.time;
+    return time && !parseTimeRange(time);
+  });
+  const canApply = !!preview && preview.enrollment_id === enrollmentId && !previewLoading && !previewError && (!(preview.period_adjustment || needsPastConfirmation) || !!reason.trim()) && (!needsPastConfirmation || pastDatesConfirmed) && (preview?.can_apply ?? false) && !hasInvalidTime;
 
   // Format schedule change summary
   const changeSummary = useMemo(() => {
@@ -311,7 +320,21 @@ export function ScheduleChangeReviewModal({
         )
       }
     >
-      {preview?.enrollment_id === enrollmentId && currentSchedule.day.slice(0, 3) !== newSchedule.day.slice(0, 3) && <Field label="Change effective from" id="schedule-effective-date" className="mb-4"><Input id="schedule-effective-date" type="date" value={selectedEffective} min={(preview.period_adjustment ? preview.period_adjustment.effective_date_min ?? preview.period_adjustment.coverage_from : preview.effective_date_min) || undefined} max={preview.period_adjustment?.coverage_through || preview.coverage_through || undefined} disabled={isSubmitting} onChange={event => setEffectiveDate(event.target.value)} /></Field>}
+      {preview?.enrollment_id === enrollmentId && (
+        <Field label="Change effective from" id="schedule-effective-date" className="mb-4">
+          <Input
+            id="schedule-effective-date"
+            type="date"
+            value={selectedEffective}
+            min={(preview.period_adjustment
+              ? preview.period_adjustment.effective_date_min ?? preview.period_adjustment.coverage_from
+              : preview.effective_date_min) || undefined}
+            max={preview.period_adjustment?.coverage_through || preview.coverage_through || undefined}
+            disabled={isSubmitting}
+            onChange={event => setEffectiveDate(event.target.value)}
+          />
+        </Field>
+      )}
       {previewLoading ? (
         <div className="text-center py-12">
           <Loader2 className="h-8 w-8 animate-spin mx-auto text-accent-ink" />
@@ -388,10 +411,15 @@ export function ScheduleChangeReviewModal({
                 <div className="flex items-center gap-2">
                   <AlertCircle className="h-4 w-4 text-ink-subtle" />
                   <span className="font-medium text-sm text-foreground">
-                    Cannot Change ({preview.unchangeable_sessions.length} sessions)
+                    Sessions left unchanged ({preview.unchangeable_sessions.length})
                   </span>
                 </div>
               </div>
+              {hasEarlierScheduled && (
+                <p className="px-3 py-2 text-xs text-foreground/70">
+                  To include earlier unchecked sessions, set “Change effective from” to the first date you want to change.
+                </p>
+              )}
               <div className="max-h-[150px] overflow-y-auto">
                 <table className="w-full text-xs">
                   <tbody className="divide-y divide-line">
@@ -408,7 +436,7 @@ export function ScheduleChangeReviewModal({
                         </td>
                         <td className="px-3 py-1.5">
                           <span className="text-ink-subtle italic">
-                            {session.reason}
+                            {session.reason === 'Past date' ? 'Before effective date' : session.reason}
                           </span>
                         </td>
                       </tr>

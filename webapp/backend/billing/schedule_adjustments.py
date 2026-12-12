@@ -22,6 +22,37 @@ def supplements(payment, enrollment_id=None):
             if enrollment_id is None or item['enrollment_id'] == enrollment_id]
 
 
+def current_supplements(snapshot, enrollment_id=None):
+    """Use the latest timetable for collection without rewriting the original quote."""
+    schedules = snapshot.get('teaching_schedules', {}).get('lessons', {})
+    items = [deepcopy(item) for item in snapshot.get('supplementary_payments', [])
+             if enrollment_id is None or item['enrollment_id'] == enrollment_id]
+    for item in items:
+        for lesson in item['lessons']:
+            current = schedules.get(str(lesson['session_id']), {}).get('current')
+            if current:
+                lesson.update({key: current[key] for key in ('date', 'time_slot', 'location')})
+    return items
+
+
+def _has_activity(db, lessons, locked):
+    from models import (ExtensionRequest, HomeworkCompletion, LessonInk, MakeupProposal,
+                        SessionExercise, TutorMemo, WecomMessageLog)
+    if any(row.attendance_mark_time or row.attendance_marked_by or row.notes or row.performance_rating
+           or row.lesson_number is not None or row.exam_revision_slot_id or row.summer_session_id
+           for row in lessons):
+        return True
+    ids = [row.id for row in lessons]
+    # Include links that would otherwise silently cascade or be set to NULL.
+    for column in (SessionLog.make_up_for_id, SessionLog.rescheduled_to_id, ExtensionRequest.session_id,
+                   SessionExercise.session_id, HomeworkCompletion.current_session_id, LessonInk.session_id,
+                   MakeupProposal.original_session_id, TutorMemo.linked_session_id, WecomMessageLog.session_id):
+        query = db.query(column).filter(column.in_(ids))
+        if (query.with_for_update() if locked else query).first():
+            return True
+    return False
+
+
 def extra_lessons(payment, enrollment_id=None):
     return [lesson for item in supplements(payment, enrollment_id) for lesson in item['lessons']]
 
@@ -130,6 +161,20 @@ def preview(db, enrollment, change, *, as_of, locked=False):
                        and row.location == change.location for row in protected):
                 target_dates.append(day)
         day += timedelta(days=7)
+    # A surplus reduces outstanding additions first, even if a paid lesson
+    # now falls later in the timetable. Original quote lines stay intact.
+    excluded_ids = {row.id for row in movable}
+    unpaid = [item for item in supplements(payment, enrollment.id) if item['status'] == 'Pending Payment']
+    unpaid_ids = {lesson['session_id'] for item in unpaid for lesson in item['lessons']}
+    surplus = max(0, len(movable) - len(target_dates))
+    removed = [row for row in movable if row.id in unpaid_ids][-surplus:] if surplus else []
+    if removed:
+        if (payment.status != 'Paid' or any(row.financial_status != 'Unpaid' for row in removed)
+                or any(item.get(key) is not None for item in unpaid
+                       for key in ('received_amount', 'payment_date', 'received_method', 'receipt_reference', 'paid_at'))
+                or _has_activity(db, removed, locked)):
+            issues.append('Review the linked records before removing unpaid sessions.')
+        movable = [row for row in movable if row not in removed]
     moves = [{'session_id': row.id, 'from_date': row.session_date.isoformat(), 'from_time_slot': row.time_slot, 'date': day.isoformat()}
              for row, day in zip(movable, target_dates)]
     pending = [row.id for row in movable[len(target_dates):]]
@@ -143,7 +188,6 @@ def preview(db, enrollment, change, *, as_of, locked=False):
     if remainder or unit <= 0:
         issues.append('Review the agreed per-session fee before changing this enrollment.')
     positions = [(move['date'], change.assigned_time) for move in moves] + [(day, change.assigned_time) for day in added]
-    excluded_ids = {row.id for row in movable}
     for day, time in positions:
         begin, end = time_range(time)
         if any(other.id not in excluded_ids and other.session_date.isoformat() == day
@@ -162,13 +206,19 @@ def preview(db, enrollment, change, *, as_of, locked=False):
             if claim.lesson_date.isoformat() == day and begin < other_end and other_begin < end:
                 issues.append(f'Another confirmed lesson already covers {day}.')
     first_lesson = min([enrollment.first_lesson_date, *[date.fromisoformat(day) for day, _ in positions]])
+    outstanding = sum(item['amount'] for item in unpaid)
     proposal = {'payment_id': payment.id, 'payment_version': payment.version,
                 'effective_date_min': effective_min.isoformat(),
                 'previous_first_lesson_date': enrollment.first_lesson_date.isoformat(),
                 'first_lesson_date': first_lesson.isoformat(),
                 'effective_date': effective.isoformat(), 'coverage_from': start.isoformat(),
                 'coverage_through': through.isoformat(), 'previous_count': enrollment.lessons_paid,
-                'regular_count': len(moves) + len(added), 'new_count': enrollment.lessons_paid + len(added),
+                'regular_count': len(moves) + len(added), 'new_count': enrollment.lessons_paid + len(added) - len(removed),
+                'removed_sessions': [{'session_id': row.id, 'date': row.session_date.isoformat(),
+                                      'time_slot': row.time_slot} for row in removed],
+                'removed_amount': unit * len(removed),
+                'outstanding_before': outstanding,
+                'outstanding_after': outstanding - unit * len(removed) + (unit * len(added) if payment.status == 'Paid' else 0),
                 'moves': moves, 'pending_session_ids': pending,
                 'pending_sessions': [{'session_id': row.id, 'date': row.session_date.isoformat(),
                                       'time_slot': row.time_slot} for row in movable if row.id in pending],
@@ -182,6 +232,40 @@ def preview(db, enrollment, change, *, as_of, locked=False):
         row.session_status, row.financial_status, row.make_up_for_id, row.rescheduled_to_id] for row in all_sessions],
         'holidays': sorted(holidays)})
     return proposal
+
+
+def _remove_unpaid(db, state, enrollment, proposal):
+    """Release only reviewed, unused supplements under the schedule editor locks."""
+    ids = {row['session_id'] for row in proposal['removed_sessions']}
+    if not ids:
+        return []
+    payment = state['payment']
+    snapshot = deepcopy(payment.snapshot)
+    before = []
+    for item in snapshot['supplementary_payments']:
+        if item['enrollment_id'] != enrollment.id or item['status'] != 'Pending Payment':
+            continue
+        kept = [lesson for lesson in item['lessons'] if lesson['session_id'] not in ids]
+        if len(kept) != len(item['lessons']):
+            before.append(deepcopy(item))
+            item['amount'] = item['amount'] // len(item['lessons']) * len(kept)
+            item['lessons'] = kept
+    snapshot['supplementary_payments'] = [item for item in snapshot['supplementary_payments'] if item['lessons']]
+    for session_id in ids:
+        snapshot.get('teaching_schedules', {}).get('lessons', {}).pop(str(session_id), None)
+    payment.snapshot = snapshot
+    enrollment.lessons_paid -= len(ids)
+    enrollment.revenue_total -= proposal['removed_amount']
+    enrollment.payment_status = enrollment_status(payment, enrollment.id)
+    # Free the old slots before moving the retained lessons into place.
+    for claim in state['claims']:
+        if claim.session_id in ids:
+            db.delete(claim)
+    state['claims'] = [claim for claim in state['claims'] if claim.session_id not in ids]
+    db.flush()
+    db.query(SessionLog).filter(SessionLog.id.in_(ids)).delete(synchronize_session='fetch')
+    state['lessons'] = [row for row in state['lessons'] if row.id not in ids]
+    return before
 
 
 def apply(db, enrollment_id, change, actor, *, as_of):
@@ -217,6 +301,7 @@ def apply(db, enrollment_id, change, actor, *, as_of):
         raise HTTPException(422, 'Apply the reviewed period dates together. Reschedule individual sessions afterwards.')
     if not change.reason or not change.reason.strip():
         raise HTTPException(422, 'Explain why the enrollment schedule is changing.')
+    removed_from = _remove_unpaid(db, state, enrollment, proposal)
     own = {row.id: row for row in state['lessons'] if row.enrollment_id == enrollment_id}
     for field in ('assigned_day', 'assigned_time', 'location', 'tutor_id'):
         setattr(enrollment, field, getattr(change, field))
@@ -264,11 +349,16 @@ def apply(db, enrollment_id, change, actor, *, as_of):
                 'created_at': utc_now().isoformat(), 'reason': change.reason.strip(),
                 'payment_date': None, 'received_method': None, 'receipt_reference': None})
             enrollment.payment_status = 'Partially Paid'
-            enrollment.payment_deadline = min(date.fromisoformat(lesson['date']) for item in snapshot['supplementary_payments'] if item['enrollment_id'] == enrollment.id and item['status'] == 'Pending Payment' for lesson in item['lessons'])
         else:
             # Extend an unpaid quote, preserving the previous agreed revision.
             _extend_unpaid(db, payment, snapshot, additions, proposal, actor)
             enrollment.fee_message_sent = False
+    if payment.status == 'Paid' and (removed_from or supplements(payment, enrollment_id) or additions):
+        collection = state['review'].period.collection
+        enrollment.payment_deadline = min(
+            (date.fromisoformat(lesson['date']) for item in current_supplements(snapshot, enrollment_id)
+             if item['status'] == 'Pending Payment' for lesson in item['lessons']),
+            default=collection.debit_to or collection.due_before_lesson)
     if payment.status == 'Pending Payment':
         from .messages import prepare_adjusted_fee_messages
         reviewed = BillingDraftReview.model_validate(snapshot['review'])
@@ -290,7 +380,8 @@ def apply(db, enrollment_id, change, actor, *, as_of):
         for _, row, _ in workflow.payment_rows(db, payment):
             row.fee_message_sent = False
     snapshot.setdefault('period_schedule_changes', []).append({
-        **proposal, 'acknowledged_past_dates': change.acknowledge_past_dates, 'before_review': before_review, 'before_request': before_request, 'sent_at': previous_sent_at, 'reason': change.reason.strip(),
+        **proposal, 'reduced_supplements': removed_from,
+        'acknowledged_past_dates': change.acknowledge_past_dates, 'before_review': before_review, 'before_request': before_request, 'sent_at': previous_sent_at, 'reason': change.reason.strip(),
         'actor_id': actor.id, 'changed_at': utc_now().isoformat()})
     payment.snapshot = snapshot
     # A supplement must not reallocate discounts from lessons already taught.
@@ -309,7 +400,8 @@ def apply(db, enrollment_id, change, actor, *, as_of):
     if issues:
         raise HTTPException(409, 'The schedule could not be saved: ' + ' '.join(issues))
     result = ScheduleChangeResult(enrollment_id=enrollment.id, sessions_updated=len(proposal['moves']),
-        message=(f"Schedule updated. {len(additions)} additional session(s); "
+        message=("Schedule updated. " + (f"{len(proposal['removed_sessions'])} unpaid session(s) removed. "
+                 if removed_from else f"{len(additions)} additional session(s). ") +
                  f"{len(proposal['pending_session_ids'])} session(s) need rescheduling."))
     workflow.save_operation(db, account, change, payload_hash, 'schedule_adjusted', actor, result, payment)
     return result

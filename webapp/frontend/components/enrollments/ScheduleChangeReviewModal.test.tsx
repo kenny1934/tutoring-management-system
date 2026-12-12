@@ -107,3 +107,58 @@ it('keeps legacy session dates when only the enrollment timetable is changed', a
   await waitFor(() => expect(mocks.apply).toHaveBeenCalledWith(20, expect.objectContaining({
     effective_date: '2026-11-18', apply_to_sessions: false, assigned_day: 'Wed' })));
 });
+
+it.each([400, 0])('shows removed unpaid dates and the revised MOP %i balance', async balance => {
+  const removed_sessions = ['2027-01-29', '2027-01-22'].slice(0, balance ? 1 : 2)
+    .map((date, index) => ({ session_id: 5 - index, date, time_slot: schedule.time }));
+  mocks.preview.mockResolvedValue({ enrollment_id: 20, period_adjustment: { ...proposal,
+    previous_count: 5, new_count: 5 - removed_sessions.length, added_dates: [], additional_amount: 0,
+    removed_sessions, removed_amount: 800 - balance, outstanding_before: 800, outstanding_after: balance },
+    updatable_sessions: [], unchangeable_sessions: [], conflicts: [], warnings: [], can_apply: true });
+  mount();
+  expect(await screen.findByText(`Outstanding balance for this enrollment drops from MOP 800 to MOP ${balance}.`)).toBeInTheDocument();
+  expect(screen.getAllByText('Remove unpaid session')).toHaveLength(removed_sessions.length);
+  expect(screen.getByRole('list', { name: 'Session changes' })).toHaveTextContent('Jan 29, 2027');
+  expect(screen.queryByText('Pending make-up')).not.toBeInTheDocument();
+  expect(!!screen.queryByText(/Enrollment returns to Paid/)).toBe(!balance);
+});
+
+it('explains how to include unchecked lessons before the effective date', async () => {
+  mocks.preview.mockResolvedValue({ enrollment_id: 20, as_of: '2026-12-13',
+    period_adjustment: { ...proposal, effective_date: '2026-12-13', coverage_from: '2026-11-25', coverage_through: '2026-12-31' },
+    updatable_sessions: [], unchangeable_sessions: [{ session_id: 7, session_date: '2026-11-25',
+      session_status: 'Scheduled', time_slot: schedule.time, tutor_name: schedule.tutorName, reason: 'Past date' }],
+    conflicts: [], warnings: [], can_apply: true });
+  mount({ ...schedule, day: 'Wed' }, 'Tue');
+  expect(await screen.findByText(/To include earlier unchecked sessions/)).toBeInTheDocument();
+  expect(screen.getByText('Before effective date')).toBeInTheDocument();
+  expect(screen.getByLabelText('Change effective from')).toHaveAttribute('min', '2026-11-25');
+});
+
+it.each([
+  { time: '17:00 - 18:30' },
+  { tutorId: 3, tutorName: 'Second Tutor' },
+  { location: 'MSB', tutorId: 3, tutorName: 'Second Tutor' },
+])('backdates a same-weekday change with confirmation for %o', async change => {
+  const next = { ...schedule, ...change };
+  mocks.preview.mockImplementation(async (_id, request) => ({
+    enrollment_id: 20, as_of: '2026-11-26', effective_date: request.effective_date || '2026-11-26',
+    effective_date_min: '2026-11-03', coverage_through: '2026-12-29',
+    updatable_sessions: request.effective_date ? [{ session_id: 7, current_date: '2026-11-24',
+      current_time_slot: schedule.time, new_date: '2026-11-24', new_time_slot: next.time,
+      current_tutor_name: schedule.tutorName, new_tutor_name: next.tutorName, is_holiday: false }] : [],
+    unchangeable_sessions: [], conflicts: [], warnings: [], can_apply: true }));
+  render(<ScheduleChangeReviewModal isOpen enrollmentId={20} currentSchedule={schedule}
+    newSchedule={next} onClose={vi.fn()} onSuccess={vi.fn()} />);
+  fireEvent.change(await screen.findByLabelText('Change effective from'), { target: { value: '2026-11-24' } });
+  const confirm = await screen.findByRole('checkbox', { name: 'I confirm the past dates are correct.' });
+  const submit = screen.getByRole('button', { name: 'Apply changes' });
+  expect(submit).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Reason for the change'), { target: { value: 'Correct timetable' } });
+  expect(submit).toBeDisabled();
+  fireEvent.click(confirm);
+  fireEvent.click(submit);
+  await waitFor(() => expect(mocks.apply).toHaveBeenCalledWith(20, expect.objectContaining({
+    effective_date: '2026-11-24', acknowledge_past_dates: true, reason: 'Correct timetable',
+    location: next.location, tutor_id: next.tutorId, assigned_time: next.time, apply_to_sessions: true })));
+});

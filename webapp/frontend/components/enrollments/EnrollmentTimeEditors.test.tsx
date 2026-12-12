@@ -11,7 +11,8 @@ const data = vi.hoisted(() => ({
     tutor_name: 'Synthetic Tutor', assigned_day: 'Wed', assigned_time: '18:00-19:30',
     location: 'MSA', enrollment_type: 'Regular', payment_status: 'Paid', lessons_paid: 6,
     first_lesson_date: '2026-11-04' },
-  tutors: [{ id: 2, tutor_name: 'Synthetic Tutor', default_location: 'MSA', is_active_tutor: true }],
+  tutors: [{ id: 2, tutor_name: 'Synthetic Tutor', default_location: 'MSA', is_active_tutor: true },
+    { id: 3, tutor_name: 'Second Tutor', default_location: 'MSB', is_active_tutor: true }],
   empty: [], update: vi.fn(),
 }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: '31' }), useRouter: () => ({ push: vi.fn() }) }));
@@ -21,7 +22,7 @@ vi.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ showToast: vi.fn(
 vi.mock('@/lib/hooks', () => ({
   invalidateCaches: data.invalidate,
   useEnrollment: () => ({ data: { ...data.enrollment, billing_payment_id: data.linkedPaymentId }, mutate: vi.fn() }),
-  useEnrollmentSessions: () => ({ data: data.empty }), useLocations: () => ({ data: ['MSA'] }),
+  useEnrollmentSessions: () => ({ data: data.empty }), useLocations: () => ({ data: ['MSA', 'MSB'] }),
   useTutors: () => ({ data: data.tutors }), usePageTitle: vi.fn(), useHolidays: () => ({ data: data.empty }),
   useHideSupersededSessions: () => [false, vi.fn()], useSummerApplication: () => ({}),
 }));
@@ -37,7 +38,7 @@ vi.mock('@/components/sessions/SessionDetailPopover', () => ({ SessionDetailPopo
 vi.mock('@/components/ui/confirm-dialog', () => ({ ConfirmDialog: () => null }));
 vi.mock('@/components/tutors/TutorLink', () => ({ TutorLink: () => <span>Synthetic Tutor</span> }));
 vi.mock('./ScheduleChangeReviewModal', () => ({
-  ScheduleChangeReviewModal: ({ isOpen, newSchedule }: { isOpen: boolean; newSchedule: { time: string } }) => isOpen ? <div data-testid="schedule-review">{newSchedule.time}</div> : null,
+  ScheduleChangeReviewModal: ({ isOpen, newSchedule }: { isOpen: boolean; newSchedule: { time: string; location: string; tutorId: number; tutorName: string } }) => isOpen ? <div data-testid="schedule-review">{newSchedule.time} {newSchedule.location} {newSchedule.tutorId} {newSchedule.tutorName}</div> : null,
 }));
 
 beforeEach(() => {
@@ -56,6 +57,25 @@ for (const surface of ['page', 'popover'] as const) {
         enrollment={data.enrollment as Enrollment} isOpen onClose={vi.fn()} clickPosition={{ x: 20, y: 20 }} />); });
       fireEvent.click(screen.getByRole('button', { name: 'Edit schedule' }));
     }
+    it('requires a new tutor after a location change and reviews only the selected tutor', async () => {
+      await open();
+      const save = screen.getByRole('button', { name: 'Save' });
+      const tutor = screen.getByLabelText('Tutor');
+      fireEvent.change(screen.getByLabelText(surface === 'page' ? 'Location' : 'Loc'), { target: { value: 'MSB' } });
+      expect(tutor).toHaveValue('');
+      expect(screen.queryByRole('option', { name: 'Synthetic Tutor' })).not.toBeInTheDocument();
+      expect(save).toBeDisabled();
+      fireEvent.click(save);
+      expect(screen.queryByTestId('schedule-review')).not.toBeInTheDocument();
+      fireEvent.change(tutor, { target: { value: '3' } });
+      expect(save).toBeEnabled();
+      fireEvent.change(tutor, { target: { value: '' } });
+      expect(save).toBeDisabled();
+      fireEvent.change(tutor, { target: { value: '3' } });
+      fireEvent.click(save);
+      expect(screen.getByTestId('schedule-review')).toHaveTextContent('MSB 3 Second Tutor');
+      expect(data.update).not.toHaveBeenCalled();
+    });
     it('opens unspaced custom times in clocks and reviews a formatted valid change', async () => {
       await open();
       expect(screen.getByLabelText('Start time')).toHaveValue('18:00');
