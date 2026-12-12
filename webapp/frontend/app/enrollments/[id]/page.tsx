@@ -159,7 +159,7 @@ export default function EnrollmentDetailPage() {
 
     // Check if this is a schedule edit with schedule field changes
     if (isEditingSchedule) {
-      if (!parseTimeRange(editForm.assigned_time || "")) return;
+      if (!scheduleReady) return;
       const dayChanged = editForm.assigned_day !== enrollment.assigned_day;
       const timeChanged = !sameTimeSlot(editForm.assigned_time, enrollment.assigned_time);
       const locationChanged = editForm.location !== enrollment.location;
@@ -482,6 +482,8 @@ export default function EnrollmentDetailPage() {
       getTutorSortName(a.tutor_name).localeCompare(getTutorSortName(b.tutor_name))
     );
   }, [allTutors, editForm.location, editForm.tutor_id, enrollment?.location]);
+  const selectedTutor = filteredTutors.find(tutor => tutor.id === editForm.tutor_id);
+  const scheduleReady = !!(editForm.assigned_day && editForm.location && selectedTutor && parseTimeRange(editForm.assigned_time || ""));
 
   // Day options
   const DAY_OPTIONS = [
@@ -764,7 +766,7 @@ export default function EnrollmentDetailPage() {
                     <Button variant="quiet" size="sm" onClick={handleCancelEdit} disabled={isSaving}>
                       Cancel
                     </Button>
-                    <Button variant="primary" size="sm" onClick={handleSave} disabled={isSaving || (isEditingSchedule && !parseTimeRange(editForm.assigned_time || ""))}>
+                    <Button variant="primary" size="sm" onClick={handleSave} disabled={isSaving || (isEditingSchedule && !scheduleReady)}>
                       {isSaving ? 'Saving...' : 'Save'}
                     </Button>
                   </div>
@@ -865,6 +867,7 @@ export default function EnrollmentDetailPage() {
                       <div className="flex-1 min-w-0">
                       <Select
                         id="edit-enrollment-tutor"
+                        disabled={!editForm.location}
                         value={editForm.tutor_id || ""}
                         onChange={(e) => handleFormChange("tutor_id", e.target.value ? parseInt(e.target.value) : null)}
                       >
@@ -1041,7 +1044,7 @@ export default function EnrollmentDetailPage() {
                     <Button variant="quiet" size="sm" onClick={handleCancelEdit} disabled={isSaving}>
                       Cancel
                     </Button>
-                    <Button variant="primary" size="sm" onClick={handleSave} disabled={isSaving || (isEditingSchedule && !parseTimeRange(editForm.assigned_time || ""))}>
+                    <Button variant="primary" size="sm" onClick={handleSave} disabled={isSaving || (isEditingSchedule && !scheduleReady)}>
                       {isSaving ? 'Saving...' : 'Save'}
                     </Button>
                   </div>
@@ -1742,7 +1745,7 @@ export default function EnrollmentDetailPage() {
       )}
 
       {/* Schedule Change Review Modal */}
-      {enrollment && (
+      {enrollment && selectedTutor && (
         <ScheduleChangeReviewModal
           isOpen={isScheduleModalOpen}
           onClose={() => {
@@ -1761,8 +1764,8 @@ export default function EnrollmentDetailPage() {
             day: editForm.assigned_day || enrollment.assigned_day || '',
             time: editForm.assigned_time || enrollment.assigned_time || '',
             location: editForm.location || enrollment.location || '',
-            tutorId: editForm.tutor_id || enrollment.tutor_id || 0,
-            tutorName: allTutors.find(t => t.id === (editForm.tutor_id || enrollment.tutor_id))?.tutor_name || '',
+            tutorId: selectedTutor.id,
+            tutorName: selectedTutor.tutor_name,
           }}
           onSuccess={handleScheduleChangeSuccess}
         />

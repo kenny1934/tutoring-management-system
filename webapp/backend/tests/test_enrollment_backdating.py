@@ -153,3 +153,48 @@ def test_unlinked_enrollment_accepts_an_earlier_week_with_confirmation(setup):
     asyncio.run(enrollments.apply_schedule_change(20, ApplyScheduleChangeRequest(**data, acknowledge_past_dates=True), db, actor))
     assert row.session_date == block.first_lesson_date == date(2026, 11, 18)
     assert block.lessons_paid == 4 and block.payment_status == 'Paid'
+
+
+@pytest.mark.parametrize('changes', [
+    {'assigned_time': '17:00 - 18:30'},
+    {'tutor_id': 2},
+    {'location': 'MSB', 'tutor_id': 2},
+])
+def test_same_weekday_backdate_preserves_dates_and_attendance(setup, changes):
+    from models import Holiday
+    db, actor, block = setup
+    db.add(Tutor(id=2, tutor_name='Second Tutor', user_email='second@example.test', role='Tutor'))
+    lessons = db.query(SessionLog).filter_by(enrollment_id=block.id).order_by(SessionLog.session_date).all()
+    lessons[0].session_status = 'Scheduled'
+    lessons[2].session_status = 'Scheduled'
+    lessons[2].session_date = date(2026, 11, 18)
+    db.add(Holiday(holiday_date=date(2026, 11, 27), holiday_name='Synthetic exception'))
+    db.commit()
+    data = {**request(), 'assigned_day': 'Fri', 'effective_date': date(2026, 11, 13), **changes}
+    proposal = asyncio.run(enrollments.preview_schedule_change(20, ScheduleChangeRequest(**data), db, actor))
+    assert proposal.can_apply and not proposal.period_adjustment
+    assert [lesson.new_date for lesson in proposal.updatable_sessions] == [date(2026, 11, 18), date(2026, 11, 27)]
+    assert all(not lesson.shifted_date for lesson in proposal.updatable_sessions)
+    with pytest.raises(HTTPException, match='Confirm the past dates'):
+        asyncio.run(enrollments.apply_schedule_change(20, ApplyScheduleChangeRequest(**data), db, actor))
+    result = asyncio.run(enrollments.apply_schedule_change(20, ApplyScheduleChangeRequest(
+        **data, acknowledge_past_dates=True, reason='Correct timetable'), db, actor))
+    assert result.sessions_updated == 2
+    assert [row.session_date.day for row in lessons] == [6, 13, 18, 27]
+    assert lessons[1].session_status == 'Attended'
+    for row in lessons[:2]:
+        assert (row.time_slot, row.tutor_id, row.location) == ('16:00 - 17:30', 1, 'MSA')
+    for row in lessons[2:]:
+        assert (row.time_slot, row.tutor_id, row.location) == (data['assigned_time'], data['tutor_id'], data['location'])
+
+
+def test_same_weekday_change_cannot_merge_two_slots_on_one_date(setup):
+    db, actor, block = setup
+    day = date(2026, 11, 27)
+    db.add(SessionLog(student_id=101, tutor_id=1, enrollment_id=block.id, session_date=day,
+        time_slot='18:00 - 19:30', location='MSA', session_status='Scheduled', financial_status='Paid'))
+    db.commit()
+    data = {**request(), 'assigned_day': 'Fri', 'effective_date': day, 'assigned_time': '17:00 - 18:30'}
+    with pytest.raises(HTTPException, match='overlap'):
+        asyncio.run(enrollments.apply_schedule_change(20, ApplyScheduleChangeRequest(**data), db, actor))
+    assert db.query(SessionLog).filter_by(enrollment_id=block.id, session_date=day).count() == 2

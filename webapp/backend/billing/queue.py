@@ -205,8 +205,8 @@ def projection_row(context, holidays, as_of, through, policy):
 def pending_rows(context, payments, payment_enrollments, linked_ids, deadlines, as_of, through):
     rows = []
     for payment in payments:
-        from .schedule_adjustments import supplements
-        pending = [item for item in supplements(payment) if item['status'] == 'Pending Payment']
+        from .schedule_adjustments import current_supplements
+        pending = [item for item in current_supplements(payment.snapshot) if item['status'] == 'Pending Payment']
         if pending:
             dates = [date.fromisoformat(lesson['date']) for item in pending for lesson in item['lessons']]
             collection = CollectionWindow(method='manual', due_before_lesson=min(dates))

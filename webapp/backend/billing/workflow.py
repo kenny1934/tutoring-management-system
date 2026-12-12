@@ -386,13 +386,8 @@ def payment_detail(db, payment, *, include_pending_event=None):
                    'This payment account is inactive. Review it first.' if not account.active else
                    'This payment is included in an Autopay bank file.' if payment.status != 'Paid'
                    and claimed_payments(db, [payment.id]) else None)
-    from copy import deepcopy
-    shown_supplements = deepcopy(payment.snapshot.get('supplementary_payments', []))
-    for supplement in shown_supplements:
-        for lesson in supplement['lessons']:
-            current = payment.snapshot.get('teaching_schedules', {}).get('lessons', {}).get(str(lesson['session_id']), {}).get('current')
-            if current:
-                lesson.update({key: current[key] for key in ('date', 'time_slot', 'location')})
+    from .schedule_adjustments import current_supplements
+    shown_supplements = current_supplements(payment.snapshot)
     if not issues:
         from .messages import prepare_supplement_fee_messages
         for supplement in shown_supplements:

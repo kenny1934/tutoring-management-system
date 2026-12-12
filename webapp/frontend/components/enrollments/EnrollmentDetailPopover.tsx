@@ -276,8 +276,10 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
     }
   };
 
+  const selectedTutor = filteredTutors.find(tutor => tutor.id === editedTutorId);
+  const scheduleReady = !!(editedDay && editedLocation && selectedTutor && parseTimeRange(editedTime));
   const handleSaveSchedule = () => {
-    if (!parseTimeRange(editedTime)) return;
+    if (!scheduleReady) return;
     // Check if anything actually changed
     const dayChanged = editedDay !== enrollment.assigned_day;
     const timeChanged = !sameTimeSlot(editedTime, enrollment.assigned_time);
@@ -526,7 +528,7 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
                     e.stopPropagation();
                     handleSaveSchedule();
                   }}
-                  disabled={!parseTimeRange(editedTime)}
+                  disabled={!scheduleReady}
                   className="flex-1"
                 >
                   Save
@@ -869,7 +871,7 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
         />
 
         {/* Schedule Change Review Modal */}
-        <ScheduleChangeReviewModal
+        {selectedTutor && <ScheduleChangeReviewModal
           isOpen={isScheduleModalOpen}
           onClose={() => setIsScheduleModalOpen(false)}
           enrollmentId={enrollment.id}
@@ -884,11 +886,11 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
             day: editedDay,
             time: editedTime,
             location: editedLocation,
-            tutorId: editedTutorId || 0,
-            tutorName: allTutors.find(t => t.id === editedTutorId)?.tutor_name || '',
+            tutorId: selectedTutor.id,
+            tutorName: selectedTutor.tutor_name,
           }}
           onSuccess={handleScheduleChangeSuccess}
-        />
+        />}
       </PopoverShell>
     </FloatingPortal>
   );

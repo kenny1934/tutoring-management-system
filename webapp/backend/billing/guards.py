@@ -310,7 +310,8 @@ def combine_overdue_payments(db: Session, responses, today):
             row.billing_payment_lesson_count = int(total.lesson_count)
             row.billing_payment_line_count = int(total.line_count)
         collection = payment.snapshot.get("review", {}).get("period", {}).get("collection", {}) if payment else {}
-        pending = [item for item in (payment.snapshot.get('supplementary_payments', []) if payment else []) if item['status'] != 'Paid']
+        from .schedule_adjustments import current_supplements
+        pending = [item for item in current_supplements(payment.snapshot if payment else {}) if item['status'] != 'Paid']
         if pending:
             collection = {'method': 'manual', 'due_before_lesson': min(lesson['date'] for item in pending for lesson in item['lessons'])}
             row.billing_supplement_amount = sum(item['amount'] for item in pending)
