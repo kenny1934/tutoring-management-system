@@ -12,7 +12,7 @@ import { useHaptic } from "@/lib/useHaptic";
 import type { ActionConfig, ActionButtonsProps } from "@/lib/actions/types";
 import type { Session } from "@/types";
 import { sessionActions } from "@/lib/actions";
-import { sessionsAPI } from "@/lib/api";
+import { ApiError, sessionsAPI } from "@/lib/api";
 import { preloadCurriculumSuggestions } from "@/lib/hooks";
 import { EditSessionModal } from "@/components/sessions/EditSessionModal";
 import { ExtensionRequestModal } from "@/components/sessions/ExtensionRequestModal";
@@ -452,7 +452,8 @@ export function SessionActionButtons({
       const updatedSession = await sessionsAPI.undoStatus(session.id);
       updateSessionInCache(updatedSession);
 
-      if (updatedSession.undone_from_status) {
+      const redoToken = updatedSession.redo_token;
+      if (updatedSession.undone_from_status && redoToken) {
         const undoneFromStatus = updatedSession.undone_from_status;
         const sessionId = session.id;
         showToast(
@@ -462,11 +463,11 @@ export function SessionActionButtons({
             label: "Undo",
             onClick: async () => {
               try {
-                const redoneSession = await sessionsAPI.redoStatus(sessionId, undoneFromStatus);
+                const redoneSession = await sessionsAPI.redoStatus(sessionId, undoneFromStatus, redoToken);
                 updateSessionInCache(redoneSession);
                 showToast("Status restored", "success");
               } catch (error) {
-                showToast("Failed to restore status", "error");
+                showToast(error instanceof ApiError && error.status === 409 ? error.message : "Failed to restore status", "error");
               }
             },
           }
@@ -476,7 +477,7 @@ export function SessionActionButtons({
       }
       onAction?.("undo", updatedSession);
     } catch (error) {
-      showToast("Failed to undo status", "error");
+      showToast(error instanceof ApiError && error.status === 409 ? error.message : "Failed to undo status", "error");
     } finally {
       setLoadingAction(null);
       onLoadingChange?.(session.id, false);

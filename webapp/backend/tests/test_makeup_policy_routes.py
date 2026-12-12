@@ -1,6 +1,6 @@
 """Existing workflow routes must enforce the common policy, using only SQLite."""
 import asyncio
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from inspect import signature
 
 import pytest
@@ -206,3 +206,114 @@ def test_pause_holds_unconfirmed_renewals_but_keeps_existing_debt(records, has_d
     else:
         assert row.stage == 'no_payment' and not row.ready_now
         assert row.note == 'Student paused'
+
+
+@pytest.fixture
+def unpaid_renewal(records):
+    db, admin = records
+    renewal = db.get(Enrollment, 12)
+    renewal.payment_status = 'Pending Payment'
+    renewal.payment_date = None
+    renewal.first_lesson_date = date(2027, 4, 5)
+    for i in range(5):
+        lesson = db.get(SessionLog, 120 + i)
+        lesson.session_date = renewal.first_lesson_date + timedelta(weeks=i)
+        lesson.financial_status = 'Unpaid'
+    booking = future_booking(db, when=NOW)
+    return db, admin, booking
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('mark', [
+    sessions.mark_session_attended, sessions.mark_session_no_show, sessions.mark_session_sick_leave,
+    sessions.mark_session_weather_cancelled, sessions.mark_session_rescheduled,
+])
+async def test_same_slot_undo_with_unpaid_renewal(unpaid_renewal, mark):
+    db, _, booking = unpaid_renewal
+    tutor = db.get(Tutor, booking.tutor_id)
+    await mark(booking.id, tutor, db)
+    marked = booking.session_status
+    undone = await sessions.undo_session_status(booking.id, tutor, db)
+    assert booking.session_status == 'Make-up Class'
+    assert booking.previous_session_status is None
+    assert booking.attendance_marked_by is None
+    assert booking.attendance_mark_time is None
+    assert booking.make_up_for_id == 110
+    assert db.get(SessionLog, 110).rescheduled_to_id == booking.id
+    assert db.get(Enrollment, 12).payment_status == 'Pending Payment'
+
+    await sessions.redo_session_status(booking.id, marked, tutor, db, undone['redo_token'])
+    assert booking.session_status == marked
+    assert bool(booking.attendance_mark_time) == (marked == 'Attended (Make-up)')
+
+
+@pytest.mark.anyio
+async def test_undo_does_not_displace_another_lesson(unpaid_renewal):
+    db, admin, booking = unpaid_renewal
+    await sessions.mark_session_sick_leave(booking.id, admin, db)
+    db.add(SessionLog(student_id=booking.student_id, tutor_id=2, session_date=NOW,
+                      time_slot=booking.time_slot, location=booking.location, session_status='Scheduled'))
+    db.commit()
+    with pytest.raises(HTTPException) as caught:
+        await sessions.undo_session_status(booking.id, admin, db)
+    assert caught.value.status_code == 409
+    assert booking.session_status == 'Sick Leave - Pending Make-up'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('bulk', [True, False])
+@pytest.mark.parametrize('attended', [True, False])
+async def test_correct_tutor_without_rebooking(unpaid_renewal, bulk, attended):
+    db, admin, booking = unpaid_renewal
+    if attended:
+        await sessions.mark_session_attended(booking.id, admin, db)
+    before = booking.session_status, booking.attendance_mark_time, booking.financial_status
+    if bulk:
+        sessions.bulk_change_tutor(sessions.BulkTutorChangeRequest(session_ids=[booking.id], tutor_id=2), admin, db)
+    else:
+        await sessions.update_session(booking.id, SessionUpdate(tutor_id=2), admin, db)
+    assert booking.tutor_id == 2
+    assert (booking.session_status, booking.attendance_mark_time, booking.financial_status) == before
+
+
+@pytest.mark.anyio
+async def test_changing_tutor_and_slot_still_needs_payment(unpaid_renewal):
+    db, admin, booking = unpaid_renewal
+    with pytest.raises(HTTPException) as caught:
+        await sessions.update_session(booking.id, SessionUpdate(tutor_id=2, time_slot='11:45 - 13:15'), admin, db)
+    assert caught.value.detail['error'] == 'MAKEUP_CURRENT_PAYMENT_REQUIRED'
+    assert booking.tutor_id == 3
+
+
+@pytest.mark.anyio
+async def test_stale_redo_cannot_overwrite_new_sick_leave(unpaid_renewal):
+    db, admin, booking = unpaid_renewal
+    tutor = db.get(Tutor, booking.tutor_id)
+    await sessions.mark_session_attended(booking.id, tutor, db)
+    undone = await sessions.undo_session_status(booking.id, tutor, db)
+    await sessions.mark_session_sick_leave(booking.id, admin, db)
+    with pytest.raises(HTTPException) as caught:
+        await sessions.redo_session_status(booking.id, 'Attended (Make-up)', tutor, db, undone['redo_token'])
+    assert caught.value.status_code == 409
+    assert booking.session_status == 'Sick Leave - Pending Make-up'
+    assert booking.attendance_mark_time is None
+
+
+@pytest.mark.anyio
+async def test_enrollment_editor_keeps_makeup_in_place_for_tutor_change(unpaid_renewal, monkeypatch):
+    from routers import enrollments
+    from schemas import ApplyScheduleChangeRequest
+
+    db, admin, booking = unpaid_renewal
+    monkeypatch.setattr(enrollments, 'billing_today', lambda _: NOW)
+    enrollment = db.get(Enrollment, booking.enrollment_id)
+    enrollment.tutor_id = 3
+    enrollment.assigned_time = booking.time_slot
+    db.commit()
+    await enrollments.apply_schedule_change(enrollment.id, ApplyScheduleChangeRequest(
+        assigned_day=enrollment.assigned_day, assigned_time=booking.time_slot,
+        location=booking.location, tutor_id=2), db, admin)
+    db.refresh(booking)
+    assert booking.tutor_id == 2
+    assert booking.session_date == NOW
+    assert booking.session_status == 'Make-up Class'

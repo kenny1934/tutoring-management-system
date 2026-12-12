@@ -3,7 +3,7 @@ Enrollments API endpoints.
 Provides CRUD access to enrollment data with filtering and session generation.
 """
 from fastapi import APIRouter, Depends, HTTPException, Query
-from utils.time_slots import time_slot_matches
+from utils.time_slots import same_time_slot, time_slot_matches
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, or_, func, select
 from typing import List, Optional
@@ -3125,7 +3125,9 @@ async def apply_schedule_change(
 
     for session, new_date, new_time in legacy_targets:
         if session.make_up_for_id or session.session_status == 'Make-up Class':
-            assert_makeup_entitlement(db, session, new_date)
+            same_slot = (new_date == session.session_date and changes.location == session.location
+                         and same_time_slot(new_time, session.time_slot))
+            assert_makeup_entitlement(db, session, new_date, existing_booking=same_slot)
         session.session_date = new_date
         session.time_slot = new_time
         session.location = changes.location

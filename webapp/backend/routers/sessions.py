@@ -4,14 +4,17 @@ Provides read-only access to session log data.
 """
 import base64
 import html as html_mod
+import hmac
+import json
+from auth.jwt_handler import SECRET_KEY
 import logging
 import os
 import re
 import time
 from urllib.parse import urlparse, quote
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from utils.time_slots import time_slot_matches
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
+from utils.time_slots import same_time_slot, time_slot_matches
 from sqlalchemy.orm import Session, joinedload
 from utils.employment import sessions_after_last_day_clause, works_at
 from utils.query_helpers import session_with_relations, get_handover_prospect
@@ -122,7 +125,7 @@ def bulk_change_tutor(
                     db, [session.enrollment_id], structural=True, action="review schedule changes"
                 )
             if session.make_up_for_id or session.session_status == "Make-up Class":
-                assert_makeup_entitlement(db, session, session.session_date)
+                assert_makeup_entitlement(db, session, session.session_date, existing_booking=True)
         except HTTPException as exc:
             detail = exc.detail
             issues.append({
@@ -1148,6 +1151,26 @@ async def mark_session_weather_cancelled(
 # Undo/Redo Endpoints
 # ============================================
 
+def _redo_signature(session, actor_id, status, expires):
+    """Bind the toast to the actor, requested transition and persisted state after Undo."""
+    state = [
+        "session-redo", actor_id, status, expires, session.id, session.student_id,
+        session.session_status, session.previous_session_status, session.last_modified_time,
+        session.last_modified_by, session.tutor_id, session.session_date, session.time_slot,
+        session.location, session.enrollment_id, session.make_up_for_id, session.rescheduled_to_id,
+    ]
+    message = json.dumps(state, default=str).encode()
+    return hmac.digest(SECRET_KEY.encode(), message, "sha256").hex()
+
+
+def _check_redo(session, actor_id, status, token):
+    expires, _, signature = token.partition(".") if isinstance(token, str) else ("", "", "")
+    if (not expires.isascii() or not expires.isdigit() or len(expires) > 12
+            or int(expires) < time.time() or not signature.isascii()
+            or not hmac.compare_digest(signature, _redo_signature(session, actor_id, status, expires))):
+        raise HTTPException(status_code=409, detail="This session changed or the undo expired. Refresh and try again.")
+
+
 @router.patch("/sessions/{session_id}/undo", response_model=SessionResponse)
 async def undo_session_status(
     session_id: int,
@@ -1165,9 +1188,7 @@ async def undo_session_status(
     """
     lock_billing_session(db, session_id)
 
-    session = db.query(SessionLog).options(
-        *session_with_relations()
-    ).filter(SessionLog.id == session_id).first()
+    session = db.query(SessionLog).filter(SessionLog.id == session_id).populate_existing().with_for_update().first()
 
     if not session:
         raise HTTPException(status_code=404, detail=f"Session with ID {session_id} not found")
@@ -1193,7 +1214,19 @@ async def undo_session_status(
 
     if session.previous_session_status == "Make-up Class" and session.session_date >= hk_now().date():
         verify_makeup_access(db, session, current_user)
-        assert_makeup_entitlement(db, session, session.session_date)
+        correction = session.session_status in (*COMPLETED_STATUSES, "No Show", *PENDING_MAKEUP_STATUSES)
+        assert_makeup_entitlement(db, session, session.session_date, existing_booking=correction)
+
+    # Pending lessons release their slot. Another booking may now occupy it.
+    if session.session_status in PENDING_MAKEUP_STATUSES and session.previous_session_status == "Make-up Class":
+        conflict = db.query(SessionLog.id).filter(
+            SessionLog.student_id == session.student_id, SessionLog.id != session.id,
+            SessionLog.session_date == session.session_date,
+            time_slot_matches(SessionLog.time_slot, session.time_slot),
+            SessionLog.active_student_slot_guard.isnot(None),
+        ).with_for_update().first()
+        if conflict:
+            raise HTTPException(status_code=409, detail="Another lesson already occupies this slot.")
 
     # Store the status we're undoing from (for redo toast)
     undone_from_status = session.session_status
@@ -1211,13 +1244,24 @@ async def undo_session_status(
     session.last_modified_by = current_user.user_email
     session.last_modified_time = hk_now()
 
+    # Read back MySQL's stored timestamp precision while we still hold the row lock.
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        if "unique_active_" in str(exc) or "UNIQUE constraint failed: session_log." in str(exc):
+            raise HTTPException(status_code=409, detail="Another lesson occupies this slot or make-up.") from exc
+        raise
+    db.refresh(session, with_for_update=True)
+    expires = str(int(time.time()) + 60)
+    signature = _redo_signature(session, current_user.id, undone_from_status, expires)
     db.commit()
-    db.refresh(session)
 
     response = _build_session_response(session, db)
     # Convert to dict and add undone_from_status for redo toast
     response_dict = response.model_dump()
     response_dict["undone_from_status"] = undone_from_status
+    response_dict["redo_token"] = f"{expires}.{signature}"
     return response_dict
 
 
@@ -1226,7 +1270,8 @@ async def redo_session_status(
     session_id: int,
     status: str = Query(..., description="Status to restore"),
     current_user: Tutor = Depends(reject_read_only),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    redo_token: str = Body("", embed=True, max_length=100),
 ):
     """
     Redo a recently undone status change (called from toast).
@@ -1236,9 +1281,7 @@ async def redo_session_status(
     """
     lock_billing_session(db, session_id)
 
-    session = db.query(SessionLog).options(
-        *session_with_relations()
-    ).filter(SessionLog.id == session_id).first()
+    session = db.query(SessionLog).filter(SessionLog.id == session_id).populate_existing().with_for_update().first()
 
     if not session:
         raise HTTPException(status_code=404, detail=f"Session with ID {session_id} not found")
@@ -1247,6 +1290,8 @@ async def redo_session_status(
         assert_legacy_enrollments_mutable(
             db, [session.enrollment_id], structural=True, action="review schedule changes"
         )
+
+    _check_redo(session, current_user.id, status, redo_token)
 
     if status == "Make-up Class" and session.session_date >= hk_now().date():
         verify_makeup_access(db, session, current_user)
@@ -2104,17 +2149,22 @@ async def update_session(
     )
     schedule_change = prepare_schedule_change(db, session.enrollment_id) if changes_schedule else None
 
-    # Booking changes share the same eligibility rule, including same-date
-    # time changes and reactivation. Recording an actual taught lesson remains
-    # available even when its booking needs financial review.
+    # Only a tutor change keeps the existing slot. Moving or reactivating
+    # a booking still requires full eligibility.
     makeup_booking = bool(session.make_up_for_id or session.session_status == "Make-up Class"
                           or request.session_status == "Make-up Class")
-    changes_booking = any(getattr(request, field) is not None and getattr(request, field) != getattr(session, field)
-                          for field in ("session_date", "time_slot", "location", "tutor_id"))
+    changes_booking = (
+        (request.session_date is not None and request.session_date != session.session_date)
+        or (request.location is not None and request.location != session.location)
+        or (request.time_slot is not None and not same_time_slot(request.time_slot, session.time_slot))
+    )
     reactivates = request.session_status == "Make-up Class" and request.session_status != session.session_status
     academic_policy = False
-    if makeup_booking and (changes_booking or reactivates):
-        academic_policy = assert_makeup_entitlement(db, session, request.session_date or session.session_date)
+    if makeup_booking and (changes_schedule or reactivates):
+        academic_policy = assert_makeup_entitlement(
+            db, session, request.session_date or session.session_date,
+            existing_booking=not changes_booking and not reactivates,
+        )
 
     # Update fields that are provided (not None)
     if request.session_date is not None:

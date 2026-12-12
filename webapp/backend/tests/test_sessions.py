@@ -1145,6 +1145,22 @@ class TestNonOwnerTutorActions:
         assert resp.status_code == 200
         assert resp.json()["session_status"] == "Scheduled"
 
+    def test_redo_requires_matching_undo_and_rejects_replay(self, client, db_session):
+        session, token = _seed_session_with_actor(db_session)
+        url = f"/api/sessions/{session.id}"
+        cookies = {"access_token": token}
+        assert client.patch(f"{url}/sick-leave", cookies=cookies).status_code == 200
+        undone = client.patch(f"{url}/undo", cookies=cookies).json()
+        params = {"status": undone["undone_from_status"]}
+        body = {"redo_token": undone["redo_token"]}
+        redo = f"{url}/redo"
+        assert client.patch(redo, params=params, cookies=cookies).status_code == 409
+        assert client.patch(redo, params={"status": "Attended"}, json=body, cookies=cookies).status_code == 409
+        restored = client.patch(redo, params=params, json=body, cookies=cookies)
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["session_status"] == "Sick Leave - Pending Make-up"
+        assert client.patch(redo, params=params, json=body, cookies=cookies).status_code == 409
+
     def test_non_owner_cannot_mark_attended(self, client, db_session):
         """Non-owner tutor should NOT be able to mark attended on another tutor's session."""
         session, token = _seed_session_with_actor(db_session)
