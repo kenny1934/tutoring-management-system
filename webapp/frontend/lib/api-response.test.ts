@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, fetchAPI, fetchResponse } from './api';
+import { ApiError, fetchAPI, fetchResponse, sessionsAPI } from './api';
 
 const request = vi.fn();
 beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); vi.stubGlobal('fetch', request); });
@@ -38,5 +38,16 @@ describe('shared authenticated response transport', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Denied.' }), { status: 401 }));
     await expect(fetchResponse('/billing/autopay/export')).rejects.toBeInstanceOf(ApiError);
     expect(request).toHaveBeenCalledTimes(4);
+  });
+});
+
+it('sends the undo token in the redo body and surfaces a stale session conflict', async () => {
+  request.mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Session changed' }), { status: 409 }));
+  await expect(sessionsAPI.redoStatus(42, 'No Show', 'test-token')).rejects.toMatchObject({
+    status: 409, message: 'Session changed',
+  });
+  expect(request.mock.calls[0][0]).toMatch(/sessions\/42\/redo\?status=No%20Show$/);
+  expect(request.mock.calls[0][1]).toMatchObject({
+    method: 'PATCH', body: JSON.stringify({ redo_token: 'test-token' }),
   });
 });

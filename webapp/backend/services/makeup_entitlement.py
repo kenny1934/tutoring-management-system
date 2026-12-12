@@ -420,7 +420,7 @@ def _prepaid_start(facts, student_id, enrollment_id, intervals, as_of):
     return source
 
 
-def _eligibility(facts, session, *, as_of, target_date=None):
+def _eligibility(facts, session, *, as_of, target_date=None, existing_booking=False):
     root, error = _root(facts, session)
     enrollment = facts['enrollments'].get(session.enrollment_id)
     if session.summer_session_id is not None or (enrollment and enrollment.enrollment_type != 'Regular'):
@@ -442,19 +442,21 @@ def _eligibility(facts, session, *, as_of, target_date=None):
         return block('needs_review', 'MAKEUP_SOURCE_REVIEW', error or 'The source enrollment is missing.')
     if session.session_status == 'Cancelled':
         return block('needs_review', 'MAKEUP_CANCELLED_HISTORY', 'This booking was cancelled. Rebook from the pending original lesson.')
-    if session.session_status in COMPLETED:
+    if session.session_status in COMPLETED and not existing_booking:
         return block('needs_review', 'MAKEUP_ALREADY_USED', 'This lesson is already attended. Keep its attendance history.')
     if session.session_status == 'Make-up Class' and session.make_up_for_id is None:
         return block('needs_review', 'MAKEUP_SOURCE_REVIEW', 'This makeup has no original lesson link.')
     if enrollment.student_id != session.student_id or root.session_status == 'Cancelled' or enrollment.payment_status == 'Cancelled':
         return block('needs_review', 'MAKEUP_SOURCE_REVIEW', 'The original lesson or enrollment was cancelled or reassigned.')
-    if as_of > POLICY.makeup_end or root.session_date > POLICY.makeup_end or (target_date and target_date > POLICY.makeup_end):
+    # A correction keeps the same lesson and slot. Still check the chain for
+    # another booking, but don't require a new period of paid coverage.
+    if not existing_booking and (as_of > POLICY.makeup_end or root.session_date > POLICY.makeup_end or (target_date and target_date > POLICY.makeup_end)):
         return block('expired', 'MAKEUP_YEAR_ENDED', 'Regular-course makeups must take place by 30 June of their original teaching year.')
     # Moving an unpaid lesson preserves the debt on its original enrollment.
     # It does not need settled coverage today or create any new paid coverage.
     unpaid_source = (root.financial_status == 'Unpaid'
                      and enrollment.payment_status in SETTLED | {'Pending Payment', 'Overdue', 'Partially Paid'})
-    if not unpaid_source and enrollment.id not in {item['enrollment_id'] for item in intervals}:
+    if not existing_booking and not unpaid_source and enrollment.id not in {item['enrollment_id'] for item in intervals}:
         return block('needs_review', 'MAKEUP_PAYMENT_REVIEW', 'The original enrollment’s paid lesson records need review.')
     ancestry = _ancestry_ids(facts, session)
     descendants = [s for s in _descendants(facts, session.student_id, root.id) if s.id != session.id]
@@ -463,6 +465,8 @@ def _eligibility(facts, session, *, as_of, target_date=None):
             return block('needs_review', 'MAKEUP_ALREADY_USED', 'This original lesson already has an attended makeup. Check its history.')
         if descendant.id not in ancestry and descendant.rescheduled_to_id is None:
             return block('needs_review', 'MAKEUP_ALREADY_BOOKED', 'This original lesson has another live or pending makeup. Check its booking history.')
+    if existing_booking and session.session_status in COMPLETED:
+        return result
     events = _events(facts, session.student_id)
     state = _state(events, as_of)
     target_state = _state(events, target_date) if target_date else None
@@ -471,6 +475,8 @@ def _eligibility(facts, session, *, as_of, target_date=None):
         return block('paused' if blocked_state.status == 'Paused' else 'left', 'MAKEUP_PARTICIPATION_REQUIRED',
                      'This student is paused. Confirm their paid return before booking.' if blocked_state.status == 'Paused'
                      else 'This student has left. Confirm their paid return before booking.')
+    if existing_booking:
+        return result
     pending_continuation = False
     if not current_paid and not unpaid_source:
         prepaid_start = _prepaid_start(facts, session.student_id, enrollment.id, intervals, as_of)
@@ -520,7 +526,7 @@ def eligibility_for_sessions(db, session_ids, *, target_date=None, as_of=None):
     return {sid: outcome for (sid, _), outcome in results.items()}
 
 
-def assert_makeup_entitlement(db, session, target_date, *, as_of=None):
+def assert_makeup_entitlement(db, session, target_date, *, as_of=None, existing_booking=False):
     if not entitlement_enabled():
         return False
     # Match every financial writer's student/account lock order. These current
@@ -534,7 +540,8 @@ def assert_makeup_entitlement(db, session, target_date, *, as_of=None):
     current = facts['sessions'].get(session.id)
     if current is None:
         raise HTTPException(status_code=409, detail={'error': 'MAKEUP_SOURCE_REVIEW', 'message': 'The makeup source is missing.'})
-    outcome = _eligibility(facts, current, as_of=as_of or _today(), target_date=target_date)
+    outcome = _eligibility(facts, current, as_of=as_of or _today(), target_date=target_date,
+                           existing_booking=existing_booking)
     if outcome is None:
         return False
     if not outcome.can_book:

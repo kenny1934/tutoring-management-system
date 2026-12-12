@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { getSessionStatusConfig, getDisplayStatus } from "@/lib/session-status";
 import { sessionActions } from "@/lib/actions";
 import { useTutors } from "@/lib/hooks";
-import { sessionsAPI, extensionRequestsAPI } from "@/lib/api";
+import { ApiError, sessionsAPI, extensionRequestsAPI } from "@/lib/api";
 import { updateSessionInCache, removeSessionFromCache } from "@/lib/session-cache";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/contexts/ToastContext";
@@ -465,7 +465,8 @@ export function ChalkboardHeader({ session, onEdit, onLesson, onAction, loadingA
       updateSessionInCache(updatedSession);
 
       // Show toast with redo action (10 second duration when action is provided)
-      if (updatedSession.undone_from_status) {
+      const redoToken = updatedSession.redo_token;
+      if (updatedSession.undone_from_status && redoToken) {
         const undoneFromStatus = updatedSession.undone_from_status;
         const sessionId = session.id;
         showToast(
@@ -475,11 +476,11 @@ export function ChalkboardHeader({ session, onEdit, onLesson, onAction, loadingA
             label: "Undo",
             onClick: async () => {
               try {
-                const redoneSession = await sessionsAPI.redoStatus(sessionId, undoneFromStatus);
+                const redoneSession = await sessionsAPI.redoStatus(sessionId, undoneFromStatus, redoToken);
                 updateSessionInCache(redoneSession);
                 showToast("Status restored", "success");
               } catch (error) {
-                showToast("Failed to restore status", "error");
+                showToast(error instanceof ApiError && error.status === 409 ? error.message : "Failed to restore status", "error");
               }
             },
           }
@@ -489,7 +490,7 @@ export function ChalkboardHeader({ session, onEdit, onLesson, onAction, loadingA
       }
       onAction?.('undo', sessionActions.find(a => a.id === 'undo')!);
     } catch (error) {
-      showToast("Failed to undo status", "error");
+      showToast(error instanceof ApiError && error.status === 409 ? error.message : "Failed to undo status", "error");
     } finally {
       setLoadingAction(null);
     }

@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.30](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.29...v2.4.30) (2026-12-12)
+
+### Bug Fixes
+
+* **Make-up attendance** can now be undone even if the next enrolment is unpaid. This also works for No Show, Sick Leave, Weather Cancelled and Rescheduled when the original slot is still available.
+* **Tutor changes** now work for existing make-ups, including attended lessons, without requiring payment for the next enrolment.
+* **Redo** keeps a newer attendance change safe if someone edits the lesson after you press Undo.
+
 ## [2.4.29](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.28...v2.4.29) (2026-12-11)
 
 ### Improvements

@@ -937,14 +937,15 @@ export const sessionsAPI = {
 
   // Undo/Redo
   undoStatus: (id: number) => {
-    return fetchAPI<Session & { undone_from_status?: string }>(`/sessions/${id}/undo`, {
+    return fetchAPI<Session>(`/sessions/${id}/undo`, {
       method: 'PATCH',
     });
   },
 
-  redoStatus: (id: number, status: string) => {
+  redoStatus: (id: number, status: string, redoToken: string) => {
     return fetchAPI<Session>(`/sessions/${id}/redo?status=${encodeURIComponent(status)}`, {
       method: 'PATCH',
+      body: JSON.stringify({ redo_token: redoToken }),
     });
   },
 
