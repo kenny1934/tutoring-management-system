@@ -8,7 +8,7 @@ const changelogData = [
         "title": "New Features",
         "items": [
           {
-            "description": "**Undo payment**: Admins can correct a cash or bank transfer entry from the Payment summary menu without cancelling lessons or changing attendance."
+            "description": "**Undo payment**: Admins can go to Enrolment detail → Payment summary → ⋯ → Undo payment to correct a cash or bank transfer entry without cancelling lessons or changing attendance."
           }
         ]
       },
