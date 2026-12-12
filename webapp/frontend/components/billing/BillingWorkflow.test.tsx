@@ -6,7 +6,7 @@ import { BillingConfirmDraft } from './BillingConfirmDraft';
 import { BillingPayments } from './BillingPayments';
 import type { BillingDraftDetail, BillingPaymentDetail, BillingPreferences } from '@/types/billing';
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn(), confirmDraft: vi.fn(), payments: vi.fn(), payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordReceipt: vi.fn(), cancelPayment: vi.fn(), editCharges: vi.fn(), options: vi.fn(), copy: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn(), confirmDraft: vi.fn(), payments: vi.fn(), payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordReceipt: vi.fn(), undoPayment: vi.fn(), cancelPayment: vi.fn(), editCharges: vi.fn(), options: vi.fn(), copy: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
 vi.mock('@/lib/billing-api', () => ({ billingAPI: mocks }));
 vi.mock('@/lib/billing-clock', async importOriginal => ({
@@ -513,5 +513,78 @@ describe('paid payment presentation', () => {
     expect(within(received).getByText('Cash')).toBeVisible();
     expect(within(received).getByText('Nov 20, 2026')).toBeVisible();
     expect(screen.getByLabelText('Fee message status')).toHaveTextContent('Sent Nov 20, 2026 (中文)');
+  });
+});
+
+describe('correcting a manual payment', () => {
+  function show(issue: string | null = null) {
+    mocks.payment.mockResolvedValue({ ...payment(), status: 'Paid', version: 2, can_copy: false,
+      received_method: 'cash', payment_date: '2026-10-17', undo_payment_issue: issue });
+    const changed = vi.fn();
+    render(<BillingPayments inline canWrite studentId={4} initialPaymentId="payment-1" onChanged={changed} />, { wrapper: Wrapper });
+    return changed;
+  }
+
+  it('requires a reason and confirms the full amount across both enrolments', async () => {
+    const changed = show();
+    mocks.undoPayment.mockResolvedValue({ ...payment(), version: 3, history: [
+      { kind: 'paid', actor_name: 'Admin', created_at: '2026-10-17', received_method: 'cash', total: 2800 },
+      { kind: 'payment_undone', actor_name: 'Admin', created_at: '2026-10-18', reason: 'Wrong student' },
+    ] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo payment' }));
+    expect(screen.getByText(/Undo payment of MOP 2,800/)).toBeVisible();
+    expect(screen.getByText(/2 enrolments to Pending Payment/)).toBeVisible();
+    const confirm = screen.getByRole('button', { name: 'Confirm undo' });
+    const reason = screen.getByLabelText('Reason for undoing payment');
+    fireEvent.change(reason, { target: { value: '   ' } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(reason, { target: { value: ' Wrong student ' } });
+    fireEvent.click(confirm);
+    await screen.findByText(/Payment returned to Pending Payment/);
+    expect(mocks.undoPayment).toHaveBeenCalledExactlyOnceWith('payment-1',
+      { idempotency_key: expect.any(String), reason: 'Wrong student', expected_version: 2 }, expect.any(AbortSignal));
+    expect(mocks.cancelPayment).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Record payment' })).toBeVisible();
+    expect(screen.getByText('Wrong student')).toBeInTheDocument();
+    expect(screen.getByText(/Payment undone · Admin/)).toBeInTheDocument();
+  });
+
+  it('explains a blocked payment without offering the action', async () => {
+    show('This payment has a KMS receipt.');
+    expect(await screen.findByText(/Undo payment is unavailable/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Undo payment' })).toBeNull();
+  });
+
+  it('does not offer corrections to tutors', async () => {
+    mocks.auth.mockReturnValue({ user: { id: 1 }, effectiveRole: 'Tutor', isAdmin: false });
+    show();
+    await screen.findByText('Received payment');
+    expect(screen.queryByRole('button', { name: 'Undo payment' })).toBeNull();
+  });
+
+  it('retries a lost response with the same key and stops on a conflicting edit', async () => {
+    const changed = show();
+    mocks.undoPayment.mockRejectedValueOnce(new Error('Connection lost'))
+      .mockRejectedValueOnce(Object.assign(new Error('This payment has changed.'), { status: 409 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo payment' }));
+    fireEvent.change(screen.getByLabelText('Reason for undoing payment'), { target: { value: 'Wrong student' } });
+    const confirm = screen.getByRole('button', { name: 'Confirm undo' });
+    fireEvent.click(confirm);
+    await screen.findByText('Connection lost');
+    fireEvent.click(confirm);
+    await screen.findByText('This payment has changed.');
+    expect(mocks.undoPayment.mock.calls[1][1]).toEqual(mocks.undoPayment.mock.calls[0][1]);
+    expect(confirm).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Refresh payment' })).toBeVisible();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('keeps the payment if the admin closes the correction', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo payment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep payment' }));
+    expect(screen.queryByRole('button', { name: 'Confirm undo' })).toBeNull();
+    expect(mocks.undoPayment).not.toHaveBeenCalled();
   });
 });

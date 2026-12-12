@@ -685,6 +685,11 @@ class BillingReceiptRequest(WorkflowAction):
     acknowledge_duplicate_receipt: bool | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
+class BillingUndoPaymentRequest(WorkflowAction):
+    expected_version: int = Field(ge=1)
+    reason: str = Field(min_length=1, max_length=500, pattern=r"\S")
+
+
 class BillingCancelRequest(WorkflowAction):
     expected_version: int = Field(ge=1)
     reason: str = Field(min_length=1, max_length=500)
@@ -741,6 +746,8 @@ class BillingPaymentLineDetail(BaseModel):
 
 
 class BillingPaymentHistory(BaseModel):
+    payment_date: date | None = None
+    received_method: str | None = None
     kind: str
     actor_name: str
     created_at: datetime
@@ -772,6 +779,7 @@ class BillingPaymentDetail(BaseModel):
     can_copy: bool
     review_issues: list[str]
     batch_action_issue: str | None = None
+    undo_payment_issue: str | None = None
     history: list[BillingPaymentHistory]
 
 

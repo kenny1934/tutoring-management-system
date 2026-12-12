@@ -660,3 +660,112 @@ def test_terminal_saved_message_is_withheld_when_linked_records_disagree(env, st
     assert detail['review_issues']
     assert detail.get('saved_message') is None
     assert not detail['can_copy']
+
+
+@pytest.mark.parametrize('grouped,role,method', [(False, 'Admin', 'cash'), (True, 'Super Admin', 'bank_transfer')])
+def test_undo_payment_preserves_teaching_and_audit(env, grouped, role, method):
+    client, db, user = env
+    user.role = role
+    if grouped:
+        second_class(db)
+    _, _, original = confirmed(client, payload=next_review(client, [11, 12]) if grouped else None)
+    url = f"/api/billing/payments/{original['id']}"
+    sent = client.post(url + '/sent', json={'expected_version': 1, 'language': 'en', 'idempotency_key': 'sent-1'}).json()
+    collection = pay_payload(sent, method=method, note='Desk entry')
+    paid = client.post(url + '/reviewed-paid', json=collection).json()
+    assert paid['status'] == 'Paid' and not paid['undo_payment_issue']
+    ids = [line['enrollment_id'] for line in paid['lines']]
+    assert len(ids) == (2 if grouped else 1)
+    lessons = db.query(SessionLog).filter(SessionLog.enrollment_id.in_(ids)).all()
+    lessons[0].session_status = 'Attended'
+    lessons[0].attendance_marked_by = user.user_email
+    lessons[1].session_status = 'Rescheduled - Make-up Booked'
+    makeup = SessionLog(student_id=101, enrollment_id=lessons[1].enrollment_id, tutor_id=1,
+                        session_date=date(2026, 12, 20), time_slot='11:45 - 13:15', location='MSA',
+                        session_status='Make-up Class', make_up_for_id=lessons[1].id, financial_status='Paid')
+    db.add(makeup)
+    db.flush()
+    lessons[1].rescheduled_to_id = makeup.id
+    db.commit()
+    claims = db.query(BillingLessonClaim).count()
+    undo = {'expected_version': paid['version'], 'idempotency_key': 'undo-1', 'reason': '  Wrong student  '}
+    response = client.post(url + '/undo-payment', json=undo)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['status'] == 'Pending Payment' and result['version'] == paid['version'] + 1
+    assert result['sent_at'] == sent['sent_at'] and result['can_copy'] and not result['review_issues']
+    assert result['lines'] == original['lines']
+    assert all(result[key] is None for key in ['payment_date', 'paid_at', 'received_method', 'note'])
+    assert db.get(BillingPayment, paid['id']).received_amount is None
+    assert db.query(BillingLessonClaim).count() == claims
+    assert all(db.get(Enrollment, eid).payment_status == 'Pending Payment' and
+               db.get(Enrollment, eid).payment_date is None for eid in ids)
+    assert all(row.financial_status == 'Unpaid' for row in [*lessons, makeup])
+    assert lessons[0].session_status == 'Attended' and lessons[0].attendance_marked_by == user.user_email
+    assert lessons[1].rescheduled_to_id == makeup.id and makeup.make_up_for_id == lessons[1].id
+    assert db.get(Enrollment, 11).payment_status == 'Paid'
+    history = client.get(url).json()['history']
+    assert history[-1]['reason'] == 'Wrong student' and history[-1]['actor_name'] == user.tutor_name
+    assert history[-2]['received_method'] == method and history[-2]['total'] == collection['amount']
+    assert db.query(BillingOperation).filter_by(kind='paid').one().result['note'] == 'Desk entry'
+    assert client.post(url + '/undo-payment', json=undo).json() == result
+    assert client.post(url + '/reviewed-paid', json=collection).status_code == 409
+    assert db.query(BillingOperation).filter_by(kind='payment_undone').count() == 1
+    again = client.post(url + '/reviewed-paid', json=pay_payload(result, idempotency_key='paid-2'))
+    assert again.status_code == 200, again.text
+    assert again.json()['history'][-2]['reason'] == 'Wrong student'
+    assert client.post(url + '/undo-payment', json=undo).status_code == 409
+    assert makeup.financial_status == 'Paid'
+
+
+@pytest.mark.parametrize('block', ['receipt', 'coupon', 'bank', 'autopay', 'stale', 'blank', 'tutor', 'inactive'])
+def test_undo_payment_refuses_unsafe_corrections(env, monkeypatch, block):
+    client, db, actor = env
+    payload = None
+    if block == 'coupon':
+        db.add(StudentCoupon(student_id=101, available_coupons=1, coupon_value=300))
+        db.commit()
+        payload = coupon_payload(client)
+    _, _, payment = confirmed(client, payload=payload)
+    url = f"/api/billing/payments/{payment['id']}"
+    paid = client.post(url + '/paid', json=pay_payload(payment, receipt_reference='KMS-1' if block == 'receipt' else None)).json()
+    undo = {'expected_version': paid['version'], 'idempotency_key': 'undo-1', 'reason': 'Incorrect entry'}
+    if block == 'bank':
+        from billing.bank_run_models import BankRunClaim
+        monkeypatch.setenv('BILLING_AUTOPAY_RUN_STORAGE_ENABLED', 'true')
+        db.add(BankRunClaim(payment_id=payment['id'], run_id='bank-file'))
+    elif block == 'autopay':
+        db.get(BillingPayment, payment['id']).received_method = 'autopay'
+    elif block == 'stale':
+        undo['expected_version'] -= 1
+    elif block == 'blank':
+        undo['reason'] = '   '
+    elif block == 'tutor':
+        actor.role = 'Tutor'
+    elif block == 'inactive':
+        db.query(BillingAccount).one().active = False
+    db.commit()
+    response = client.post(url + '/undo-payment', json=undo)
+    assert response.status_code == {'blank': 422, 'tutor': 403}.get(block, 409), response.text
+    assert db.get(BillingPayment, payment['id']).status == 'Paid'
+    assert db.query(BillingOperation).filter_by(kind='payment_undone').count() == 0
+
+
+def test_undo_payment_rolls_back_on_audit_failure(env, monkeypatch):
+    client, db, _ = env
+    _, _, payment = confirmed(client)
+    url = f"/api/billing/payments/{payment['id']}"
+    paid = client.post(url + '/paid', json=pay_payload(payment)).json()
+
+    def fail(*args):
+        raise RuntimeError('synthetic audit failure')
+
+    monkeypatch.setattr(workflow, 'save_operation', fail)
+    with pytest.raises(RuntimeError, match='synthetic audit failure'):
+        client.post(url + '/undo-payment', json={'expected_version': paid['version'],
+                    'idempotency_key': 'failed-undo', 'reason': 'Wrong payment'})
+    db.expire_all()
+    assert db.get(BillingPayment, paid['id']).status == 'Paid'
+    eid = paid['lines'][0]['enrollment_id']
+    assert db.get(Enrollment, eid).payment_status == 'Paid'
+    assert all(row.financial_status == 'Paid' for row in db.query(SessionLog).filter_by(enrollment_id=eid))

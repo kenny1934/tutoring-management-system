@@ -11,7 +11,7 @@ from database import get_db
 from models import Enrollment, Tutor
 from billing.models import BillingAccount, BillingPayment, BillingPaymentLine
 from billing.schemas import (
-    BillingCancelRequest, BillingConfirmRequest, BillingPaidRequest, BillingPaymentDetail, BillingPreferences,
+    BillingCancelRequest, BillingUndoPaymentRequest, BillingConfirmRequest, BillingPaidRequest, BillingPaymentDetail, BillingPreferences,
     BillingPreferenceUpdate, BillingReceiptRequest, BillingSentRequest, BillingChargesRequest,
     BillingIntakeSource, BillingManualPaidRequest, BillingSupplementPaidRequest,
 )
@@ -198,6 +198,12 @@ def record_receipt(payment_id: UUID, data: BillingReceiptRequest, request: Reque
 def edit_charges(payment_id: UUID, data: BillingChargesRequest, request: Request,
                  user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
     return payment_action(db, payment_id, data, request, user, 'charges')
+
+
+@router.post('/billing/payments/{payment_id}/undo-payment', response_model=BillingPaymentDetail)
+def undo_payment(payment_id: UUID, data: BillingUndoPaymentRequest, request: Request,
+                 user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
+    return payment_action(db, payment_id, data, request, user, 'payment_undone')
 
 
 @router.post('/billing/payments/{payment_id}/cancel', response_model=BillingPaymentDetail)

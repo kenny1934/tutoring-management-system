@@ -560,3 +560,16 @@ def test_expired_period_still_allows_time_only_enrollment_edit_without_moving_hi
     assert enrollment.assigned_time == '18:00 - 19:30'
     assert [(row.id, row.session_date, row.time_slot) for row in db.query(SessionLog).filter_by(enrollment_id=enrollment.id).order_by(SessionLog.id)] == before
     assert_integrity(db, payment)
+
+
+def test_undo_payment_keeps_supplementary_charges_intact(env):
+    client, db, actor, payment, enrollment = fixture_payment(env)
+    _, payload = change(db, enrollment)
+    apply(db, enrollment.id, payload, actor, as_of=date(2026, 11, 25))
+    db.commit()
+    before = payment.version
+    response = client.post(f'/api/billing/payments/{payment.id}/undo-payment', json={
+        'expected_version': before, 'idempotency_key': 'undo-with-supplement', 'reason': 'Wrong payment'})
+    assert response.status_code == 409 and 'supplementary' in response.text
+    assert payment.version == before and payment.status == 'Paid'
+    assert enrollment.payment_status == 'Partially Paid'

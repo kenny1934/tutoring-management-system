@@ -511,7 +511,8 @@ export interface BillingPaymentDetail {
   can_copy: boolean;
   review_issues: string[];
   batch_action_issue?: string | null;
-  history: { kind: string; actor_name: string; created_at: string; reason?: string | null; previous_total?: number | null; total?: number | null }[];
+  undo_payment_issue?: string | null;
+  history: { kind: string; actor_name: string; created_at: string; payment_date?: string | null; received_method?: BillingReceiptMethod | null; reason?: string | null; previous_total?: number | null; total?: number | null }[];
 }
 
 export type BillingReceiptMethod = 'cash' | 'bank_transfer' | 'autopay';

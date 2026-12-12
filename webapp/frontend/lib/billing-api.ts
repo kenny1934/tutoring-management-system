@@ -108,6 +108,8 @@ export const billingAPI = {
     fetchAPI<BillingPaymentDetail>(`/billing/payments/${encodeURIComponent(id)}/receipt`, { method: 'POST', body: JSON.stringify(data), signal }),
   editCharges: (id: string, data: { charge_materials: boolean; keep_deduction: boolean; expected_total: number; reason: string; expected_version: number; idempotency_key: string }, signal?: AbortSignal) =>
     fetchAPI<BillingPaymentDetail>(`/billing/payments/${encodeURIComponent(id)}/charges`, { method: 'POST', body: JSON.stringify(data), signal }),
+  undoPayment: (id: string, data: { reason: string; expected_version: number; idempotency_key: string }, signal?: AbortSignal) =>
+    fetchAPI<BillingPaymentDetail>(`/billing/payments/${encodeURIComponent(id)}/undo-payment`, { method: 'POST', body: JSON.stringify(data), signal }),
   cancelPayment: (id: string, data: { reason: string; expected_version: number; idempotency_key: string }, signal?: AbortSignal) =>
     fetchAPI<BillingPaymentDetail>(`/billing/payments/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: JSON.stringify(data), signal }),
 };

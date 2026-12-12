@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.4.31](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.30...v2.4.31) (2026-12-12)
+
+### New Features
+
+* **Undo payment**: Admins can correct a cash or bank transfer entry from the Payment summary menu without cancelling lessons or changing attendance.
+
+### Improvements
+
+* **Payment history**: See who undid a payment and why, alongside the original amount, date and payment method.
+
 ## [2.4.30](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.29...v2.4.30) (2026-12-12)
 
 ### Bug Fixes

@@ -14,3 +14,10 @@ it('retains the existing manual-only endpoint for manual batches', async () => {
   await billingAPI.recordManualPayment('payment/one', body);
   expect(mocks.fetchAPI).toHaveBeenCalledExactlyOnceWith('/billing/payments/payment%2Fone/manual-paid', { method: 'POST', body: JSON.stringify(body), signal: undefined });
 });
+
+it('uses a separate versioned correction endpoint for undoing a payment', async () => {
+  const body = { expected_version: 2, reason: 'Wrong payment', idempotency_key: 'undo-test' };
+  await billingAPI.undoPayment('payment/one', body);
+  expect(mocks.fetchAPI).toHaveBeenCalledExactlyOnceWith('/billing/payments/payment%2Fone/undo-payment',
+    { method: 'POST', body: JSON.stringify(body), signal: undefined });
+});

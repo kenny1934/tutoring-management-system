@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState } from 'react';
 import useSWR from 'swr';
-import { CreditCard, Pencil, XCircle, ReceiptText, MessageSquareText, MoreHorizontal } from 'lucide-react';
+import { CreditCard, Pencil, Undo2, XCircle, ReceiptText, MessageSquareText, MoreHorizontal } from 'lucide-react';
 import { Button, IconButton } from '@/components/controls';
 import { DropdownMenu } from '@/components/ui/dropdown-menu';
 import { Modal } from '@/components/ui/modal';
@@ -45,6 +45,7 @@ function EnrollmentPaymentCard({ enrollment, onChanged }: { enrollment: Enrollme
   const held = !!detail?.batch_action_issue;
   const canAct = canWrite && !sourceBlocked && !held;
   const pending = detail?.status === 'Pending Payment';
+  const undoable = detail?.status === 'Paid' && detail.undo_payment_issue === null;
   const editable = !!detail && ((['new_student', 'returning_student'].includes(detail.review.scenario.mode) && detail.review.period.number === 1) || detail.review.period.deductions.length > 0);
 
   function open(next: Exclude<BillingPaymentAction, 'message'> | 'summary', button: HTMLButtonElement) {
@@ -54,21 +55,45 @@ function EnrollmentPaymentCard({ enrollment, onChanged }: { enrollment: Enrollme
   function changed(kind: BillingPaymentAction) {
     onChanged();
     if (kind !== 'message') setAction(null);
-    setNotice(kind === 'charges' ? 'Charges and fee message updated.' : kind === 'paid' ? 'Payment recorded.' : kind === 'cancel' ? 'Enrollment cancelled.' : 'Fee message marked sent.');
+    setNotice(kind === 'undo' ? 'Payment returned to Pending Payment. Attendance and schedules are unchanged.' : kind === 'charges' ? 'Charges and fee message updated.' : kind === 'paid' ? 'Payment recorded.' : kind === 'cancel' ? 'Enrollment cancelled.' : 'Fee message marked sent.');
   }
 
   return <section aria-label="Payment summary" className="min-w-0 space-y-4">
     <header className="flex items-center justify-between gap-3">
       <h3 className="flex items-center gap-2 text-sm font-semibold"><CreditCard className="h-4 w-4 text-ink-subtle" aria-hidden="true" />Payment summary</h3>
-      {pending && admin && <div className="flex shrink-0 items-center gap-1">
-        {editable && <IconButton label="Edit charges" icon={Pencil} size="sm" disabled={!canAct || busy} onClick={event => open('charges', event.currentTarget)} />}
-        <DropdownMenu align="right" menuClassName="bg-paper dark:bg-paper border-line dark:border-line" trigger={({ triggerProps }) => <IconButton {...triggerProps} ref={menuTrigger} label="More payment actions" icon={MoreHorizontal} size="sm" disabled={!canAct || busy} />}>
-          {close => <button type="button" role="menuitem" autoFocus
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-700 hover:bg-tint focus-visible:bg-tint focus-visible:outline-none dark:text-red-400 disabled:opacity-50"
-            disabled={!canAct || busy} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); menuTrigger.current?.focus(); } }}
-            onClick={() => { close(); if (menuTrigger.current) open('cancel', menuTrigger.current); }}>
-            <XCircle className="h-4 w-4" aria-hidden="true" />Cancel {detail?.lines.length && detail.lines.length > 1 ? 'enrollments' : 'enrollment'}
-          </button>}
+      {(pending || undoable) && admin && <div className="flex shrink-0 items-center gap-1">
+        {pending && editable && <IconButton label="Edit charges" icon={Pencil} size="sm" disabled={!canAct || busy} onClick={event => open('charges', event.currentTarget)} />}
+        <DropdownMenu key={detail?.status} align="right" menuClassName="bg-paper dark:bg-paper border-line dark:border-line" trigger={({ triggerProps }) => <IconButton {...triggerProps} ref={menuTrigger} label="More payment actions" icon={MoreHorizontal} size="sm" disabled={!canAct || busy} />}>
+          {close => {
+            function select(next: 'charges' | 'cancel' | 'undo') {
+              close();
+              if (menuTrigger.current) open(next, menuTrigger.current);
+            }
+            const itemClass = "flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-tint focus-visible:bg-tint disabled:opacity-50";
+            return <div onKeyDown={event => {
+              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); menuTrigger.current?.focus(); }
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'));
+                const index = items.findIndex(item => item === document.activeElement);
+                const step = event.key === 'ArrowDown' ? 1 : -1;
+                items[(index + step + items.length) % items.length]?.focus();
+              }
+            }}>
+              {pending && editable && <button type="button" role="menuitem" autoFocus className={itemClass}
+                disabled={!canAct || busy} onClick={() => select('charges')}>
+                <Pencil className="h-4 w-4" aria-hidden="true" />Edit charges
+              </button>}
+              {pending && <button type="button" role="menuitem" autoFocus={!editable}
+                className={`${itemClass} text-red-700 dark:text-red-400`} disabled={!canAct || busy} onClick={() => select('cancel')}>
+                <XCircle className="h-4 w-4" aria-hidden="true" />Cancel {detail.lines.length > 1 ? 'enrollments' : 'enrollment'}
+              </button>}
+              {undoable && <button type="button" role="menuitem" autoFocus className={itemClass}
+                disabled={!canAct || busy} onClick={() => select('undo')}>
+                <Undo2 className="h-4 w-4" aria-hidden="true" />Undo payment
+              </button>}
+            </div>;
+          }}
         </DropdownMenu>
       </div>}
     </header>
@@ -94,7 +119,7 @@ function EnrollmentPaymentCard({ enrollment, onChanged }: { enrollment: Enrollme
         {messageOpened && <BillingPayments inline action="message" studentId={enrollment.student_id} initialPaymentId={paymentId} initialDetail={detail} canWrite={canAct} sourceBlocked={sourceBlocked} onBusyChange={setBusy} onActionClose={() => setMessageOpen(false)} onChanged={() => changed('message')} />}
       </div>
       {notice && <p role="status" className="text-sm">{notice}</p>}
-      <Modal isOpen={!!action} onClose={() => { if (!busy) setAction(null); }} title={action === 'summary' ? 'Payment' : action === 'charges' ? 'Edit charges' : action === 'paid' ? 'Record payment' : detail.lines.length > 1 ? 'Cancel enrollments' : 'Cancel enrollment'} size={action === 'summary' ? "xl" : "lg"} persistent={busy}>
+      <Modal isOpen={!!action} onClose={() => { if (!busy) setAction(null); }} title={action === 'undo' ? 'Undo payment' : action === 'summary' ? 'Payment' : action === 'charges' ? 'Edit charges' : action === 'paid' ? 'Record payment' : detail.lines.length > 1 ? 'Cancel enrollments' : 'Cancel enrollment'} size={action === 'summary' ? "xl" : "lg"} persistent={busy}>
         {action && <BillingDraftFocus trigger={trigger}><BillingPayments key={action} inline action={action === 'summary' ? undefined : action} studentId={enrollment.student_id} initialPaymentId={paymentId} initialDetail={detail} canWrite={canAct} sourceBlocked={sourceBlocked} onBusyChange={setBusy} onActionClose={() => setAction(null)} onChanged={() => { if (action === 'summary') onChanged(); else changed(action); }} /></BillingDraftFocus>}
       </Modal>
     </>}
