@@ -25,8 +25,10 @@ the user-facing sentences this changelog wants.
 - **Release flow**, all five steps in one commit plus a tag:
   1. Bump the version in `.release-please-manifest.json`.
   2. Add the entry at the top of `CHANGELOG.md`, following the shape of the one
-     below it. Write user-facing sentences about what changed for the reader,
-     not commit subjects, and never name a table, a column or a component.
+     below it. Use the exact bullet template `* **Heading**: Description.`
+     with the colon outside the bold text. Keep each description to one short
+     sentence in British English about what staff can do. Never name a table,
+     a column or a component.
   3. `cd webapp/frontend && npx tsx scripts/parse-changelog.ts`
   4. Commit all three files together as `chore(release): X.Y.Z`.
   5. `git tag vX.Y.Z && git push origin main vX.Y.Z`. The tag is what makes the
@@ -36,7 +38,7 @@ the user-facing sentences this changelog wants.
   and no commit message reaches the changelog on its own.
 - **Frontend version**: passed via the `NEXT_PUBLIC_APP_VERSION` build arg
   (Dockerfile, then cloudbuild.yaml, then deploy.yml).
-- **What's New page**: `/whats-new` reads `changelog-data.json` and marks the
+- **What's New page**: `/whats-new` reads `changelog-data.ts` and marks the
   version as seen in localStorage.
 
 ## Branch Workflow

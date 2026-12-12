@@ -8,13 +8,13 @@ const changelogData = [
         "title": "Bug Fixes",
         "items": [
           {
-            "description": "**Make-up attendance** can now be undone even if the next enrolment is unpaid. This also works for No Show, Sick Leave, Weather Cancelled and Rescheduled when the original slot is still available."
+            "description": "**Make-up attendance**: Undo attendance or absence changes even when the next enrolment is unpaid."
           },
           {
-            "description": "**Tutor changes** now work for existing make-ups, including attended lessons, without requiring payment for the next enrolment."
+            "description": "**Tutor changes**: Change the tutor on an existing make-up, even after marking it attended."
           },
           {
-            "description": "**Redo** keeps a newer attendance change safe if someone edits the lesson after you press Undo."
+            "description": "**Redo**: Keep newer attendance changes if someone edits the lesson after you press Undo."
           }
         ]
       }
