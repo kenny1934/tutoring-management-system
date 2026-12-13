@@ -6,7 +6,8 @@ import { useNativeSessionsHref } from "@/components/design-preview/NativeNavigat
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { BookOpen, X, Settings, ChevronDown, Shield, LogOut, Database, Megaphone, MessageSquarePlus } from "lucide-react";
+import { useCommandPalette } from "@/contexts/CommandPaletteContext";
+import { Search, PanelLeftClose, PanelLeftOpen, BookOpen, X, Settings, ChevronDown, Shield, LogOut, Database, Megaphone, MessageSquarePlus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SidebarLogo } from "@/components/brand/SidebarLogo";
 import { useAuth } from "@/contexts/AuthContext";
@@ -44,6 +45,10 @@ const CORNER_BADGE_FADE = "transition-opacity duration-200 [&.opacity-0]:duratio
 /** How long the sidebar takes to open or close, in milliseconds. */
 const SLIDE_MS = 350;
 
+function isInSection(pathname: string, href: string) {
+  return pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
+}
+
 /**
  * Puts a collapsed item's name beside it, just past the sidebar's edge. The
  * name is fixed to the window, so it's placed from where the item and the
@@ -51,16 +56,51 @@ const SLIDE_MS = 350;
  * width, which only worked while the sidebar's frosted background happened
  * to make the sidebar the box fixed things are measured from.
  */
-function isInSection(pathname: string, href: string) {
-  return pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
-}
-
 function placeTooltip(item: HTMLElement) {
   const sidebar = item.closest("[data-sidebar-panel]")?.getBoundingClientRect();
   if (!sidebar) return;
   const rect = item.getBoundingClientRect();
   item.style.setProperty("--tooltip-top", `${rect.top + rect.height / 2}px`);
   item.style.setProperty("--tooltip-left", `${sidebar.right}px`);
+}
+
+function SidebarSearch({ collapsed, moving }: { collapsed: boolean; moving: boolean }) {
+  const { open, isOpen } = useCommandPalette();
+  const [shortcut, setShortcut] = useState("Ctrl K");
+  useEffect(() => {
+    if (/Mac|iPhone|iPad/.test(navigator.platform)) setShortcut("⌘ K");
+  }, []);
+
+  return (
+    <div
+      className={collapsed ? "tooltip-wrapper" : undefined}
+      data-tooltip={`Search (${shortcut})`}
+      onMouseEnter={event => { if (collapsed) placeTooltip(event.currentTarget); }}
+      onFocus={event => { if (collapsed) placeTooltip(event.currentTarget); }}
+    >
+      <button
+        type="button"
+        data-global-search-trigger
+        aria-label="Search"
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        aria-keyshortcuts="Control+k Meta+k"
+        onClick={event => open(event.currentTarget)}
+        className={cn(
+          "flex h-10 items-center gap-3 overflow-hidden whitespace-nowrap rounded-2xl border px-[13px] text-sm font-medium hover:border-primary hover:bg-wash",
+          collapsed ? "w-[47px]" : "w-full",
+          isOpen ? "border-primary bg-tint text-accent-ink" : "border-foreground/25 bg-card text-foreground"
+        )}
+        style={{ transition: moving ? `width ${SLIDE_MS}ms var(--ease-out)` : undefined }}
+      >
+        <Search className="size-5 shrink-0 text-accent-ink" />
+        <span className={cn("flex flex-1 items-center justify-between gap-3 transition-opacity", collapsed && "opacity-0")}>
+          Search
+          <kbd className="rounded border border-line bg-paper px-1.5 py-0.5 font-sans text-[11px]">{shortcut}</kbd>
+        </span>
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -149,9 +189,6 @@ export function Sidebar() {
       );
     }
   }, [mounted, showToast, router]);
-
-  // Check if on dashboard page
-  const isOnDashboard = pathname === "/";
 
   // Load collapsed state from localStorage
   useEffect(() => {
@@ -249,17 +286,33 @@ export function Sidebar() {
           onClick={toggleCollapsed}
           aria-controls={navigationId}
           aria-expanded={!isCollapsed}
-          className="flex w-full items-center rounded-md hover:bg-foreground/5 active:bg-foreground/10 transition-colors cursor-pointer"
+          className="group relative flex w-full items-center rounded-md hover:bg-foreground/5 active:bg-foreground/10 transition-colors cursor-pointer"
           aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
         >
           {/* Collapsed, the sidebar is too narrow for the whole logo, so it
               shows the C and its arrow, and opening draws the rest of the
               logo out of the C. */}
-          <span className="ml-2">
+          <span className={cn("ml-2 transition-opacity", rail && "group-hover:opacity-0 group-focus-visible:opacity-0")}>
             <SidebarLogo open={!isCollapsed} animate={toggled} />
           </span>
+          <span className="absolute right-[14px] text-ink-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+            {rail ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
+          </span>
         </button>
+      </div>
+
+      <div className="shrink-0 space-y-1 border-b border-line px-3 pt-3 pb-2">
+        <SidebarSearch collapsed={isCollapsed} moving={!!moving} />
+        <div
+          className={rail ? "tooltip-wrapper" : undefined}
+          data-tooltip="Notifications"
+          onMouseEnter={event => { if (rail) placeTooltip(event.currentTarget); }}
+          onFocus={event => { if (rail) placeTooltip(event.currentTarget); }}
+        >
+          <NotificationBell sidebar={rail ? "collapsed" : "expanded"} pendingPayments={pendingPayments}
+            location={selectedLocation} tutorId={currentTutorId} showOverduePayments={isAdmin} />
+        </div>
       </div>
 
       {/* Navigation */}
@@ -498,19 +551,6 @@ export function Sidebar() {
           );
         })()}
 
-        {/* Notification Bell - only when NOT on dashboard */}
-        {!isOnDashboard && (
-          <div className="pt-2 mt-2 border-t border-line">
-            {/* The bell's button is 40px wide, so 4px in from the nav's edge
-                puts the bell on the menu's icon column, open or closed. */}
-            <div className="flex items-center gap-0.5 whitespace-nowrap pl-1 text-sm font-medium text-foreground/70">
-              <NotificationBell pendingPayments={pendingPayments} location={selectedLocation} tutorId={currentTutorId} showOverduePayments={isAdmin} />
-              {!rail && (
-                <span>Notifications</span>
-              )}
-            </div>
-          </div>
-        )}
         </nav>
         {/* The mini calendar and the Center / My view switch scroll with the
             nav. Pinned to the bottom they took about 270px, which pushed the
