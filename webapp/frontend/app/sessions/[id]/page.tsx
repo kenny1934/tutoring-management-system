@@ -1,5 +1,6 @@
 "use client";
 
+import { useRecordVisit } from "@/components/commandPalette/RecordHistory";
 import { SessionDetailSkeleton } from "@/components/sessions/SessionDetailSkeleton";
 
 import React, { useEffect, useState, useCallback, memo } from "react";
@@ -255,6 +256,7 @@ export default function SessionDetailPage() {
 
   // SWR hook for session data with caching
   const { data: session, error, isLoading: loading, mutate } = useSession(sessionId);
+  useRecordVisit(!error && session && session.id === sessionId ? { type: "session", data: session } : null);
   const { isReadOnly } = useAuth();
 
   // Warm the School Progress suggestions while the page is still settling, so

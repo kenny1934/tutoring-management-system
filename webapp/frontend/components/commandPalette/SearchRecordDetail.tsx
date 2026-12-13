@@ -1,5 +1,6 @@
 "use client";
 
+import { useRecordVisit } from "./RecordHistory";
 import useSWR from "swr";
 import { useCallback, useMemo, useState } from "react";
 import { useFocusTrap } from "@/lib/hooks";
@@ -23,6 +24,7 @@ export function SearchRecordDetail({ record, scope, location, onClose, onNavigat
     if (record.type === "session") return { type: "session" as const, data: await sessionsAPI.getById(record.id) };
     return { type: "enrollment" as const, data: await enrollmentsAPI.getById(record.id) };
   }, { keepPreviousData: false, revalidateOnFocus: false });
+  useRecordVisit(data && !error && !isLoading ? data : null, "palette");
   // EnrollmentDetailPopover predates the shared stack and accepts its layer as a prop.
   const layer = useOverlayLayer(data?.type === "enrollment" && !error);
   if (error || !data || isLoading) return <Modal isOpen onClose={onClose} title={record.type === "session" ? "Session details" : record.type === "student" ? "Student details" : "Enrolment details"}>

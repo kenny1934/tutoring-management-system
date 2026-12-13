@@ -2,8 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SWRConfig } from "swr";
 import { CommandPaletteProvider, useCommandPalette } from "@/contexts/CommandPaletteContext";
+import { RecordHistoryProvider, useRecordVisit } from "./commandPalette/RecordHistory";
+import type { Student } from "@/types";
 import { CommandPalette } from "./CommandPalette";
-const mocks = vi.hoisted(() => ({ fetch: vi.fn(), search: vi.fn(), student: vi.fn(), session: vi.fn(), enrollment: vi.fn(), push: vi.fn(), auth: { user: { id: 5 }, effectiveRole: "Tutor", isAdmin: false, isSuperAdmin: false }, locations: ["MSA", "MSB"], location: "MSA", noop: () => {} }));
+const mocks = vi.hoisted(() => ({ events: vi.fn(), fetch: vi.fn(), search: vi.fn(), student: vi.fn(), session: vi.fn(), enrollment: vi.fn(), push: vi.fn(), auth: { user: { id: 5 }, effectiveRole: "Tutor", isAdmin: false, isSuperAdmin: false }, locations: ["MSA", "MSB"], location: "MSA", noop: () => {} }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   const subscribe = (fn: () => void) => { window.addEventListener("popstate", fn); window.addEventListener("search-navigation", fn); return () => { window.removeEventListener("popstate", fn); window.removeEventListener("search-navigation", fn); }; };
@@ -18,17 +20,26 @@ vi.mock("@/contexts/LocationContext", () => ({ useLocation: () => ({ selectedLoc
 vi.mock("@/contexts/ToastContext", () => ({ useToast: () => ({ showToast: mocks.noop }) }));
 vi.mock("@/lib/hooks/useSummerPreGradeWindow", () => ({ useSummerPreGradeWindow: () => false }));
 vi.mock("@/lib/useHaptic", () => ({ useHaptic: () => ({ trigger: mocks.noop }) }));
-vi.mock("@/lib/api", () => ({ fetchAPI: mocks.fetch, api: { stats: { search: mocks.search } }, studentsAPI: { getById: mocks.student }, sessionsAPI: { getById: mocks.session }, enrollmentsAPI: { getById: mocks.enrollment } }));
+vi.mock("@/lib/api", () => ({ recordFeatureEvents: mocks.events, fetchAPI: mocks.fetch, api: { stats: { search: mocks.search } }, studentsAPI: { getById: mocks.student }, sessionsAPI: { getById: mocks.session }, enrollmentsAPI: { getById: mocks.enrollment } }));
 vi.mock("framer-motion", async importOriginal => ({ ...await importOriginal<object>(), useReducedMotion: () => true }));
 vi.mock("@/components/sessions/SessionDetailPopover", () => ({ SessionDetailPopover: ({ session, onClose }: { session: { id: number }; onClose: () => void }) => <div role="dialog" aria-label="Session details"><span>Session {session.id}</span><button onClick={onClose}>Close session details</button></div> }));
 vi.mock("@/components/enrollments/EnrollmentDetailPopover", () => ({ EnrollmentDetailPopover: ({ enrollment, onClose }: { enrollment: { id: number }; onClose: () => void }) => <div role="dialog" aria-label="Enrolment details"><span>Enrolment {enrollment.id}</span><button onClick={onClose}>Close enrolment details</button></div> }));
 vi.mock("@/components/ui/action-buttons", () => ({ SessionActionButtons: ({ session, onAction }: { session: { id: number }; onAction: () => void }) => <button onClick={onAction}>Actions for session {session.id}</button> }));
 function Trigger() { const { open } = useCommandPalette(); return <button data-global-search-trigger onClick={event => open(event.currentTarget)}>Open search</button>; }
 const response = { students: [1, 2].map(id => ({ id, student_name: `Learner ${id}`, school_student_id: `MSA-${id}`, school: "School", grade: "F2", phone: null })), sessions: [], enrollments: [], exams: [] };
+function Detail({ id }: { id: number }) {
+  useRecordVisit({ type: "student", data: { id, student_name: "Learner " + id } as Student });
+  return null;
+}
+function withHistory(id: number) {
+  return <SWRConfig value={{ provider: () => new Map() }}><CommandPaletteProvider><RecordHistoryProvider>
+    <Detail id={id} /><div data-sidebar-panel><Trigger /></div><CommandPalette />
+  </RecordHistoryProvider></CommandPaletteProvider></SWRConfig>;
+}
 function mount() { return render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><CommandPaletteProvider><Trigger /><CommandPalette /></CommandPaletteProvider></SWRConfig>); }
 const input = () => screen.getByRole("combobox", { name: "Search commands and pages" });
 beforeEach(() => {
-  window.history.replaceState({}, "", "/sessions"); localStorage.clear(); mocks.location = "MSA"; mocks.auth.user.id = 5; mocks.auth.isAdmin = false; mocks.auth.isSuperAdmin = false;
+  window.history.replaceState({}, "", "/sessions"); localStorage.clear(); sessionStorage.clear(); mocks.events.mockClear(); mocks.location = "MSA"; mocks.auth.user.id = 5; mocks.auth.isAdmin = false; mocks.auth.isSuperAdmin = false;
   mocks.session.mockReset().mockResolvedValue({ id: 71, student_name: "Search Learner", session_date: "2026-11-23", exercises: [], session_status: "Scheduled" });
   mocks.enrollment.mockReset().mockResolvedValue({ id: 81, student_name: "Search Learner", payment_status: "Paid" });
   mocks.search.mockReset().mockResolvedValue(response); mocks.student.mockReset().mockImplementation(async (id: number) => ({ id, student_name: `Learner ${id}`, school: "School", grade: "F2" }));
@@ -245,4 +256,112 @@ it('keeps a pending record search visible and editable until results arrive', as
  expect(screen.queryByText(/No results for/)).toBeNull();
  await act(async()=>finish(response));
  await screen.findByText('Learner 1');expect(screen.queryByText('Searching records…')).toBeNull();
+});
+
+it("caps and deduplicates successful visits, reopens details and clears them separately", async () => {
+  const view = render(withHistory(1));
+  for (const id of [2, 3, 4, 5, 6, 2]) view.rerender(withHistory(id));
+  fireEvent.click(screen.getByText("Open search"));
+  const visited = screen.getAllByRole("option", { name: /Learner/ });
+  expect(visited.map(item => item.textContent?.slice(0, 9))).toEqual([2, 6, 5, 4, 3].map(id => "Learner " + id));
+  expect(input()).toHaveAttribute("aria-activedescendant", "command-result-suggest-today");
+  fireEvent.click(visited[0]);
+  await waitFor(() => expect(within(screen.getByRole("dialog", { name: "Student details" })).getByText("Learner 2")).toBeVisible());
+  const details = screen.getByRole("dialog", { name: "Student details" });
+  expect(mocks.events).toHaveBeenCalledWith([{ event_key: "search.open.sidebar" }]);
+  expect(mocks.events).toHaveBeenCalledWith([{ event_key: "search.select.student" }]);
+  fireEvent.click(within(details).getByRole("button", { name: /close/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear recently visited" }));
+  expect(screen.queryByText("Recently visited")).toBeNull();
+});
+
+it("targets the student on the current page and isolates both histories on a centre change", async () => {
+  window.history.replaceState({}, "", "/students/7");
+  const view = render(withHistory(7));
+  fireEvent.keyDown(document, { key: "k", metaKey: true });
+  expect(screen.queryByText("Recently visited")).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: "Pending make-ups" }));
+  await waitFor(() => expect(mocks.search).toHaveBeenCalledWith("", "MSA", undefined, true,
+    { category: "sessions", student_id: 7, status: "pending-makeups" }, expect.any(AbortSignal)));
+  fireEvent.keyDown(input(), { key: "Escape" });
+  fireEvent.change(input(), { target: { value: "@learner" } });
+  fireEvent.click(await screen.findByRole("option", { name: /Learner 1/ }));
+  await screen.findByRole("dialog", { name: "Student details" });
+  await waitFor(() => expect(within(screen.getByRole("dialog", { name: "Student details" })).getByText("Learner 1")).toBeVisible());
+  mocks.location = "MSB";
+  view.rerender(withHistory(7));
+  await waitFor(() => expect(input()).toHaveValue(""));
+  expect(screen.queryByText("Recently visited")).toBeNull();
+  expect(screen.queryByText("Recent searches")).toBeNull();
+  expect(screen.queryByText("Student sessions")).toBeNull();
+  expect(JSON.stringify(mocks.events.mock.calls)).not.toMatch(/learner|MSA|student_id/i);
+});
+
+it("counts a completed empty search and dismissal without storing the query in events", async () => {
+  mocks.search.mockResolvedValue({ ...response, students: [] });
+  mount();
+  fireEvent.keyDown(document, { key: "k", ctrlKey: true });
+  fireEvent.change(input(), { target: { value: "@private" } });
+  await screen.findByText(/No results for/);
+  fireEvent.click(screen.getByRole("button", { name: "Close search" }));
+  expect(mocks.events.mock.calls.flat(2)).toEqual([
+    { event_key: "search.open.keyboard" }, { event_key: "search.results.records.empty" },
+    { event_key: "search.dismissed" },
+  ]);
+});
+
+it("offers a courseware search that can be activated with Enter", async () => {
+  window.history.replaceState({}, "", "/courseware");
+  mocks.fetch.mockResolvedValue({ sources: [] });
+  mount();
+  fireEvent.click(screen.getByText("Open search"));
+  expect(input()).toHaveAttribute("aria-activedescendant", "command-result-suggest-courseware");
+  fireEvent.keyDown(input(), { key: "Enter" });
+  await waitFor(() => expect(screen.getByRole("searchbox", { name: "Search courseware" })).toHaveFocus());
+  expect(mocks.events).toHaveBeenCalledWith([{ event_key: "search.select.suggestion" }]);
+});
+
+it("keeps search terms separate per account and excludes passive previews from visits", async () => {
+  localStorage.setItem("command-palette-recent-searches", '["legacy"]');
+  const view = render(withHistory(8));
+  fireEvent.click(screen.getByText("Open search"));
+  expect(screen.queryByText("legacy")).toBeNull();
+  fireEvent.change(input(), { target: { value: "@learner" } });
+  await screen.findByRole("option", { name: /Learner 1/ });
+  await waitFor(() => expect(mocks.student).toHaveBeenCalledWith(1));
+  fireEvent.keyDown(input(), { key: "Escape" });
+  expect(screen.queryByRole("option", { name: /Learner 1/ })).toBeNull();
+  fireEvent.change(input(), { target: { value: "@learner" } });
+  fireEvent.click(await screen.findByRole("option", { name: /Learner 1/ }));
+  await waitFor(() => expect(within(screen.getByRole("dialog", { name: "Student details" })).getByText("Learner 1")).toBeVisible());
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Student details" })).getByRole("button", { name: /close modal/i }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Student details" })).toBeNull());
+  fireEvent.keyDown(input(), { key: "Escape" });
+  expect(screen.getByText("@learner")).toBeVisible();
+  expect(screen.getByRole("option", { name: /Learner 1/ })).toBeVisible();
+  mocks.auth.user.id = 19;
+  view.rerender(withHistory(8));
+  expect(screen.queryByText("@learner")).toBeNull();
+  expect(screen.queryByText("Recently visited")).toBeNull();
+});
+
+it("uses the same suggestion order with arrow keys and shows the status until reset", async () => {
+  mount();
+  fireEvent.click(screen.getByText("Open search"));
+  fireEvent.keyDown(input(), { key: "ArrowDown" });
+  fireEvent.keyDown(input(), { key: "ArrowDown" });
+  fireEvent.keyDown(input(), { key: "Enter" });
+  await waitFor(() => expect(mocks.search).toHaveBeenCalledWith("", "MSA", undefined, true,
+    { category: "sessions", status: "unmarked" }, expect.any(AbortSignal)));
+  expect(screen.getByText(/All dates.*Awaiting attendance/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+  expect(screen.getByRole("option", { name: "Awaiting attendance" })).toBeVisible();
+});
+
+it("starts at the first suggestion when the page changes while search is closed", () => {
+  window.history.replaceState({}, "", "/students/7");
+  const view = render(withHistory(2));
+  view.rerender(withHistory(7));
+  fireEvent.click(screen.getByText("Open search"));
+  expect(input()).toHaveAttribute("aria-activedescendant", "command-result-suggest-sessions");
 });

@@ -97,3 +97,12 @@ def test_the_ask_keys_the_strip_sends_are_all_allowed():
     from routers.events import ALLOWED_EVENT_KEYS
 
     assert set(ASK_EVENT_KEYS) <= ALLOWED_EVENT_KEYS
+
+
+def test_search_counts_only_categories(client, db_session):
+    keys = ["search.open.sidebar", "search.select.student", "search.results.records.empty"]
+    assert _post(client, [{"event_key": key} for key in keys]).json() == {"recorded": 3}
+    for extra in [{"context": {"term": "private"}}, {"entity_id": 2},
+                  {"entity_type": "student"}, {"dedupe_key": "private"}]:
+        assert _post(client, [{"event_key": keys[0], **extra}]).status_code == 400
+    assert db_session.query(FeatureEvent).count() == 3

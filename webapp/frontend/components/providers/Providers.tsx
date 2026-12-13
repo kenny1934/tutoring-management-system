@@ -17,6 +17,7 @@ import { CommandPaletteProvider } from "@/contexts/CommandPaletteContext";
 import { ToastProvider } from "@/contexts/ToastContext";
 import { ConfirmProvider } from "@/contexts/ConfirmContext";
 import { ZenProvider } from "@/contexts/ZenContext";
+import { RecordHistoryProvider } from "@/components/commandPalette/RecordHistory";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ZenActivator } from "@/components/zen";
 import { PageErrorBoundary } from "@/components/ui/error-boundary";
@@ -74,21 +75,23 @@ export function Providers({ children }: { children: ReactNode }) {
               <RoleProvider>
                 <ZenProvider>
                   <CommandPaletteProvider>
-                    <ToastProvider>
-                      <ConfirmProvider>
-                        <NativeNavigationProvider>
-                          <PageErrorBoundary>
-                            {children}
-                          </PageErrorBoundary>
-                        </NativeNavigationProvider>
-                        <AdminOnly>
-                          <CommandPalette />
-                          <ZenActivator />
-                          <ExerciseClipboardWidget />
-                        </AdminOnly>
-                        <OfflineBanner />
-                      </ConfirmProvider>
-                    </ToastProvider>
+                    <RecordHistoryProvider>
+                      <ToastProvider>
+                        <ConfirmProvider>
+                          <NativeNavigationProvider>
+                            <PageErrorBoundary>
+                              {children}
+                            </PageErrorBoundary>
+                          </NativeNavigationProvider>
+                          <AdminOnly>
+                            <CommandPalette />
+                            <ZenActivator />
+                            <ExerciseClipboardWidget />
+                          </AdminOnly>
+                          <OfflineBanner />
+                        </ConfirmProvider>
+                      </ToastProvider>
+                    </RecordHistoryProvider>
                   </CommandPaletteProvider>
                 </ZenProvider>
               </RoleProvider>

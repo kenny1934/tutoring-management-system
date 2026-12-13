@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.34](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.33...v2.4.34) (2026-12-13)
+
+### Improvements
+
+* **Recently visited**: Open Search to return to a student, session or enrolment you viewed in this tab. You can clear visited records and recent searches separately.
+* **Suggested actions**: Search now offers shortcuts for the page you’re on. From a student profile, jump straight to that student’s sessions, enrolments or pending make-ups.
+* **Search history**: Recent search terms are now kept separately for each staff account, role and centre in the current browser tab.
+
 ## [2.4.33](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.32...v2.4.33) (2026-12-13)
 
 ### Improvements

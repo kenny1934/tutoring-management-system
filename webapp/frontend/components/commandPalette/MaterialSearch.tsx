@@ -26,6 +26,7 @@ import { CoursewareSourceStatus, type CoursewareSource } from './CoursewareSourc
 import { SavedCoursewareSearches } from './SavedCoursewareSearches';
 import { useCoursewareHistory, type CoursewareHistoryEntry } from "./useCoursewareHistory";
 import { MaterialCoverageStatus, type MaterialCoverage } from "./MaterialCoverage";
+import { useSearchOutcome } from "./useSearchUsage";
 import styles from "./MaterialSearch.module.css";
 
 export type MaterialResult = {
@@ -57,13 +58,13 @@ export function materialAliasPath(path: string) {
 
 export type CoursewareSelection = { path: string; pages: string; pageCount?: number; title: string };
 
-type MaterialSearchProps = { navigation?: ReactNode; onPick?: (files: CoursewareSelection[]) => void; multiple?: boolean; emptyState?: ReactNode; onPreview?: (file: MaterialResult) => void; externalPreview?: boolean; onAssignResult?: (file: MaterialResult) => void; toolbarHost?: HTMLElement | null; query: string; scope: string; active?: boolean; prefetchSources?: boolean; canAssign?: boolean; workspace?: MaterialWorkspace; onQueryChange?: (query: string) => void };
+type MaterialSearchProps = { trackSearch?: boolean; navigation?: ReactNode; onPick?: (files: CoursewareSelection[]) => void; multiple?: boolean; emptyState?: ReactNode; onPreview?: (file: MaterialResult) => void; externalPreview?: boolean; onAssignResult?: (file: MaterialResult) => void; toolbarHost?: HTMLElement | null; query: string; scope: string; active?: boolean; prefetchSources?: boolean; canAssign?: boolean; workspace?: MaterialWorkspace; onQueryChange?: (query: string) => void };
 
 export function MaterialSearch(props: MaterialSearchProps) {
   return <MaterialSearchWorkspace key={props.scope} {...props} />;
 }
 
-function MaterialSearchWorkspace({ navigation, query, scope, active = true, prefetchSources = false, canAssign = false, workspace: saved, onQueryChange, toolbarHost, onPick, multiple = true, emptyState, onPreview, externalPreview = false, onAssignResult }: MaterialSearchProps) {
+function MaterialSearchWorkspace({ trackSearch, navigation, query, scope, active = true, prefetchSources = false, canAssign = false, workspace: saved, onQueryChange, toolbarHost, onPick, multiple = true, emptyState, onPreview, externalPreview = false, onAssignResult }: MaterialSearchProps) {
   const mobile = useIsMobile(768);
   const local = useRef(createMaterialWorkspace());
   const workspace = saved ?? local.current;
@@ -248,6 +249,9 @@ function MaterialSearchWorkspace({ navigation, query, scope, active = true, pref
     !!sources.data?.sources.length && !pathMode && (positiveSearch(query, filters) || browsing) && query.trim().length <= 256 && (!refine || supportsRefinements) &&
     (term !== query.trim() || textTerm !== query.trim() || (pageReady && (pages.isLoading || (pages.isValidating && pages.size === 1))))
   ));
+  useSearchOutcome("courseware", key, !!trackSearch && active && pageReady && !earlyMode && !browsing && !pathMode &&
+    !pending && !pages.error && !!first && !topic.isLoading && !catalogue.isLoading &&
+    !needsPaperPage && !catalogue.error, !rows.length && first?.total === 0);
   // A completed filename lookup can identify a likely typo while page-text
   // search continues. An incidental OCR hit must not suppress that assistance.
   const emptyFilenameLookup = quickEligible && early.data?.total === 0 && !early.isLoading && !early.error;
