@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.35](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.34...v2.4.35) (2026-12-14)
+
+### Improvements
+
+* **Statistics**: Admins and supervisors can explore teaching activity, lesson coverage, School Progress and Search over 7, 30 or 90 days.
+* **Teaching staff**: Select a staff count or a frequency bar to see who used a feature and on how many days.
+* **Lesson coverage**: Compare classwork, homework, ratings and annotations by centre, grade or weekday.
+
 ## [2.4.34](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.33...v2.4.34) (2026-12-13)
 
 ### Improvements

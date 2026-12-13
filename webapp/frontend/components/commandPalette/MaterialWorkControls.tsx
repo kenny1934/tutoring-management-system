@@ -1,4 +1,5 @@
 "use client";
+import { recordFeatureEvents } from "@/lib/api";
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import { AlignLeft, CalendarPlus, FileText, Maximize2, Minimize2 } from 'lucide-react';
@@ -70,6 +71,6 @@ export function MaterialWorkControls({ material, scope, canAssign, heading, answ
     </Modal>}
     {selectingSessions && selected && canAssign && <SessionSelectorModal isOpen onReady={calendarReady}
       files={[{ path: materialAliasPath(material.nas_path), pages: range, pageCount: count ?? undefined }]}
-      onClose={returnToAssignment} onAssignComplete={() => { setAssigning(false); setNotice('Courseware assigned.'); returnToAssignment(); }} />}
+      onClose={returnToAssignment} onAssignComplete={() => { recordFeatureEvents([{ event_key: "courseware.assign" }]); setAssigning(false); setNotice('Courseware assigned.'); returnToAssignment(); }} />}
   </div>;
 }

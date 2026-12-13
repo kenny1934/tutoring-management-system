@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeatureVisit } from "@/lib/teachingActivity";
+
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { createPortal } from "react-dom";
@@ -192,6 +194,7 @@ function MaterialSearchWorkspace({ trackSearch, navigation, query, scope, active
     rows.unshift({ ...hint, ...existing, curriculum_page: hint.curriculum_page });
   }
   const selected = !choosingSource && selection?.key === key && term === query.trim() ? rows.find(row => row.file_id === selection.id) : undefined;
+  useFeatureVisit("courseware.preview", active && !externalPreview && selected ? selected.file_id : null);
   useEffect(() => { if (!selected || !active) setReaderExpanded(false); }, [selected, active]);
   const expanded = !!selected && readerExpanded;
   const readingKey = `${key}:${selected?.file_id}`;

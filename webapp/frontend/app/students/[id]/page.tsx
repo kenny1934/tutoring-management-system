@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeatureVisit } from "@/lib/teachingActivity";
+
 import { useRecordVisit } from "@/components/commandPalette/RecordHistory";
 import { StudentProfileSkeleton } from "@/components/students/StudentProfileSkeleton";
 
@@ -126,6 +128,7 @@ export default function StudentDetailPage() {
 
   // Fetch student data
   const { data: student, error: studentError, isLoading: studentLoading } = useStudent(studentId);
+  useFeatureVisit("student.profile", !studentError && student?.id === studentId ? studentId : null);
   useRecordVisit(!studentError && student && student.id === studentId ? { type: "student", data: student } : null);
 
   const { prepareTab, direction } = useRecordTabJourney({

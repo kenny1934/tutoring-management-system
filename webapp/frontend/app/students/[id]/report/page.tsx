@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeatureVisit } from "@/lib/teachingActivity";
+
 import { Suspense, useEffect, useState, useCallback, useMemo } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { Printer, ArrowLeft, Share2, Check, Copy, Share, BookmarkPlus } from "lucide-react";
@@ -207,6 +209,7 @@ function StudentReportPageInner() {
     }
   }, [shareUrl]);
 
+  useFeatureVisit("report.generated", student?.id === studentId && progress && !progressLoading ? studentId : null);
   if (studentLoading || progressLoading) {
     return (
       <div className="flex items-center justify-center min-h-screen">

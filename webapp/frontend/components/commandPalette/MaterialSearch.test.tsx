@@ -7,6 +7,7 @@ import { MaterialHighlight, MaterialSearch, materialAliasPath } from './Material
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock('@/lib/api', () => ({
+  recordFeatureEvents: vi.fn(),
   fetchAPI: (...args: [string, RequestInit?]) => args[0] === '/materials/paired-answer'
     ? Promise.resolve({ answer: null }) : mocks.fetch(...args),
 }));

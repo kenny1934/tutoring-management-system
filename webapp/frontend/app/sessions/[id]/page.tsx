@@ -1,5 +1,7 @@
 "use client";
 
+import { useFeatureVisit } from "@/lib/teachingActivity";
+
 import { useRecordVisit } from "@/components/commandPalette/RecordHistory";
 import { SessionDetailSkeleton } from "@/components/sessions/SessionDetailSkeleton";
 
@@ -284,6 +286,7 @@ export default function SessionDetailPage() {
     setLessonMode(true);
   }, [session]);
 
+  useFeatureVisit("lesson.open", lessonMode && !error && session?.id === sessionId ? sessionId : null);
   // Dynamic page title (skip when in lesson mode — LessonMode sets its own)
   usePageTitle(
     lessonMode ? undefined : (session ? `Session #${session.id} - ${session.student_name}` : "Loading...")

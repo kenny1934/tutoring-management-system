@@ -1,4 +1,5 @@
 "use client";
+import { recordFeatureEvents } from "@/lib/api";
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Button } from '@/components/controls';
@@ -31,6 +32,6 @@ export function MaterialBasket({ entries, onChange, onPick }: { onPick?: (files:
       </div>)}
     </Modal>}
     {calendar && valid && <SessionSelector isOpen onReady={() => setReady(true)} files={entries.map(entry => ({ path: materialAliasPath(entry.material.nas_path), pages: entry.pages, pageCount: entry.material.page_count ?? undefined }))}
-      onClose={() => { setCalendar(false); setReady(false); }} onAssignComplete={() => { close(); onChange([]); }} />}
+      onClose={() => { setCalendar(false); setReady(false); }} onAssignComplete={() => { recordFeatureEvents([{ event_key: "courseware.assign" }]); close(); onChange([]); }} />}
   </>;
 }

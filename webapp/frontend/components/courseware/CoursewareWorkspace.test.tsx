@@ -5,7 +5,7 @@ import { CoursewareWorkspace } from './CoursewareWorkspace';
 const h = vi.hoisted(() => ({ fetch: vi.fn(), id: 5, role: 'Tutor', readOnly: false, location: 'Main Center' }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: h.id }, effectiveRole: h.role, isReadOnly: h.readOnly }) }));
 vi.mock('@/contexts/LocationContext', () => ({ useLocation: () => ({ selectedLocation: h.location }) }));
-vi.mock('@/lib/api', () => ({ fetchAPI: h.fetch }));
+vi.mock('@/lib/api', () => ({ fetchAPI: h.fetch, recordFeatureEvents: vi.fn() }));
 vi.mock('@/lib/hooks', () => ({ useCoursewarePopularity: () => ({ data: [] }), useCoursewareUsageDetail: () => ({ data: [] }) }));
 vi.mock('@/components/ui/pdf-preview-modal', () => ({ PdfPreviewModal: () => null }));
 vi.mock('@/components/commandPalette/MaterialOriginal', () => ({ MaterialOriginal: () => <div>Original fixture</div> }));
