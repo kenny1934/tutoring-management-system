@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import useSWR from "swr";
 import { billingAPI } from "@/lib/billing-api";
-import { Home, Users, Calendar, BookOpen, Inbox, RefreshCcw, CreditCard, FileText, Sun, ClipboardList, GraduationCap, CalendarCheck, CalendarRange, Map, Clock, Landmark } from "lucide-react";
+import { ChartColumn, Home, Users, Calendar, BookOpen, Inbox, RefreshCcw, CreditCard, FileText, Sun, ClipboardList, GraduationCap, CalendarCheck, CalendarRange, Map, Clock, Landmark } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLocation } from "@/contexts/LocationContext";
 import { TONES } from "@/lib/tones";
@@ -45,6 +45,7 @@ export const ADMIN_NAV = [
   { name: "Overdue payments", href: "/overdue-payments", icon: CreditCard },
   { name: "Extensions", href: "/admin/extensions", icon: Clock },
   { name: "Waitlist", href: "/admin/waitlist", icon: ClipboardList },
+  { name: "Statistics", href: "/admin/statistics", icon: ChartColumn },
   { name: "Tutors", href: "/admin/tutors", icon: GraduationCap },
   { name: "Summer course", href: "/admin/summer", icon: Sun },
   { name: "Regular intake", href: "/admin/regular", icon: CalendarCheck },

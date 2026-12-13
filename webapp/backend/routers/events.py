@@ -15,14 +15,16 @@ race costs a row in a report and nothing else, so nothing here is allowed to
 fail a request the tutor is waiting on.
 """
 import logging
-from typing import Any, Dict, List, Optional
+from datetime import date, timedelta
+from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from auth.dependencies import get_current_user
+from auth.dependencies import get_current_user, require_admin_view
 from constants import today_hk
 from database import get_db
 from models import FeatureEvent, Tutor
@@ -160,3 +162,70 @@ def record_events(
         return {"recorded": 0}
 
     return {"recorded": len(rows)}
+
+
+# Search events first shipped during the evening of 13 December (Hong Kong).
+SEARCH_START = date(2026, 12, 13)
+OPEN_SOURCES = ("sidebar", "keyboard", "mobile")
+OPEN_KEYS = tuple(f"search.open.{source}" for source in OPEN_SOURCES)
+
+
+class SearchDay(BaseModel):
+    day: date
+    opens: int
+    staff: int
+
+
+class SearchUsage(BaseModel):
+    tracking_start: date
+    daily: List[SearchDay]
+    staff: int
+    sources: Dict[str, int]
+    returns: int
+    dismissed: int
+    selections: Dict[str, int]
+    results: Dict[str, Dict[str, int]]
+
+
+@router.get("/events/search-usage", response_model=SearchUsage)
+def search_usage(
+    response: Response,
+    days: Literal["7", "30", "90"] = Query("7"),
+    user: Tutor = Depends(require_admin_view),
+    db: Session = Depends(get_db),
+):
+    """Aggregate all centres. Events have no centre or per-opening identifier."""
+    response.headers["Cache-Control"] = "private, no-store"
+    today = today_hk()
+    start = max(SEARCH_START, today - timedelta(days=int(days) - 1))
+    day, key = FeatureEvent.event_day, FeatureEvent.event_key
+    window = day.between(start, today)
+    counts = {name: 0 for name in SEARCH_EVENT_KEYS}
+    opens = {}
+    rows = db.query(day, key, func.count()).filter(
+        window, key.in_(SEARCH_EVENT_KEYS)
+    ).group_by(day, key)
+    for event_day, name, count in rows:
+        counts[name] += count
+        if name in OPEN_KEYS:
+            opens[event_day] = opens.get(event_day, 0) + count
+
+    # Back navigation reopens the same search. Exclude it from adoption,
+    # and count a staff account only once across the whole selected period.
+    people = db.query(func.count(func.distinct(FeatureEvent.tutor_id))).filter(
+        window, key.in_(OPEN_KEYS)
+    )
+    daily_staff = {d: n for n, d in people.add_columns(day).group_by(day)}
+    dates = (start + timedelta(days=i) for i in range((today - start).days + 1))
+    return SearchUsage(
+        tracking_start=SEARCH_START,
+        daily=[SearchDay(day=d, opens=opens.get(d, 0), staff=daily_staff.get(d, 0)) for d in dates],
+        staff=people.scalar(),
+        sources={source: counts[f"search.open.{source}"] for source in OPEN_SOURCES},
+        returns=counts["search.open.return"],
+        dismissed=counts["search.dismissed"],
+        selections={name.removeprefix("search.select."): n for name, n in counts.items()
+                    if name.startswith("search.select.")},
+        results={area: {state: counts[f"search.results.{area}.{state}"]
+                        for state in ("empty", "matched")} for area in ("records", "courseware")},
+    )

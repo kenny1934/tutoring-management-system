@@ -106,3 +106,58 @@ def test_search_counts_only_categories(client, db_session):
                   {"entity_type": "student"}, {"dedupe_key": "private"}]:
         assert _post(client, [{"event_key": keys[0], **extra}]).status_code == 400
     assert db_session.query(FeatureEvent).count() == 3
+
+
+def _usage(client, role, days=7, headers=None):
+    app.dependency_overrides[get_current_user] = lambda: Tutor(id=99, role=role)
+    return client.get(f"/api/events/search-usage?days={days}", cookies=AUTH_COOKIE, headers=headers or {})
+
+
+def test_usage_counts_accounts_once_and_limits_results_to_the_selected_days(client, db_session, monkeypatch):
+    from datetime import date, timedelta
+    from routers import events
+    today = date(2027, 1, 5)
+    monkeypatch.setattr(events, "today_hk", lambda: today)
+    for offset, tutor, name in [
+        (7, 61, "search.open.sidebar"), (6, 62, "search.open.sidebar"),
+        (0, 62, "search.open.sidebar"), (0, 62, "search.open.mobile"),
+        (0, 63, "search.open.keyboard"), (0, 64, "search.open.return"),
+        (0, 65, "school_progress.shown"), (0, 62, "search.select.suggestion"),
+        (0, 62, "search.select.student"), (0, 62, "search.results.records.empty"),
+        (0, 62, "search.results.courseware.matched"), (0, 63, "search.dismissed"),
+        (-1, 66, "search.open.mobile"),
+    ]:
+        db_session.add(FeatureEvent(tutor_id=tutor, event_day=today - timedelta(days=offset), event_key=name))
+    db_session.commit()
+    response = _usage(client, "Supervisor")
+    assert response.status_code == 200
+    assert "no-store" in response.headers["cache-control"]
+    data = response.json()
+    assert data["sources"] == {"sidebar": 2, "keyboard": 1, "mobile": 1}
+    assert data["staff"] == 2 and data["returns"] == 1 and data["dismissed"] == 1
+    assert len(data["daily"]) == 7
+    assert data["daily"][0] == {"day": "2026-12-30", "opens": 1, "staff": 1}
+    assert data["daily"][1] == {"day": "2026-12-31", "opens": 0, "staff": 0}
+    assert data["daily"][-1] == {"day": "2027-01-05", "opens": 3, "staff": 2}
+    assert data["selections"]["suggestion"] == data["selections"]["student"] == 1
+    assert data["results"]["records"] == {"empty": 1, "matched": 0}
+    assert data["results"]["courseware"] == {"empty": 0, "matched": 1}
+    assert "tutor_id" not in response.text
+    assert _usage(client, "Admin", 30).json()["staff"] == 3
+
+
+def test_usage_has_no_invented_pre_launch_days(client, monkeypatch):
+    from routers import events
+    monkeypatch.setattr(events, "today_hk", lambda: events.SEARCH_START)
+    data = _usage(client, "Super Admin", 90).json()
+    assert data["daily"] == [{"day": "2026-12-13", "opens": 0, "staff": 0}]
+    assert data["staff"] == 0
+    assert _usage(client, "Admin", 8).status_code == 422
+
+
+@pytest.mark.parametrize("role,headers", [
+    ("Tutor", {"X-Effective-Role": "Admin"}), ("Guest", {}),
+    ("Super Admin", {"X-Effective-Role": "Tutor"}),
+])
+def test_usage_requires_admin_view(client, role, headers):
+    assert _usage(client, role, headers=headers).status_code == 403
