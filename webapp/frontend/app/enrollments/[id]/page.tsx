@@ -1,5 +1,6 @@
 "use client";
 
+import { useRecordVisit } from "@/components/commandPalette/RecordHistory";
 import { EnrollmentDetailSkeleton } from "@/components/enrollments/EnrollmentDetailSkeleton";
 
 import { TimeRangeInput } from "@/components/controls/TimeRangeInput";
@@ -370,6 +371,7 @@ export default function EnrollmentDetailPage() {
 
   // Fetch enrollment data
   const { data: enrollment, error: enrollmentError, isLoading: enrollmentLoading, mutate: mutateEnrollment } = useEnrollment(enrollmentId);
+  useRecordVisit(!enrollmentError && enrollment && enrollment.id === enrollmentId ? { type: "enrollment", data: enrollment } : null);
 
   // Fetch locations for dropdown
   const { data: locations = [] } = useLocations();

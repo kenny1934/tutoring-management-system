@@ -26,7 +26,7 @@ export function SearchFilterControls({ filters, onChange, expanded, onToggle, in
   );
   return <>
     {toolbarHost && createPortal(toolbarControls, toolbarHost)}
-    <div className={styles.filters} hidden={!!toolbarHost && !expanded && !filters.student && !error && filters.dates === "recent" && !includeHistory}>
+    <div className={styles.filters} hidden={!!toolbarHost && !expanded && !filters.student && !filters.status && !error && filters.dates === "recent" && !includeHistory}>
     {!toolbarHost && toolbarControls}
     {expanded && <div className={styles.filterFields}>
       {toolbarHost && <div className={styles.mobileScopes}><label>Category<select aria-label="Filter search category" value={filters.category} onChange={event => changeCategory(event.target.value as Filters['category'])}><option value="">All records</option><option value="students">Students</option><option value="sessions">Sessions</option><option value="enrollments">Enrolments</option><option value="exams">Exams</option></select></label><label>Scope<select aria-label="Filter search scope" value={filters.audience} onChange={event => update({ audience: event.target.value as Filters['audience'] })}><option value="centre">Centre</option><option value="my" disabled={!currentTutor || filters.category === 'exams'}>My records</option></select></label></div>}
@@ -41,8 +41,12 @@ export function SearchFilterControls({ filters, onChange, expanded, onToggle, in
       <button onClick={() => { onChange(defaultSearchFilters()); if (includeHistory) onHistory(); }}>Reset filters</button>
     </div>}
     {!expanded && <div className={styles.filterSummary}>
-      <span>{filters.dates === 'recent' ? (includeHistory ? 'All dates and enrolments' : 'Sessions within 30 days · Current enrolments') : filters.dates === 'custom' ? `${filters.from || 'Any start'} to ${filters.to || 'Any end'}` : filters.dates === 'week' ? 'This week' : filters.dates === 'today' ? 'Today' : 'Tomorrow'}</span>
-      <button aria-pressed={includeHistory} onClick={onHistory}>Include history</button>
+      <span>{filters.dates === 'recent' ? (includeHistory ? 'All dates and enrolments' : 'Sessions within 30 days · Current enrolments') : filters.dates === 'custom' ? `${filters.from || 'Any start'} to ${filters.to || 'Any end'}` : filters.dates === 'week' ? 'This week' : filters.dates === 'today' ? 'Today' : 'Tomorrow'}
+        {filters.status && <> · {filters.status === 'pending-makeups' ? 'Pending make-ups' : filters.status === 'unmarked' ? 'Awaiting attendance' : filters.status}</>}
+      </span>
+      {onBack && !filters.student
+        ? <button onClick={onBack}>Reset filters</button>
+        : <button aria-pressed={includeHistory} onClick={onHistory}>Include history</button>}
     </div>}
     {filters.student && <div className={styles.filterSummary}><span>{filters.student.name}</span><button aria-label="Back to search results" onClick={onBack ?? (() => update({ student: undefined }))}><X size={12} />Back to results</button></div>}
     {error && <p role="alert" className={styles.filterError}>{error}</p>}

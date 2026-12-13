@@ -1,5 +1,6 @@
 "use client";
 
+import { useRecordVisit } from "@/components/commandPalette/RecordHistory";
 import { StudentProfileSkeleton } from "@/components/students/StudentProfileSkeleton";
 
 import profileLayout from "@/components/students/StudentProfileLayout.module.css";
@@ -125,6 +126,7 @@ export default function StudentDetailPage() {
 
   // Fetch student data
   const { data: student, error: studentError, isLoading: studentLoading } = useStudent(studentId);
+  useRecordVisit(!studentError && student && student.id === studentId ? { type: "student", data: student } : null);
 
   const { prepareTab, direction } = useRecordTabJourney({
     recordId: studentId, activeTab, order: TAB_ORDER, scrollerRef,

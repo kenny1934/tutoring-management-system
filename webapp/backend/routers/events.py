@@ -33,7 +33,18 @@ router = APIRouter()
 
 # Every key the app is allowed to record, with what it means. Adding a key is
 # a deliberate act: it should name a moment somebody would later want counted.
-ALLOWED_EVENT_KEYS = frozenset({
+SEARCH_EVENT_KEYS = frozenset({
+    "search.open.sidebar", "search.open.mobile", "search.open.keyboard", "search.open.return",
+    "search.dismissed",
+    "search.results.records.empty", "search.results.records.matched",
+    "search.results.courseware.empty", "search.results.courseware.matched",
+    "search.select.student", "search.select.session", "search.select.enrollment",
+    "search.select.exam", "search.select.courseware", "search.select.page",
+    "search.select.action", "search.select.recent", "search.select.suggestion",
+    "search.select.utility", "search.select.help",
+})
+
+ALLOWED_EVENT_KEYS = SEARCH_EVENT_KEYS | frozenset({
     # The School Progress strip rendered inside the exercise modal. Deduped to
     # once per tutor per session per day, so this counts sessions where the
     # panel was in front of somebody, not renders.
@@ -92,6 +103,12 @@ def record_events(
     if unknown:
         raise HTTPException(
             status_code=400, detail=f"Unknown event key(s): {', '.join(unknown)}")
+
+    for event in body.events:
+        if event.event_key in SEARCH_EVENT_KEYS:
+            metadata = (event.entity_type, event.entity_id, event.context, event.dedupe_key)
+            if any(value is not None for value in metadata):
+                raise HTTPException(status_code=400, detail="Search events accept only an event key")
 
     day = today_hk()
     keyed = [

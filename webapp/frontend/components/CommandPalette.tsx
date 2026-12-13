@@ -20,6 +20,7 @@ import useSWR, { useSWRConfig } from "swr";
 import { SearchRecordDetail, type SearchRecord } from "./commandPalette/SearchRecordDetail";
 import { sessionLabel, enrollmentLabel } from "./commandPalette/search-result-labels";
 import { createPortal } from "react-dom";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { useBackToClose } from "@/hooks/useBackToClose";
 import {
   Search,
@@ -31,9 +32,7 @@ import {
   ArrowDown,
   CornerDownLeft,
   Clock,
-  Zap,
   RefreshCw,
-  Grid3x3,
   DollarSign,
   Star,
   AlertCircle,
@@ -43,7 +42,6 @@ import {
   Moon,
   Building2,
   Eye,
-  Sparkles,
   Calculator,
   MapPin,
   Filter,
@@ -73,6 +71,8 @@ import {
   NestedCommand,
 } from "./commandPalette/types";
 import { parseQuery, evaluateMath } from "./commandPalette/utils";
+import { useSearchHome } from "./commandPalette/useSearchHome";
+import { useSearchOutcome, useSearchUsage } from "./commandPalette/useSearchUsage";
 import { useRecentSearches } from "./commandPalette/hooks";
 import { ResultItemButton } from "./commandPalette/ResultItem";
 import { PreviewSkeleton, HelpPreview, PreviewContent } from "./commandPalette/PreviewPanel";
@@ -80,6 +80,7 @@ import { useHaptic } from "@/lib/useHaptic";
 
 export function CommandPalette() {
   const router = useRouter();
+  const compact = useIsMobile(640);
   const { isOpen, close, open, origin } = useCommandPalette();
   const reduced = useReducedMotion();
   const navigateRef = useRef<(href: string) => void>(() => {});
@@ -87,7 +88,7 @@ export function CommandPalette() {
   // On a phone, back closes the search before it leaves the page.
   useBackToClose(isOpen, close);
   const { isAdmin, isSuperAdmin, user, effectiveRole, isImpersonating, impersonatedTutor, isReadOnly } = useAuth();
-  const scope = `${user?.id}:${effectiveRole}:${isImpersonating ? impersonatedTutor?.id : ""}`;
+  const scope = `${user?.id}:${effectiveRole}:${isImpersonating ? "as-" + impersonatedTutor?.id : ""}`;
   const { theme, setTheme } = useTheme();
   const { viewMode, setViewMode } = useRole();
   const { selectedLocation, setSelectedLocation, locations } = useLocation();
@@ -239,8 +240,9 @@ export function CommandPalette() {
   const pendingReturn = useRef<SearchPlace | null>(null);
   const selection = useRef<{ key: string; index: number; id?: string; move?: boolean } | null>(null);
 
-  // Recent searches hook (handles localStorage persistence)
-  const { recentSearches, saveRecentSearch, clearRecentSearch, clearAllRecentSearches } = useRecentSearches();
+  const { select, restoring } = useSearchUsage(isOpen, origin);
+  const selectCourseware = useCallback(() => select("courseware"), [select]);
+  const { recentSearches, saveRecentSearch, clearRecentSearch, clearAllRecentSearches } = useRecentSearches(JSON.stringify([scope, selectedLocation]));
 
   // Handle mounting for portal
   useEffect(() => {
@@ -343,6 +345,23 @@ export function CommandPalette() {
   }, [query, commandPath.length, nestedCommands]);
 
   
+  const browse = useCallback((next: Partial<SearchFilters>) => {
+    drillReturn.current = null;
+    setFilters({ ...defaultSearchFilters(), ...next });
+    setIncludeHistory(!!next.student || !!next.status);
+    setQuery("");
+    requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+  }, []);
+  const courseware = useCallback(() => {
+    setSearchArea("materials");
+    requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+  }, []);
+  const submenu = useCallback((id: string) => { setCommandPath([id]); setSelectedIndex(0); }, []);
+  const { groups, clear: clearVisits } = useSearchHome({
+    searches: recentSearches, actions: actionCommands, commands: nestedCommands, pages: allPages,
+    openRecord, browse, courseware, submenu,
+  });
+
   // Build flat list of all results for keyboard navigation
   const allItems = useMemo<ResultItem[]>(() => {
     const items: ResultItem[] = [];
@@ -443,63 +462,7 @@ export function CommandPalette() {
       return items;
     }
 
-    // When no query, show recent searches + action commands + nested commands + quick actions + pages
-    if (!browsing) {
-      // Recent searches
-      recentSearches.forEach((search) => {
-        items.push({
-          id: `recent-${encodeURIComponent(search)}`,
-          type: "recent",
-          title: search,
-          href: "", // Will set query instead of navigating
-          icon: Clock,
-        });
-      });
-
-      // Action commands
-      actionCommands.forEach((action) => {
-        items.push(action);
-      });
-
-      // Nested commands (show as parent items with > indicator)
-      nestedCommands.forEach((cmd) => {
-        items.push({
-          id: cmd.id,
-          type: 'action' as const,
-          title: cmd.title,
-          subtitle: `${cmd.children?.length || 0} options →`,
-          icon: cmd.icon,
-          execute: () => {
-            setCommandPath([cmd.id]);
-            setSelectedIndex(0);
-          },
-        });
-      });
-
-      // Quick actions
-      QUICK_ACTIONS.forEach((action) => {
-        items.push({
-          id: action.id,
-          type: "page", // Treat as page for navigation purposes
-          title: action.title,
-          href: action.href,
-          icon: action.icon,
-        });
-      });
-
-      // All pages (role-filtered)
-      allPages.forEach((p) => {
-        items.push({
-          id: p.id,
-          type: "page",
-          title: p.title,
-          href: p.href,
-          icon: p.icon,
-        });
-      });
-
-      return items;
-    }
+    if (!browsing) return groups.flatMap(group => group.items);
 
     // Add search results (filtered by type if prefix used)
     if (results) {
@@ -626,7 +589,10 @@ export function CommandPalette() {
     }
 
     return items;
-  }, [results, query, searchTerm, filterType, recentSearches, allPages, fuse, actionCommands, showToast, commandPath, nestedCommands, close, openRecord, browsing, constrained, loadMore, more]);
+  }, [results, query, searchTerm, filterType, groups, fuse, showToast, commandPath, nestedCommands, close, openRecord, browsing, constrained, loadMore, more]);
+
+  useSearchOutcome("records", JSON.stringify([scope, selectedLocation, searchTerm, options, includeHistory]),
+    searchEnabled && !!results && !loading && !searchError, allItems.length === 0);
 
   // Index map for O(1) lookup instead of O(n) indexOf
   const itemIndexMap = useMemo(() => {
@@ -637,7 +603,7 @@ export function CommandPalette() {
 
   const searchJourney = useSearchReturn(scope + ":" + selectedLocation, open, origin,
     () => ({ area: searchArea, query, filters: effectiveFilters, includeHistory, selectedId: allItems[selectedIndex]?.id, index: selectedIndex, path: commandPath, top: listRef.current?.scrollTop ?? readTop.current }),
-    place => { setSearchArea(place.area ?? "records"); pendingReturn.current = place; readTop.current = place.top; setQuery(place.query); setFilters(place.filters ?? defaultSearchFilters()); setIncludeHistory(place.includeHistory ?? false); setSelectedIndex(place.index); setCommandPath(place.path); });
+    place => { restoring.current = true; setSearchArea(place.area ?? "records"); pendingReturn.current = place; readTop.current = place.top; setQuery(place.query); setFilters(place.filters ?? defaultSearchFilters()); setIncludeHistory(place.includeHistory ?? false); setSelectedIndex(place.index); setCommandPath(place.path); });
   navigateRef.current = href => {
     if (new URL(href, window.location.href).href === window.location.href) { close(); return; }
     searchJourney.remember(); setActiveRecord(null); router.push(href); close();
@@ -658,7 +624,10 @@ export function CommandPalette() {
   }, [origin, searchJourney.navigation]);
   useLayoutEffect(() => {
     if (searchArea !== "records") return;
-    const key = JSON.stringify([scope, selectedLocation, query, commandPath, effectiveFilters]);
+    // The home list changes as pages load. Start at the first suggestion on
+    // opening, while keeping a selected search result across dismissals.
+    const home = !browsing && !commandPath.length;
+    const key = JSON.stringify([scope, selectedLocation, query, commandPath, effectiveFilters, home && isOpen]);
     const previous = selection.current, returning = pendingReturn.current;
     if (returning && loading && !results) return;
     const explicit = !returning && previous?.key === key && selectedIndex !== previous.index;
@@ -677,7 +646,7 @@ export function CommandPalette() {
     }
     selection.current = { key, index, id: allItems[index]?.id, move: explicit };
     if (index !== selectedIndex) setSelectedIndex(index);
-  }, [allItems, selectedIndex, scope, selectedLocation, query, includeHistory, commandPath, loading, results, effectiveFilters, searchArea]);
+  }, [allItems, selectedIndex, browsing, isOpen, scope, selectedLocation, query, includeHistory, commandPath, loading, results, effectiveFilters, searchArea]);
   const helpPreview = useMemo(() => {
     const item = allItems[selectedIndex];
     return item?.type === "help" ? HELP_TOPICS.find(topic => topic.id === item.id) ?? null : null;
@@ -715,6 +684,18 @@ export function CommandPalette() {
     }
   }, [selectedIndex, allItems]);
 
+  const activate = useCallback((item: ResultItem) => {
+    haptic.trigger("light");
+    if (item.type !== "more" && (item.execute || item.href || item.type === "recent")) {
+      select(item.id.startsWith("suggest-") ? "suggestion" : item.type);
+    }
+    if (query && ["student", "session", "enrollment", "exam"].includes(item.type)) saveRecentSearch(query);
+    if (item.type === "recent") setQuery(item.title);
+    else if (item.execute) item.execute();
+    else if (item.href) navigate(item.href);
+  }, [haptic, select, query, saveRecentSearch, navigate]);
+
+  const canGoBack = !!effectiveFilters.student || (!query && (!!filters.status || filters.dates !== "recent"));
   // Keyboard navigation
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -729,24 +710,7 @@ export function CommandPalette() {
           break;
         case "Enter":
           e.preventDefault();
-          if (allItems[selectedIndex]) {
-            haptic.trigger("light");
-            const item = allItems[selectedIndex];
-            // Save to recent only when selecting a data result
-            if (query && ["student", "session", "enrollment", "exam"].includes(item.type)) {
-              saveRecentSearch(query);
-            }
-            if (item.type === "recent") {
-              // Set query instead of navigating for recent searches
-              setQuery(item.title);
-            } else if (item.execute) {
-              // Execute action or utility command (execute handles closing if needed)
-              item.execute();
-            } else if (item.href) {
-              navigate(item.href);
-              close();
-            }
-          }
+          if (allItems[selectedIndex]) activate(allItems[selectedIndex]);
           break;
         case "Escape":
           e.preventDefault();
@@ -754,7 +718,7 @@ export function CommandPalette() {
             // Go back from submenu
             setCommandPath(prev => prev.slice(0, -1));
             setSelectedIndex(0);
-          } else if (effectiveFilters.student) {
+          } else if (canGoBack) {
             backFromStudent();
           } else if (query) {
             // First escape clears query
@@ -770,13 +734,13 @@ export function CommandPalette() {
             e.preventDefault();
             setCommandPath(prev => prev.slice(0, -1));
             setSelectedIndex(0);
-          } else if (!query && effectiveFilters.student) {
+          } else if (!query && canGoBack) {
             e.preventDefault(); backFromStudent();
           }
           break;
       }
     },
-    [allItems, selectedIndex, navigate, close, query, commandPath, saveRecentSearch, haptic, effectiveFilters.student, backFromStudent]
+    [allItems, selectedIndex, activate, close, query, commandPath, canGoBack, backFromStudent]
   );
 
   // Arrow keys scroll only the results, preserving the page behind the search.
@@ -822,7 +786,9 @@ export function CommandPalette() {
               if (event.key === 'ArrowDown' || event.key === 'Enter') { event.preventDefault(); const first = document.querySelector<HTMLButtonElement>('[data-material-result]'); if (event.key === 'Enter') first?.click(); else first?.focus(); }
               if (event.key === 'Escape') { event.preventDefault(); if (query) setQuery(''); else close(); }
             }}
-            placeholder={searchArea === "materials" ? "Search courseware text or filenames" : "Search students, sessions, enrolments…"}
+            placeholder={searchArea === "materials"
+              ? (compact ? "Search courseware…" : "Search courseware text or filenames")
+              : (compact ? "Search records…" : "Search students, sessions, enrolments…")}
             enterKeyHint="search" autoCapitalize="none" autoCorrect="off" spellCheck={false}
             role={searchArea === 'records' ? 'combobox' : 'searchbox'}
             aria-expanded={searchArea === 'records' ? allItems.length > 0 : undefined}
@@ -895,12 +861,12 @@ export function CommandPalette() {
     <AnimatePresence initial={false}>
       {isOpen && <SearchSurface key="global-search" wide={searchArea === "materials"} detailed={searchArea === "records" && hasPreview} origin={origin.current} onClose={close} onUnmount={returnToSource} input={inputRef}>
         {searchArea === "records" && searchNavigation}
-        <MaterialSearch navigation={searchArea === "materials" ? searchNavigation : undefined} toolbarHost={searchToolsHost} key={`${scope}:${selectedLocation}`} workspace={materialWorkspace} onQueryChange={setQuery} query={query} scope={`${scope}:${selectedLocation}`} active={searchArea === 'materials'} prefetchSources={!!user} canAssign={!isReadOnly} />
+        <MaterialSearch trackSearch onPreview={selectCourseware} navigation={searchArea === "materials" ? searchNavigation : undefined} toolbarHost={searchToolsHost} key={`${scope}:${selectedLocation}`} workspace={materialWorkspace} onQueryChange={setQuery} query={query} scope={`${scope}:${selectedLocation}`} active={searchArea === 'materials'} prefetchSources={!!user} canAssign={!isReadOnly} />
         {searchArea === 'records' && <>
         {!commandPath.length && !query.startsWith('=') && !query.startsWith('?') && filterType !== 'page' && <SearchFilterControls toolbarHost={searchToolsHost}
           filters={effectiveFilters} onChange={changeFilters} expanded={filtersOpen} onToggle={() => setFiltersOpen(value => !value)}
           includeHistory={includeHistory} onHistory={() => setIncludeHistory(value => !value)} currentTutor={currentTutorId}
-          error={filterError} onBack={backFromStudent} />}
+          error={filterError} onBack={canGoBack ? backFromStudent : undefined} />}
 
         {/* Results with Preview Panel */}
         <div className={styles.body}>
@@ -977,16 +943,7 @@ export function CommandPalette() {
                           showEnterIcon={item.type !== 'help'}
                           onClick={() => {
                             setSelectedIndex(index);
-                            haptic.trigger("light");
-                            if (query && ["student", "session", "enrollment", "exam"].includes(item.type)) {
-                              saveRecentSearch(query);
-                            }
-                            if (item.execute) {
-                              item.execute();
-                            } else if (item.href) {
-                              navigate(item.href);
-                              close();
-                            }
+                            activate(item);
                           }}
                         />
                       );
@@ -1007,166 +964,37 @@ export function CommandPalette() {
                   item={item}
                   index={idx}
                   isSelected={idx === selectedIndex}
-                  onClick={() => { haptic.trigger("light"); item.execute?.(); }}
+                  onClick={() => activate(item)}
                 />
               ))}
             </div>
           )}
 
-          {/* Empty state with recent searches and pages when no query */}
-          {!browsing && commandPath.length === 0 && (
+          {!browsing && !commandPath.length && (
             <div className="py-2">
-              {/* Recent Searches */}
-              {recentSearches.length > 0 && (
-                <>
-                  <div className="px-4 py-1.5 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Clock className="h-3 w-3 text-gray-500 dark:text-gray-400" />
-                      <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                        Recent
-                      </span>
-                    </div>
-                    <button
-                      onClick={clearAllRecentSearches}
-                      className="text-xs text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                  {recentSearches.map((search, index) => (
-                    <ResultItemButton
-                          onSelect={setSelectedIndex}
-                      key={`recent-${search}`}
-                      item={{
-                        id: `recent-${encodeURIComponent(search)}`,
-                        type: "recent",
-                        title: search,
-                        icon: Clock,
-                      }}
-                      index={index}
-                      isSelected={index === selectedIndex}
-                      onClick={() => setQuery(search)}
-                      onDelete={() => clearRecentSearch(search)}
-                      isRecentSearch
-                    />
-                  ))}
-                </>
-              )}
-
-              {/* Actions */}
-              <div className={styles.group}>
-                <Sparkles className="h-3 w-3 text-purple-600" />
-                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                  Actions
-                </span>
-              </div>
-              {actionCommands.map((action, idx) => (
-                <ResultItemButton
-                          onSelect={setSelectedIndex}
-                  key={action.id}
-                  item={action}
-                  index={recentSearches.length + idx}
-                  isSelected={recentSearches.length + idx === selectedIndex}
-                  iconColorClass="text-purple-600 dark:text-purple-400"
-                  onClick={() => action.execute?.()}
-                />
-              ))}
-
-              {/* Nested Commands */}
-              {nestedCommands.length > 0 && (
-                <>
+              {groups.map(group => {
+                const clear = group.history === "visits" ? clearVisits
+                  : group.history === "terms" ? clearAllRecentSearches : undefined;
+                return <Fragment key={group.title}>
                   <div className={styles.group}>
-                    <Filter className="h-3 w-3 text-blue-600" />
-                    <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                      Commands
-                    </span>
+                    <group.icon className="size-3" />
+                    <span className="text-xs font-semibold text-ink-subtle">{group.title}</span>
+                    {clear && <button className="ml-auto -mr-2 min-h-6 px-2 text-xs text-accent-ink hover:underline pointer-coarse:min-h-11"
+                      aria-label={`Clear ${group.title.toLowerCase()}`} onClick={clear}>Clear</button>}
                   </div>
-                  {nestedCommands.map((cmd, idx) => (
-                    <ResultItemButton
-                          onSelect={setSelectedIndex}
-                      key={cmd.id}
-                      item={{
-                        id: cmd.id,
-                        type: "action",
-                        title: cmd.title,
-                        subtitle: `${cmd.children?.length || 0} options`,
-                        icon: cmd.icon,
-                      }}
-                      index={recentSearches.length + actionCommands.length + idx}
-                      isSelected={recentSearches.length + actionCommands.length + idx === selectedIndex}
-                      iconColorClass="text-blue-600 dark:text-blue-400"
-                      showEnterIcon={false}
-                      badge={<ChevronRight className="h-4 w-4 text-gray-500 dark:text-gray-400" />}
-                      onClick={() => {
-                        setCommandPath([cmd.id]);
-                        setSelectedIndex(0);
-                      }}
-                    />
-                  ))}
-                </>
-              )}
-
-              {/* Quick Actions */}
-              <div className={styles.group}>
-                <Zap className="h-3 w-3 text-amber-700" />
-                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                  Quick Actions
-                </span>
-              </div>
-              {QUICK_ACTIONS.map((action, idx) => (
-                <ResultItemButton
-                          onSelect={setSelectedIndex}
-                  key={action.id}
-                  item={{
-                    id: action.id,
-                    type: "page",
-                    title: action.title,
-                    href: action.href,
-                    icon: action.icon,
-                  }}
-                  index={recentSearches.length + actionCommands.length + nestedCommands.length + idx}
-                  isSelected={recentSearches.length + actionCommands.length + nestedCommands.length + idx === selectedIndex}
-                  onClick={() => {
-                    navigate(action.href);
-                    close();
-                  }}
-                />
-              ))}
-
-              {/* Quick Navigation */}
-              <div className={styles.group}>
-                <Grid3x3 className="h-3 w-3 text-gray-500 dark:text-gray-400" />
-                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                  Pages
-                </span>
-              </div>
-              {allPages.map((page, idx) => {
-                const index = recentSearches.length + actionCommands.length + nestedCommands.length + QUICK_ACTIONS.length + idx;
-                const isAdminPage = page.id.startsWith("page-renewals") ||
-                                    page.id.startsWith("page-extensions") ||
-                                    page.id.startsWith("page-debug");
-
-                return (
-                  <ResultItemButton
-                          onSelect={setSelectedIndex}
-                    key={page.id}
-                    item={{
-                      id: page.id,
-                      type: "page",
-                      title: page.title,
-                      href: page.href,
-                      icon: page.icon,
-                    }}
-                    index={index}
-                    isSelected={index === selectedIndex}
-                    iconColorClass={isAdminPage ? "text-amber-700 dark:text-amber-400" : undefined}
-                    badge={isAdminPage ? <Shield className="h-3 w-3 text-amber-700 dark:text-amber-400" /> : undefined}
-                    onClick={() => {
-                      navigate(page.href);
-                      close();
-                    }}
-                  />
-                );
+                  {group.items.map(item => {
+                    const index = itemIndexMap.get(item.id)!;
+                    const admin = [...ADMIN_PAGES, ...SUPER_ADMIN_PAGES].some(page => page.id === item.id);
+                    return <ResultItemButton key={item.id} item={item} index={index}
+                      isSelected={index === selectedIndex} onSelect={setSelectedIndex}
+                      isRecentSearch={item.type === "recent"}
+                      onDelete={item.type === "recent" ? () => clearRecentSearch(item.title) : undefined}
+                      showEnterIcon={!item.id.startsWith("cmd-")}
+                      badge={admin ? <Shield className="size-3 text-amber-700 dark:text-amber-400" /> : undefined}
+                      onClick={() => { setSelectedIndex(index); activate(item); }}
+                    />;
+                  })}
+                </Fragment>;
               })}
             </div>
           )}
@@ -1210,7 +1038,7 @@ export function CommandPalette() {
               <kbd className="px-1 py-0.5 bg-field-fill rounded border border-line dark:border-tint text-[11px]">
                 Esc
               </kbd>
-              {effectiveFilters.student ? "Back" : query ? "Clear" : "Close"}
+              {canGoBack ? "Back" : query ? "Clear" : "Close"}
             </span>
             <span className="flex items-center gap-1">
               <span className="text-[11px]">?</span>
