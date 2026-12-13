@@ -387,20 +387,20 @@ def test_pending_continuation_is_independent_of_legacy_extension_weeks(records):
     assert db.get(Enrollment, 13).payment_status == 'Overdue'
 
 
-def test_legacy_paid_block_does_not_bridge_months_to_a_later_matching_course(records):
+def test_later_paid_course_allows_booking_without_extending_legacy_coverage(records):
     db, _ = records
     course(db, 31, date(2027, 3, 5), count=4)
     db.commit()
     result = eligibility(db, as_of=date(2027, 1, 15))
-    assert not result.can_book and result.status == 'payment_required'
+    assert result.can_book and result.advance_booking and result.paid_through is None
 
 
-def test_distant_unpaid_next_course_does_not_extend_current_participation(records):
+def test_distant_unpaid_next_course_allows_booking_without_extending_paid_coverage(records):
     db, _ = records
     course(db, 31, date(2027, 6, 7), count=4, payment='Overdue')
     db.commit()
     result = eligibility(db, as_of=date(2027, 5, 20))
-    assert not result.can_book and result.status == 'payment_required'
+    assert result.can_book and result.advance_booking and result.paid_through is None
 
 
 def test_normal_weekly_holiday_continuity_keeps_actual_paid_through_date(records):
@@ -437,7 +437,7 @@ def test_partial_regular_period_cannot_backdate_payment_before_uncovered_lesson(
     course(db, 13, date(2027, 4, 12), count=3)
     grouped_payment(db, 13, date(2027, 4, 30))
     gap = eligibility(db, as_of=date(2027, 4, 6))
-    assert not gap.can_book and gap.status == 'payment_required'
+    assert gap.can_book and gap.advance_booking and gap.paid_through is None
     assert eligibility(db, as_of=date(2027, 4, 13)).can_book
 
 
@@ -446,7 +446,7 @@ def test_situation_two_first_period_does_not_prepay_earlier_december_lessons(rec
     course(db, 13, date(2026, 12, 20), count=7)
     grouped_payment(db, 13, date(2027, 1, 31), kind='situation_two')
     gap = eligibility(db, as_of=date(2026, 12, 10))
-    assert not gap.can_book and gap.status == 'payment_required'
+    assert gap.can_book and gap.advance_booking and gap.paid_through is None
     assert eligibility(db, as_of=date(2026, 12, 21)).can_book
 
 

@@ -268,7 +268,7 @@ def _continuity_through(facts, enrollment, through):
 
 
 def _pending_continuation(facts, student_id, as_of):
-    """Recognise a current teaching enrollment without treating its debt as paid."""
+    """A current or upcoming renewal qualifies without settling its debt."""
     for enrollment in facts['enrollments_by_student'].get(student_id, []):
         if (enrollment.enrollment_type != 'Regular'
                 or enrollment.payment_status not in {'Pending Payment', 'Overdue'}):
@@ -281,7 +281,7 @@ def _pending_continuation(facts, student_id, as_of):
         first = min(s.session_date for s in originals)
         through = max(s.session_date for s in originals)
         if (POLICY.academic_start <= first <= POLICY.regular_end
-                and first <= as_of <= _continuity_through(facts, enrollment, through)):
+                and as_of <= _continuity_through(facts, enrollment, through)):
             return True
     return False
 
@@ -477,7 +477,7 @@ def _eligibility(facts, session, *, as_of, target_date=None, existing_booking=Fa
                      else 'This student has left. Confirm their paid return before booking.')
     if existing_booking:
         return result
-    pending_continuation = False
+    advance_continuation = False
     if not current_paid and not unpaid_source:
         prepaid_start = _prepaid_start(facts, session.student_id, enrollment.id, intervals, as_of)
         if prepaid_start and (target_date is None or target_date <= prepaid_start['through']):
@@ -486,13 +486,20 @@ def _eligibility(facts, session, *, as_of, target_date=None, existing_booking=Fa
             # Earlier rescheduling of a paid first lesson remains permitted.
             paid_through = prepaid_start['through']
             result.paid_through = paid_through
-        elif not payment_problems and _pending_continuation(facts, session.student_id, as_of):
-            pending_continuation = True
+        elif not payment_problems and (
+            _pending_continuation(facts, session.student_id, as_of)
+            # Settling the renewal early must not take away a carried lesson.
+            # Neither case adds paid coverage to the gap before the renewal.
+            or (root.session_date <= as_of and any(
+                item['enrollment_id'] != enrollment.id and as_of < item['from'] <= POLICY.regular_end
+                for item in intervals))
+        ):
+            advance_continuation = True
         else:
             if payment_problems:
                 return block('needs_review', 'MAKEUP_PAYMENT_REVIEW', payment_problems[0])
             return block('payment_required', 'MAKEUP_CURRENT_PAYMENT_REQUIRED', 'The next regular enrollment needs payment before another makeup can be booked.')
-    if target_date and (pending_continuation or (paid_through and target_date > paid_through)):
+    if target_date and (advance_continuation or (paid_through and target_date > paid_through)):
         result.advance_booking = True
         result.reason_code = 'MAKEUP_ADVANCE_BOOKING'
         result.reason = 'This makeup is booked ahead of paid coverage. Review it if the target period remains unpaid.'

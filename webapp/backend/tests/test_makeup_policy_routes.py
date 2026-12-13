@@ -277,8 +277,18 @@ async def test_correct_tutor_without_rebooking(unpaid_renewal, bulk, attended):
 
 
 @pytest.mark.anyio
-async def test_changing_tutor_and_slot_still_needs_payment(unpaid_renewal):
+async def test_changing_tutor_and_slot_before_pending_renewal(unpaid_renewal):
     db, admin, booking = unpaid_renewal
+    await sessions.update_session(booking.id, SessionUpdate(tutor_id=2, time_slot='11:45 - 13:15'), admin, db)
+    assert booking.tutor_id == 2 and booking.time_slot == '11:45 - 13:15'
+    assert db.get(Enrollment, 12).payment_status == 'Pending Payment'
+
+
+@pytest.mark.anyio
+async def test_changing_tutor_and_slot_with_cancelled_renewal_is_blocked(unpaid_renewal):
+    db, admin, booking = unpaid_renewal
+    db.get(Enrollment, 12).payment_status = 'Cancelled'
+    db.commit()
     with pytest.raises(HTTPException) as caught:
         await sessions.update_session(booking.id, SessionUpdate(tutor_id=2, time_slot='11:45 - 13:15'), admin, db)
     assert caught.value.detail['error'] == 'MAKEUP_CURRENT_PAYMENT_REQUIRED'
