@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.33](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.32...v2.4.33) (2026-12-13)
+
+### Improvements
+
+* **Desktop sidebar**: Search and Notifications stay below the logo as you scroll through the menu. Search shows the keyboard shortcut for your device.
+* **Sidebar controls**: Hover over the logo or focus it with the keyboard to see how to expand or collapse the sidebar.
+
 ## [2.4.32](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.31...v2.4.32) (2026-12-13)
 
 ### Improvements
