@@ -69,15 +69,17 @@ def test_inconsistent_partial_payment_still_requires_review(records):
     assert not result.can_book and result.reason_code == 'MAKEUP_PAYMENT_REVIEW'
 
 
-@pytest.mark.parametrize('case', ['expired', 'future', 'cancelled', 'no_originals', 'summer', 'other_student'])
+@pytest.mark.parametrize('case', ['expired', 'next_year', 'cancelled', 'no_originals', 'summer', 'other_student'])
 def test_unrelated_or_inactive_pending_records_do_not_grant_continuation(records, case):
     db, _ = records
     pending_course(db)
     enrollment = db.get(Enrollment, 12)
     if case == 'expired':
         as_of = date(2027, 4, 5)
-    elif case == 'future':
-        as_of = date(2027, 2, 28)
+    elif case == 'next_year':
+        as_of = NOW
+        for lesson in db.query(SessionLog).filter_by(enrollment_id=12):
+            lesson.session_date = lesson.session_date.replace(year=2028)
     else:
         as_of = NOW
         if case == 'cancelled':
@@ -150,3 +152,24 @@ def test_direct_booking_of_paid_carried_lesson_preserves_pending_debt(records, m
     assert db.get(Enrollment, 12).payment_status == 'Pending Payment'
     assert db.get(Enrollment, 12).payment_date is None
     assert db.get(SessionLog, 122).financial_status == 'Unpaid'
+
+
+@pytest.mark.parametrize('target', [None, date(2026, 12, 22), date(2027, 1, 9)])
+def test_carried_lesson_survives_gap_before_renewal_and_early_payment(records, target):
+    db, _ = records
+    db.get(Enrollment, 12).payment_status = 'Cancelled'
+    course(db, 13, date(2026, 12, 6), count=3, payment='Cancelled', status='Cancelled')
+    renewal = course(db, 14, date(2027, 1, 3), count=4, payment='Pending Payment')
+    renewal.payment_date = None
+    db.commit()
+    for status in ('Pending Payment', 'Paid'):
+        result = eligibility(db, as_of=date(2026, 12, 13), target=target)
+        assert result.can_book and result.paid_through is None
+        assert result.advance_booking == (target is not None)
+        assert renewal.payment_status == status
+        if status == 'Pending Payment':
+            renewal.payment_status = 'Paid'
+            renewal.payment_date = date(2026, 12, 12)
+            for row in db.query(SessionLog).filter_by(enrollment_id=14):
+                row.financial_status = 'Paid'
+            db.commit()
