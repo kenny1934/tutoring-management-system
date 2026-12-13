@@ -15,6 +15,7 @@ import {
   RefreshCcw,
   Clock,
   Database,
+  ChartColumn,
   Grid3x3,
   Megaphone,
 } from "lucide-react";
@@ -88,6 +89,10 @@ export const PAGES: PageItem[] = [
   { id: "page-overdue", title: "Overdue Payments", href: "/overdue-payments", icon: AlertCircle },
   { id: "page-terminated", title: "Terminated Students", href: "/terminated-students", icon: UserX },
 ];
+
+export const STATISTICS_PAGE: PageItem = {
+  id: "page-statistics", title: "Statistics · Search usage", href: "/admin/statistics", icon: ChartColumn,
+};
 
 // Admin-only pages
 export const ADMIN_PAGES: PageItem[] = [

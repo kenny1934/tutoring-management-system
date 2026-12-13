@@ -5,7 +5,7 @@ import { CommandPaletteProvider, useCommandPalette } from "@/contexts/CommandPal
 import { RecordHistoryProvider, useRecordVisit } from "./commandPalette/RecordHistory";
 import type { Student } from "@/types";
 import { CommandPalette } from "./CommandPalette";
-const mocks = vi.hoisted(() => ({ events: vi.fn(), fetch: vi.fn(), search: vi.fn(), student: vi.fn(), session: vi.fn(), enrollment: vi.fn(), push: vi.fn(), auth: { user: { id: 5 }, effectiveRole: "Tutor", isAdmin: false, isSuperAdmin: false }, locations: ["MSA", "MSB"], location: "MSA", noop: () => {} }));
+const mocks = vi.hoisted(() => ({ events: vi.fn(), fetch: vi.fn(), search: vi.fn(), student: vi.fn(), session: vi.fn(), enrollment: vi.fn(), push: vi.fn(), auth: { user: { id: 5 }, effectiveRole: "Tutor", canViewAdminPages: false, isAdmin: false, isSuperAdmin: false }, locations: ["MSA", "MSB"], location: "MSA", noop: () => {} }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   const subscribe = (fn: () => void) => { window.addEventListener("popstate", fn); window.addEventListener("search-navigation", fn); return () => { window.removeEventListener("popstate", fn); window.removeEventListener("search-navigation", fn); }; };
@@ -39,7 +39,7 @@ function withHistory(id: number) {
 function mount() { return render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><CommandPaletteProvider><Trigger /><CommandPalette /></CommandPaletteProvider></SWRConfig>); }
 const input = () => screen.getByRole("combobox", { name: "Search commands and pages" });
 beforeEach(() => {
-  window.history.replaceState({}, "", "/sessions"); localStorage.clear(); sessionStorage.clear(); mocks.events.mockClear(); mocks.location = "MSA"; mocks.auth.user.id = 5; mocks.auth.isAdmin = false; mocks.auth.isSuperAdmin = false;
+  window.history.replaceState({}, "", "/sessions"); localStorage.clear(); sessionStorage.clear(); mocks.events.mockClear(); mocks.location = "MSA"; mocks.auth.user.id = 5; mocks.auth.canViewAdminPages = false; mocks.auth.isAdmin = false; mocks.auth.isSuperAdmin = false;
   mocks.session.mockReset().mockResolvedValue({ id: 71, student_name: "Search Learner", session_date: "2026-11-23", exercises: [], session_status: "Scheduled" });
   mocks.enrollment.mockReset().mockResolvedValue({ id: 81, student_name: "Search Learner", payment_status: "Paid" });
   mocks.search.mockReset().mockResolvedValue(response); mocks.student.mockReset().mockImplementation(async (id: number) => ({ id, student_name: `Learner ${id}`, school: "School", grade: "F2" }));
@@ -364,4 +364,14 @@ it("starts at the first suggestion when the page changes while search is closed"
   view.rerender(withHistory(7));
   fireEvent.click(screen.getByText("Open search"));
   expect(input()).toHaveAttribute("aria-activedescendant", "command-result-suggest-sessions");
+});
+
+it("offers Statistics to staff with read-only admin access and hides it for tutors", () => {
+  const view = render(withHistory(1));
+  fireEvent.click(screen.getByText("Open search"));
+  expect(screen.queryByText(/Statistics · Search usage/)).toBeNull();
+  mocks.auth.canViewAdminPages = true;
+  view.rerender(withHistory(1));
+  fireEvent.click(screen.getByRole("option", { name: /Statistics · Search usage/ }));
+  expect(mocks.push).toHaveBeenCalledWith("/admin/statistics");
 });

@@ -64,6 +64,7 @@ import { SearchNoResults } from "@/components/illustrations/EmptyStates";
 import {
   PAGES,
   ADMIN_PAGES,
+  STATISTICS_PAGE,
   SUPER_ADMIN_PAGES,
   QUICK_ACTIONS,
   HELP_TOPICS,
@@ -87,7 +88,7 @@ export function CommandPalette() {
   const navigate = useCallback((href: string) => navigateRef.current(href), []);
   // On a phone, back closes the search before it leaves the page.
   useBackToClose(isOpen, close);
-  const { isAdmin, isSuperAdmin, user, effectiveRole, isImpersonating, impersonatedTutor, isReadOnly } = useAuth();
+  const { isAdmin, canViewAdminPages, isSuperAdmin, user, effectiveRole, isImpersonating, impersonatedTutor, isReadOnly } = useAuth();
   const scope = `${user?.id}:${effectiveRole}:${isImpersonating ? "as-" + impersonatedTutor?.id : ""}`;
   const { theme, setTheme } = useTheme();
   const { viewMode, setViewMode } = useRole();
@@ -102,6 +103,7 @@ export function CommandPalette() {
   // Build complete pages list based on user role
   const allPages = useMemo(() => {
     const pages = [...PAGES];
+    if (canViewAdminPages) pages.push(STATISTICS_PAGE);
     if (isAdmin) {
       pages.push(...ADMIN_PAGES);
     }
@@ -109,7 +111,7 @@ export function CommandPalette() {
       pages.push(...SUPER_ADMIN_PAGES);
     }
     return pages;
-  }, [isAdmin, isSuperAdmin]);
+  }, [isAdmin, canViewAdminPages, isSuperAdmin]);
 
   // Action commands (dynamic based on current theme/view state)
   const actionCommands = useMemo<ResultItem[]>(() => [
@@ -984,7 +986,7 @@ export function CommandPalette() {
                   </div>
                   {group.items.map(item => {
                     const index = itemIndexMap.get(item.id)!;
-                    const admin = [...ADMIN_PAGES, ...SUPER_ADMIN_PAGES].some(page => page.id === item.id);
+                    const admin = [STATISTICS_PAGE, ...ADMIN_PAGES, ...SUPER_ADMIN_PAGES].some(page => page.id === item.id);
                     return <ResultItemButton key={item.id} item={item} index={index}
                       isSelected={index === selectedIndex} onSelect={setSelectedIndex}
                       isRecentSearch={item.type === "recent"}
