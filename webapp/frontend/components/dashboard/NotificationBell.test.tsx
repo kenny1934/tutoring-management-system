@@ -28,6 +28,17 @@ beforeEach(() => {
 });
 
 describe('renewal and collection reminders', () => {
+  it('keeps the desktop bell available without a badge when there are no reminders', async () => {
+    mocks.queue.mockReturnValue({ available: true, data: { actionable: 0, overdue: 0 } });
+    const { rerender } = render(<NotificationBell sidebar="expanded" pendingPayments={0} />);
+    const bell = screen.getByRole('button', { name: '0 notifications' });
+    expect(bell.textContent).toBe('Notifications');
+    rerender(<NotificationBell sidebar="collapsed" pendingPayments={0} />);
+    expect(bell.textContent).toBe('');
+    fireEvent.click(bell);
+    expect(await screen.findByText('No notifications')).toBeInTheDocument();
+  });
+
   it('returns focus to the bell after dismissal even when it was opened without focus', async () => {
     render(<NotificationBell pendingPayments={99} showOverduePayments location="MSA" />);
     const bell = screen.getByRole('button', { name: '5 notifications' });

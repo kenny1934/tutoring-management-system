@@ -142,7 +142,6 @@ export default function DashboardPage() {
             userName={user?.name ?? "Guest"}
             location={selectedLocation}
             isMobile={isMobile}
-            pendingPayments={stats?.pending_payment_enrollments ?? 0}
             stats={stats}
             isStatsLoading={isLoading}
             tutorId={effectiveTutorId}

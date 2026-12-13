@@ -29,6 +29,7 @@ import { useReducedMotion } from "framer-motion";
 import { fitToScreen } from "@/hooks/usePopoverSheet";
 
 interface NotificationBellProps {
+  sidebar?: "expanded" | "collapsed";
   pendingPayments: number;
   location?: string;
   tutorId?: number;
@@ -46,7 +47,7 @@ interface NotificationItem {
   href: string;
 }
 
-export function NotificationBell({ pendingPayments, location, tutorId, showOverduePayments = false }: NotificationBellProps) {
+export function NotificationBell({ sidebar, pendingPayments, location, tutorId, showOverduePayments = false }: NotificationBellProps) {
   const [isOpen, setIsOpen] = useState(false);
   const { viewMode } = useRole();
   const { isGuest } = useAuth();
@@ -321,8 +322,8 @@ export function NotificationBell({ pendingPayments, location, tutorId, showOverd
     },
   };
 
-  // Hide completely if no notifications
-  if (notifications.length === 0) {
+  // Keep the desktop navigation in place even when the last reminder clears.
+  if (!sidebar && notifications.length === 0) {
     return null;
   }
 
@@ -336,17 +337,25 @@ export function NotificationBell({ pendingPayments, location, tutorId, showOverd
         ref={element => { source.current = element; refs.setReference(element); }}
         {...getReferenceProps()}
         className={cn(
-          "relative min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-2.5 rounded-full transition-all flex items-center justify-center",
+          sidebar
+            ? "relative flex h-9 w-full items-center gap-3 whitespace-nowrap rounded-2xl px-[14px] text-sm font-medium text-foreground/70 transition-colors"
+            : "relative min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-2.5 rounded-full transition-all flex items-center justify-center",
           "hover:bg-tint",
           isOpen && "bg-tint"
         )}
         aria-label={`${totalCount} notifications`}
       >
-        <Bell className="h-5 w-5 text-accent-ink" />
-        {/* Badge */}
-        <span className={cn("absolute -top-0.5 -right-0.5 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white rounded-full", badgeColor)}>
-          {totalCount > 99 ? "99+" : totalCount}
-        </span>
+        <Bell className="h-5 w-5 shrink-0 text-accent-ink" />
+        {sidebar === "expanded" && <span className="flex-1 text-left">Notifications</span>}
+        {totalCount > 0 && (
+          <span className={cn(
+            "flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white rounded-full",
+            sidebar !== "expanded" && "absolute -top-0.5 -right-0.5",
+            badgeColor
+          )}>
+            {totalCount > 99 ? "99+" : totalCount}
+          </span>
+        )}
       </button>
 
       {/* Dropdown */}
@@ -370,6 +379,9 @@ export function NotificationBell({ pendingPayments, location, tutorId, showOverd
             </div>
 
             <div ref={list} className="px-2 space-y-1 max-h-[min(60dvh,480px)] overflow-y-auto overscroll-contain">
+              {notifications.length === 0 && (
+                <p className="px-2 py-3 text-sm text-ink-subtle">No notifications</p>
+              )}
               {notifications.map((item) => {
                 const styles = severityStyles[item.severity];
                 return (

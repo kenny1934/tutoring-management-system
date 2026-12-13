@@ -6,7 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
 import { TONES } from "@/lib/tones";
-import { MapPin, Wrench, Phone, DollarSign, ClipboardList, ExternalLink, ChevronDown, Search, Command, UserMinus, CalendarClock } from "lucide-react";
+import { MapPin, Wrench, Phone, DollarSign, ClipboardList, ExternalLink, ChevronDown, UserMinus, CalendarClock } from "lucide-react";
 import useSWR from "swr";
 import { parentCommunicationsAPI } from "@/lib/api";
 import { ProposalQuickLink } from "./ProposalQuickLink";
@@ -14,10 +14,8 @@ import { TrialsQuickLink } from "./TrialsQuickLink";
 import { LeaveQuickLink } from "./LeaveQuickLink";
 import { usefulTools } from "@/config/useful-tools";
 import { DailyPuzzle } from "./DailyPuzzle";
-import { NotificationBell } from "./NotificationBell";
 import { HeaderStats } from "./HeaderStats";
 import { CompactDate, TearOffCalendar } from "./TearOffCalendar";
-import { useCommandPalette } from "@/contexts/CommandPaletteContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTerminationReviewCount, useGreetingLine } from "@/lib/hooks";
 import { getTutorFirstName } from "@/components/zen/utils/sessionSorting";
@@ -32,7 +30,6 @@ interface DashboardHeaderProps {
   userName?: string;
   location?: string;
   isMobile?: boolean;
-  pendingPayments?: number;
   stats?: DashboardStats | null;
   tutorId?: number;
   isStatsLoading?: boolean;
@@ -50,10 +47,9 @@ const quickLinks = [
 ];
 
 
-export function DashboardHeader({ userName = "Kenny", location, isMobile = false, pendingPayments = 0, stats, tutorId, isStatsLoading = false }: DashboardHeaderProps) {
+export function DashboardHeader({ userName = "Kenny", location, isMobile = false, stats, tutorId, isStatsLoading = false }: DashboardHeaderProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
-  const { open: openCommandPalette } = useCommandPalette();
-  const { user, isAdmin, isGuest } = useAuth();
+  const { user, isGuest } = useAuth();
 
 
   // Derive tutor ID from prop or auth user
@@ -105,28 +101,8 @@ export function DashboardHeader({ userName = "Kenny", location, isMobile = false
             )}
           </div>
 
-          {/* Right side: Search + Date/Weather + Location, from 640px up */}
+          {/* Right side: Date/Weather + Location, from 640px up */}
           <div data-native-context-tools className="flex items-center gap-2 @[500px]/header:gap-3 max-sm:hidden">
-            {/* Search Button - hidden on mobile, responsive via container queries */}
-            <button
-              data-native-search
-              aria-label="Search"
-              data-global-search-trigger
-              onClick={event => openCommandPalette(event.currentTarget)}
-              className={cn(
-                "hidden sm:flex items-center gap-2 px-2 @[500px]/header:px-3 py-1.5",
-                "bg-card border border-line rounded-full",
-                "hover:bg-wash transition-colors",
-                "text-ink-subtle"
-              )}
-            >
-              <Search className="h-3.5 w-3.5" />
-              <span className="hidden @[500px]/header:inline text-sm">Search</span>
-              <kbd className="hidden @[500px]/header:flex items-center gap-0.5 px-1.5 py-0.5 bg-wash rounded text-[11px] font-medium">
-                Ctrl+K
-              </kbd>
-            </button>
-
             {/* Tear-off Calendar (includes weather) */}
             <TearOffCalendar />
 
@@ -143,17 +119,13 @@ export function DashboardHeader({ userName = "Kenny", location, isMobile = false
         </div>
       </div>
 
-      {/* Stats Row with Bell */}
+      {/* Stats Row */}
       <div data-native-summary className="flex items-center justify-between border-b border-line">
         {isStatsLoading && !stats ? (
           <DashboardStatsSkeleton />
         ) : stats ? (
           <HeaderStats stats={stats} tutorId={tutorId} />
         ) : null}
-        {/* Below 768px the bell is in the app's top bar, as on every page. */}
-        <div data-native-notifications className="ml-auto px-4 sm:px-6 flex items-center gap-2 max-md:hidden">
-          <NotificationBell pendingPayments={pendingPayments} location={location} tutorId={currentTutorId} showOverduePayments={isAdmin} />
-        </div>
       </div>
 
       {/* Daily Puzzle */}
