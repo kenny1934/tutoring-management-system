@@ -31,6 +31,12 @@ beforeEach(() => {
   mocks.dashboard.mockReturnValue({ data: { pending_payment_enrollments: 5 } });
 });
 describe('preference-only navigation and retained reminders', () => {
+  it.each(['Admin', 'Supervisor', 'Super Admin'])('places Statistics last in the shared admin list for %s', effectiveRole => {
+    mocks.auth.mockReturnValue({ ...admin, effectiveRole, isSupervisor: effectiveRole === 'Supervisor' });
+    const { result } = renderHook(useNavigation, { wrapper: wrapper() });
+    expect(result.current.adminNavigation.at(-1)?.href).toBe('/admin/statistics');
+  });
+
   it('shows Payment plans beside Renewals and hides Autopay while retaining legacy reminders', async () => {
     const { result } = renderHook(useNavigation, { wrapper: wrapper() });
     await waitFor(() => expect(mocks.options).toHaveBeenCalled());

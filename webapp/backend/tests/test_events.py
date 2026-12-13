@@ -118,7 +118,10 @@ def test_usage_counts_accounts_once_and_limits_results_to_the_selected_days(clie
     from routers import events
     today = date(2027, 1, 5)
     monkeypatch.setattr(events, "today_hk", lambda: today)
+    db_session.add_all(Tutor(id=i, user_email=f"{i}@example.com", tutor_name="Staff", role="Tutor",
+                             is_active_tutor=i != 67) for i in range(61, 68))
     for offset, tutor, name in [
+        (0, 67, "search.open.sidebar"), (0, 67, "search.select.student"),
         (7, 61, "search.open.sidebar"), (6, 62, "search.open.sidebar"),
         (0, 62, "search.open.sidebar"), (0, 62, "search.open.mobile"),
         (0, 63, "search.open.keyboard"), (0, 64, "search.open.return"),
@@ -161,3 +164,104 @@ def test_usage_has_no_invented_pre_launch_days(client, monkeypatch):
 ])
 def test_usage_requires_admin_view(client, role, headers):
     assert _usage(client, role, headers=headers).status_code == 403
+
+
+def test_teaching_only_and_session_coverage(client, db_session):
+    from datetime import timedelta
+    from models import SessionLog, SessionExercise, LessonInk, HomeworkCompletion
+    today = today_hk()
+    for i, role in enumerate(["Tutor", "Admin", "Admin", "Supervisor", "Guest", "Tutor"], 1):
+        db_session.add(Tutor(id=i, role=role, user_email=f"{i}@example.com", tutor_name="Private",
+                             is_active_tutor=i != 3,
+                             departure_effective_on={2: today, 6: today - timedelta(days=1)}.get(i)))
+        for key in ("staff.active", "lesson.open", "lesson.open", "school_progress.shown"):
+            db_session.add(FeatureEvent(tutor_id=i, event_day=today, event_key=key))
+        db_session.add(SessionLog(id=i, tutor_id=i, student_id=i, session_date=today,
+                                  session_status="Attended" if i != 2 else "Attended (Make-up)",
+                                  performance_rating="⭐", notes="Private" if i == 1 else " "))
+    db_session.add(SessionLog(id=7, tutor_id=1, student_id=1, session_date=today, session_status="Cancelled"))
+    db_session.add(FeatureEvent(tutor_id=1, event_day=today - timedelta(days=7), event_key="staff.active"))
+    for kind in ("CW", "Classwork", "Homework"):
+        db_session.add(SessionExercise(session_id=1, exercise_type=kind, created_by="Private"))
+    for i, status in enumerate(["Submitted", "Not Completed"], 1):
+        db_session.add(HomeworkCompletion(current_session_id=i, student_id=i, completion_status=status))
+        db_session.add(LessonInk(session_id=i, target_key="draft", page_index=0, updated_by="Private",
+                                 strokes=[] if i == 1 else [{"x": 1}]))
+    db_session.commit()
+    url = "/api/events/teaching-usage"
+    assert client.get(url, cookies=AUTH_COOKIE).status_code == 403
+    app.dependency_overrides[get_current_user] = lambda: Tutor(id=99, role="Supervisor")
+    response = client.get(url, cookies=AUTH_COOKIE)
+    assert response.status_code == 200
+    assert "Private" not in response.text and "tutor_id" not in response.text
+    data = response.json()
+    assert data["eligible"] == data["staff"]["lesson.open"] == 2
+    assert data["actions"]["lesson.open"] == 4
+    assert data["tracking_start"] == str(today - timedelta(days=7))
+    assert data["school_start"] == str(today)
+    assert len(data["daily"]) == 7
+    assert data["daily"][-1] == dict(day=str(today), active=2, shown=2, expanded=0)
+    assert data["sessions"] == dict(attended=2, classwork=1, homework=1, reviewed=1, annotated=1, rated=2, notes=1)
+    for metric, count in data["sessions"].items():
+        result = client.get("/api/events/statistic", params={"metric": metric}, cookies=AUTH_COOKIE)
+        assert result.status_code == 200
+        detail = result.json()
+        assert detail["total"] == sum(d["count"] for d in detail["daily"]) == count
+        assert detail["base"] == (None if metric == "attended" else 2)
+        assert detail["previous"] == 0
+        assert all(person["active_days"] is None for person in detail["staff"])
+        assert sum(detail["groups"]["Centre"].values()) == count
+        if metric == "rated":
+            assert detail["ratings"]["Centre"]["Unknown"] == {"★": 2}
+        if metric == "classwork":
+            assert detail["groups"]["Exercises per session"] == {"2": 1}
+        if metric == "reviewed":
+            assert detail["groups"]["Homework verdicts"] == {"Not Completed": 1}
+    for metric in ("lesson.open", "eligible", "staff.active", "school_progress.shown"):
+        result = client.get("/api/events/statistic", params={"metric": metric}, cookies=AUTH_COOKIE)
+        assert result.headers["cache-control"] == "private, no-store"
+        assert [person["name"] for person in result.json()["staff"]] == ["Private (#1)", "Private (#2)"]
+        assert all(person["active_days"] == (None if metric == "eligible" else 1)
+                   for person in result.json()["staff"])
+        assert result.json()["total"] == (4 if metric == "lesson.open" else 2)
+        assert "example.com" not in result.text
+
+
+def test_daily_activity_is_server_deduped_and_category_only(client, db_session):
+    event = {"event_key": "staff.active"}
+    assert _post(client, [event, event]).json()["recorded"] == 1
+    assert _post(client, [event]).json()["recorded"] == 0
+    assert _post(client, [dict(event, entity_id=15)]).status_code == 400
+    app.dependency_overrides[get_current_user] = lambda: Tutor(id=2, role="Admin", is_active_tutor=False)
+    assert _post(client, [event, {"event_key": "lesson.open"}]).json()["recorded"] == 0
+
+
+def test_search_detail_uses_the_same_people_and_days(client, db_session, monkeypatch):
+    from datetime import date, timedelta
+    from routers import events
+    today = date(2027, 2, 1)
+    monkeypatch.setattr(events, "today_hk", lambda: today)
+    for i, name in enumerate(["Zoe", "Alex", "Excluded"], 1):
+        db_session.add(Tutor(id=i, tutor_name=name, role="Tutor", user_email=f"{i}@example.com", is_active_tutor=i < 3))
+    for i, offset, key in [(1, 0, "open.keyboard"), (1, 0, "open.sidebar"), (2, 0, "open.return"),
+                           (2, 1, "open.mobile"), (2, 6, "open.sidebar"), (3, 0, "open.mobile"), (2, 8, "open.keyboard"),
+                           (2, 0, "results.records.empty"), (1, 0, "results.courseware.matched")]:
+        db_session.add(FeatureEvent(tutor_id=i, event_key="search." + key, event_day=today - timedelta(days=offset)))
+    db_session.commit()
+    url = "/api/events/statistic?metric="
+    assert client.get(url + "eligible", cookies=AUTH_COOKIE).status_code == 403
+    app.dependency_overrides[get_current_user] = lambda: Tutor(id=99, role="Super Admin")
+    assert client.get(url + "search.staff", cookies=AUTH_COOKIE, headers={"X-Effective-Role": "Tutor"}).status_code == 403
+    def detail(key):
+        return client.get(url + key, cookies=AUTH_COOKIE)
+    assert detail("search.staff&day=2027-01-01").status_code == 422
+    assert detail("private").status_code == 422
+    data = detail("search.staff").json()
+    assert data["total"] == 2 and data["previous"] == 1
+    assert data["staff"] == [dict(name="Alex", active_days=2), dict(name="Zoe", active_days=1)]
+    assert data["groups"]["Days used per person"] == {"1": 1, "2": 1}
+    assert detail("search.staff&day=2027-02-01").json()["staff"] == [dict(name="Zoe", active_days=1)]
+    assert detail("search.open").json()["total"] == 4
+    assert detail("search.open&days=30").json()["staff"][0]["active_days"] == 3
+    empty = detail("search.empty").json()
+    assert (empty["total"], empty["base"], empty["staff"]) == (1, 2, [dict(name="Alex", active_days=1)])

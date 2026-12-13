@@ -1,5 +1,7 @@
 "use client";
 
+import { useDailyActivity } from "@/lib/teachingActivity";
+
 import { ReactNode, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { SWRConfig } from "swr";
@@ -32,6 +34,12 @@ const SWR_CONFIG = {
   dedupingInterval: 5000,
   keepPreviousData: true, // Show stale data while revalidating
 };
+
+function DailyActivity() {
+  const { user, isImpersonating } = useAuth();
+  useDailyActivity(isImpersonating ? undefined : user?.id);
+  return null;
+}
 
 /** Hides admin-only floating widgets (command palette, zen, exercise clipboard)
  *  on the public-facing summer/prospect/buddy subdomains and on the clean
@@ -84,6 +92,7 @@ export function Providers({ children }: { children: ReactNode }) {
                             </PageErrorBoundary>
                           </NativeNavigationProvider>
                           <AdminOnly>
+                            <DailyActivity />
                             <CommandPalette />
                             <ZenActivator />
                             <ExerciseClipboardWidget />

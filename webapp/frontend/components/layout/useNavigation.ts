@@ -45,10 +45,10 @@ export const ADMIN_NAV = [
   { name: "Overdue payments", href: "/overdue-payments", icon: CreditCard },
   { name: "Extensions", href: "/admin/extensions", icon: Clock },
   { name: "Waitlist", href: "/admin/waitlist", icon: ClipboardList },
-  { name: "Statistics", href: "/admin/statistics", icon: ChartColumn },
   { name: "Tutors", href: "/admin/tutors", icon: GraduationCap },
   { name: "Summer course", href: "/admin/summer", icon: Sun },
   { name: "Regular intake", href: "/admin/regular", icon: CalendarCheck },
+  { name: "Statistics", href: "/admin/statistics", icon: ChartColumn },
 ];
 
 export type NavItem = (typeof MAIN_NAV)[number];

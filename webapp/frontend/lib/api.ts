@@ -1144,6 +1144,10 @@ export const curriculumAPI = {
     fetchAPI<CurriculumObservationResult>('/curriculum/observations', {
       method: 'POST',
       body: JSON.stringify(data),
+    }).then(result => {
+      recordFeatureEvents([{ event_key: data.action === "accept_suggestion"
+        ? "school_progress.worksheet" : "school_progress.confirmed" }]);
+      return result;
     }),
 
   undoConfirm: (observationId: number) =>
