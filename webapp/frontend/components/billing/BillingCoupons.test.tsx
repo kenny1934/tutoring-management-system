@@ -42,6 +42,15 @@ describe('verified KMS coupon details', () => {
     showPanel(); await screen.findByText('1 coupon available'); expect(screen.getByText('KMS count: 3 · Oct 20, 2026')).toBeInTheDocument(); expect(screen.getByRole('button', { name: /On unpaid enrollments: 1/ })).toBeInTheDocument(); expect(screen.getByRole('button', { name: /Receipts to record: 1/ })).toBeInTheDocument(); expect(screen.getByRole('button', { name: /Used coupons to check: 1/ })).toBeInTheDocument(); expect(screen.getByText('MOP 200 coupon')).toBeInTheDocument(); expect(screen.getByText('MOP 300 coupon')).toBeInTheDocument();
     const use = screen.getAllByRole('button', { name: 'Use coupon' }); expect(use[1]).toBeDisabled(); fireEvent.click(use[0]); expect(mocks.select).toHaveBeenCalledWith(balance().groups[0]);
   });
+  it('shows the latest zero even when the previous reconciliation had stock', async () => {
+    mocks.couponBalance.mockResolvedValue(balance({ kms_managed: true, kms_active_count: 0, usable_count: 0, groups: [],
+      issues: [{ code: 'KMS_STALE', message: 'The scheduled KMS check is overdue.' }] }));
+    showPanel();
+    await screen.findByText('0 coupons available');
+    expect(screen.getByText('KMS count: 0')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('overdue');
+    expect(screen.queryByRole('button', { name: 'Use coupon' })).not.toBeInTheDocument();
+  });
   it('keeps an already-used coupon unavailable against its unchanged old KMS snapshot', async () => {
     mocks.couponBalance.mockResolvedValue(balance({ usable_count: 0, groups: [{ ...balance().groups[0], quantity: 1, usable_count: 0 }], used_awaiting_sync_count: 1 })); showPanel(); await screen.findByText('0 coupons available'); expect(screen.getByRole('button', { name: 'Use coupon' })).toBeDisabled();
   });

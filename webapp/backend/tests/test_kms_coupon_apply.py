@@ -93,11 +93,14 @@ def test_normal_new_enrollment_reserves_from_synced_groups(env):
 
 def test_two_to_three_to_two_reconciles_actual_use_without_double_deduction(env):
     client, db, _, source = env
-    initialise(client); paid_coupon(client)
+    initialise(client)
+    paid = paid_coupon(client)
+    db.get(BillingPayment, paid['id']).paid_at = datetime(2026, 10, 17)
+    db.commit()
     source[0] = snapshot([coupon(), coupon('CP-C'), coupon('CP-B', state='used', issued_on=None,
         expires_on=None, used_on=date(2026, 10, 17), receipt_reference='TEST-R1')])
     review = checked(client)
-    assert current(client)['usable_count'] is None  # Known changed identities cannot be spent before review.
+    assert current(client)['usable_count'] == 2  # The latest KMS read already reflects the redemption.
     assert review['update']['ready_count'] == 1, review
     response = apply(client, review, 'kms-update-2')
     assert response.status_code == 200, response.text
@@ -114,7 +117,9 @@ def test_repeated_previews_do_not_erase_an_unresolved_disappearance(env):
     first = checked(client); second = checked(client)
     assert first['update']['held_count'] == second['update']['held_count'] == 1
     assert second['missing_count'] == 0  # Preview delta is not the applied baseline.
-    assert current(client)['usable_count'] is None
+    balance = current(client)
+    assert balance['kms_active_count'] == balance['usable_count'] == 1
+    assert any(i['code'] == 'KMS_COUPON_MISSING' for i in balance['issues'])
     assert apply(client, second, 'held').status_code == 409
 
 
@@ -195,7 +200,10 @@ def test_consumed_identity_remains_checked_after_accounting(env, change):
     else: db.query(CouponUse).filter_by(payment_id=payment.id).one().expires_on = date(2028, 6, 30)
     db.commit()
     balance = current(client)
-    assert balance['usable_count'] is None
+    if change == 'payment_date':
+        assert balance['usable_count'] == 1
+    else:
+        assert balance['usable_count'] is None
     assert any(i['code'] == 'COUPON_SOURCE_REVIEW' or i['code'].startswith('KMS_SYNC_') for i in balance['issues'])
 
 
@@ -209,7 +217,9 @@ def test_a_redeemed_coupon_cannot_reappear_as_available(env):
     source[0] = snapshot([coupon(), coupon('CP-B')])
     review = checked(client)
     assert review['update']['held_count'] == 1 and not review['update']['can_apply']
-    assert current(client)['usable_count'] is None
+    balance = current(client)
+    assert balance['kms_active_count'] == 2
+    assert balance['usable_count'] == 1  # Only the reappearing CP-B is quarantined.
 
 
 def test_apply_flag_off_keeps_previews_and_balances_readable(env, monkeypatch):
@@ -444,3 +454,129 @@ def test_automatic_receipt_does_not_steal_other_payment_evidence(env, case):
         assert apply(client, review, 'other-owner').status_code == 200
     db.expire_all()
     assert not db.get(BillingPayment, paid['id']).receipt_reference
+
+
+def test_different_receipt_date_does_not_consume_another_active_coupon(env):
+    client, db, _, source = env
+    initialise(client)
+    paid = receiptless_payment(client)
+    assert current(client)['usable_count'] == 1
+    db.get(BillingPayment, paid['id']).paid_at = datetime(2026, 10, 17)
+    db.commit()
+    source[0] = snapshot([coupon(), used_coupon(used_on=date(2026, 10, 15))])
+    review = checked(client)
+    assert review['students'][0]['available_after'] == 1
+    assert apply(client, review, 'different-payment-date').status_code == 200
+    balance = current(client)
+    assert balance['kms_active_count'] == balance['usable_count'] == 1
+    assert balance['receipt_pending_count'] == 1
+    assert db.query(KmsCouponRedemption).count() == 0
+    assert db.get(BillingPayment, paid['id']).receipt_reference is None
+
+
+def test_missing_reservation_and_new_stock_stay_separate(env):
+    client, db, _, source = env
+    initialise(client)
+    confirmed(client, payload=coupon_payload(client))
+    source[0] = snapshot([])
+    checked(client)
+    balance = current(client)
+    assert balance['kms_active_count'] == balance['usable_count'] == 0
+    assert balance['groups'] == [] and balance['reserved_count'] == 1
+    assert any(i['code'] == 'KMS_RESERVATION_SHORTFALL' for i in balance['issues'])
+    source[0] = snapshot([coupon('CP-NEW', value=200)])
+    checked(client)
+    balance = current(client)
+    assert balance['kms_active_count'] == balance['usable_count'] == 1
+    assert balance['groups'][0]['value'] == 200
+    assert db.query(CouponUse).one().state == 'reserved'
+
+
+def test_new_coupon_can_be_reserved_while_old_disappearance_is_held(env):
+    client, db, _, source = env
+    initialise(client)
+    source[0] = snapshot([coupon('CP-NEW', value=200)])
+    assert checked(client)['update']['held_count'] == 1
+    confirmed(client, payload=coupon_payload(client, value=200))
+    balance = current(client)
+    assert balance['kms_active_count'] == 1 and balance['usable_count'] == 0
+    assert balance['reserved_count'] == 1
+    assert db.query(CouponUse).one().value == 200
+    assert not any(i['code'] == 'COUPON_GROUP_REVIEW' for i in balance['issues'])
+
+
+def test_paid_coupon_only_holds_stock_until_next_successful_check(env):
+    client, db, _, source = env
+    initialise(client)
+    paid = receiptless_payment(client)
+    assert current(client)['usable_count'] == 1
+    db.get(BillingPayment, paid['id']).paid_at = datetime(2026, 11, 9, 11, 59)
+    db.commit()
+    checked(client)
+    balance = current(client)
+    assert balance['usable_count'] == balance['kms_active_count'] == 2
+    assert balance['receipt_pending_count'] == 1
+    assert db.query(KmsCouponRedemption).count() == 0
+
+
+def test_legacy_form_ignores_cached_spreadsheet_after_kms_removal(env):
+    from models import StudentCoupon
+    from routers.students import get_student_coupon
+    client, db, actor, source = env
+    initialise(client)
+    db.add(StudentCoupon(student_id=101, available_coupons=5, coupon_value=300))
+    db.commit()
+    assert get_student_coupon(101, actor, db).available == 2
+    source[0] = snapshot([])
+    checked(client)
+    response = get_student_coupon(101, actor, db)
+    assert response.synced and not response.has_coupon and response.available == 0
+
+
+def test_duplicate_student_code_cannot_share_live_inventory(env):
+    client, db, _, _ = env
+    initialise(client)
+    db.get(Student, 102).school_student_id = '0021'
+    db.commit()
+    assert current(client)['usable_count'] is None
+
+
+@pytest.mark.parametrize('reference,reported,match', [
+    ('004471', 'MSA-004471', True),
+    ('msa-004471', '004471', True),
+    ('004471', 'MSB-004471', False),
+    ('MSB-004471', 'MSB-004471', False),
+    ('4471', 'MSA-004471', False),
+])
+def test_receipt_prefix_is_branch_scoped_and_preserves_input(env, reference, reported, match):
+    client, db, _, source = env
+    initialise(client)
+    payment = confirmed(client, payload=coupon_payload(client))[2]
+    paid = client.post(f"/api/billing/payments/{payment['id']}/paid", json=pay_payload(
+        payment, receipt_reference=reference, coupon_selected=True, coupon_used_on='2026-10-17'))
+    assert paid.status_code == 200, paid.text
+    source[0] = snapshot([coupon(), used_coupon(receipt_reference=reported)])
+    review = checked(client)
+    assert (review['students'][0]['uses'][0]['result'] == 'matched') is match
+    assert review['update']['can_apply'] is match
+    if match:
+        assert apply(client, review, 'apply-prefix').status_code == 200
+        assert db.query(KmsCouponRedemption).one().number == 'CP-B'
+        assert current(client)['usable_count'] == 1
+    assert db.get(BillingPayment, payment['id']).receipt_reference == reference
+
+
+def test_unlinked_cached_coupon_cannot_override_complete_empty_kms_list(env):
+    from models import StudentCoupon
+    from routers.students import get_student_coupon
+    client, db, actor, source = env
+    db.add(StudentCoupon(student_id=101, available_coupons=1, coupon_value=300))
+    db.commit()
+    assert not get_student_coupon(101, actor, db).has_coupon
+    source[0] = snapshot([])
+    checked(client)
+    assert db.query(KmsCouponVerification).count() == 0
+    assert current(client)['usable_count'] == 0
+    result = get_student_coupon(101, actor, db)
+    assert result.synced and not result.has_coupon and result.available == 0
+    assert db.query(StudentCoupon).one().available_coupons == 1

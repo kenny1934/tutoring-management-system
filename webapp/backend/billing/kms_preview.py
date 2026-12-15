@@ -1,4 +1,4 @@
-"""Compare KMS identities and CSM commitments without changing coupon stock."""
+"""Save complete KMS inventory reads and preview receipt reconciliation."""
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from datetime import timezone
@@ -118,11 +118,8 @@ def check_kms(db, branch, actor):
     return review_check(db, row)
 
 
-def _receipt(value):
-    return (value or '').strip().casefold()
-
-
 def review_check(db, row, *, with_update=True):
+    from . import kms_stock
     require_enabled()
     source = KmsSnapshot.model_validate(row.snapshot)
     previous_row = db.query(KmsCouponCheck).filter_by(id=row.previous_id).first() if row.previous_id else None
@@ -231,16 +228,18 @@ def review_check(db, row, *, with_update=True):
             for problem in balance.issues:
                 if problem.code in financial_issues or problem.code.startswith('KMS_SYNC_'):
                     warn(problem.code, problem.message)
-            receipt_claims = Counter((_receipt(use.receipt_reference), use.value) for use in balance.uses
+            receipt_claims = Counter((kms_stock.receipt(use.receipt_reference, source.branch), use.value) for use in balance.uses
                 if use.receipt_reference and use.state != 'released' and not use.accounted_in_observation)
             for use in balance.uses:
                 if use.state == 'released' or use.accounted_in_observation:
                     continue
-                exact = [c for c in used if use.receipt_reference and _receipt(c.receipt_reference) == _receipt(use.receipt_reference)
+                exact = [c for c in used if use.receipt_reference
+                         and kms_stock.receipt_branch_matches(c.receipt_reference, source.branch)
+                         and kms_stock.receipt(c.receipt_reference, source.branch) == kms_stock.receipt(use.receipt_reference, source.branch)
                          and c.value == use.value]
                 number = None
                 if (len(exact) == 1 and exact[0].number not in claimed_used
-                        and receipt_claims[(_receipt(use.receipt_reference), use.value)] == 1):
+                        and receipt_claims[(kms_stock.receipt(use.receipt_reference, source.branch), use.value)] == 1):
                     result, number = 'matched', exact[0].number
                     claimed_used.add(number)
                     if use.state == 'reserved':
@@ -279,7 +278,7 @@ def review_check(db, row, *, with_update=True):
         missing_count=counts['missing'], review_count=sum(r.status == 'review' for r in reviews),
         unmatched_count=sum(r.student is None for r in reviews), students=reviews)
     if with_update:
-        from . import kms_apply, kms_stock
+        from . import kms_apply
         from .clock import today
         if kms_stock.storage_enabled():
             kms_apply.assess(db, row, result, ledger_facts or accounting._facts(db, []), as_of=today())

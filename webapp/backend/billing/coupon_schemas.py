@@ -75,6 +75,13 @@ class CouponBalance(BaseModel):
     can_verify: bool = False
     kms_managed: bool = Field(default=False, exclude_if=lambda v: not v)
     legacy_display: dict | None = None
+    kms_active_count: int | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @property
+    def inventory_count(self):
+        if self.kms_active_count is not None:
+            return self.kms_active_count
+        return self.observation.remaining_count if self.observation else 0
 
 
 class CouponReconciliation(BaseModel):

@@ -12,6 +12,7 @@ import { billingAPI } from '@/lib/billing-api';
 import { formatMOP, formatShortDate, plural } from '@/lib/formatters';
 import type { BillingCouponBalance, BillingCouponGroup, BillingCouponReview, BillingCouponVerification } from '@/types/billing';
 import { BillingDraftFocus, billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview';
+import { couponInventoryWarning, inventoryWarnings } from './renewal-coupon-options';
 import { BillingPayments } from './BillingPayments';
 import { BillingCouponImportButton } from './BillingCouponImport';
 
@@ -33,21 +34,24 @@ export function BillingCouponPanel({ studentId, branch, legacyCount, onSelect, o
   const { mutate } = useSWRConfig();
   useEffect(() => { if (balance?.storage_available && !checking) onVersion?.(balance.version); }, [balance?.storage_available, balance?.version, checking, onVersion]);
   const changed = () => { void state.mutate(); void mutate(key => Array.isArray(key) && ['billing-student-context', 'student-coupon'].includes(key[0])); onChanged?.(); };
+  const warning = couponInventoryWarning(balance);
+  const details = balance?.issues.filter(issue => !inventoryWarnings.has(issue.code)) ?? [];
   const nextCheck = balance?.kms_managed ? 'Update coupons from KMS' : !balance?.observation ? 'Import a current KMS list' : balance.issues.some(issue => ['COUPON_RECONCILIATION_REQUIRED', 'UNTRACKED_COUPON_PAYMENT', 'COUPON_GROUP_REVIEW'].includes(issue.code)) ? 'Check earlier coupon uses' : balance.issues.some(issue => issue.code.includes('EXPIRY') || issue.code.includes('REDEMPTION')) ? 'Check coupon expiry' : 'Check coupon values and expiry';
   return <section ref={panel} tabIndex={-1} id="student-coupons" aria-label="KMS coupon balance" className="scroll-mt-24 space-y-3 text-xs">
     {state.error && <div role="alert" className="flex flex-wrap items-center gap-2"><span>Could not check coupons.</span><Button size="sm" onClick={() => { void state.mutate(); }}>Retry coupons</Button></div>}
     {!balance && !state.error && <p role="status" className="text-ink-subtle">Checking coupons…</p>}
     {balance && <>
       {!balance.storage_available ? <p className="text-ink-subtle">Cached KMS count: {balance.legacy_display?.remaining_count ?? legacyCount ?? 'Unknown'} · Check KMS</p> : <>
-        <div className="space-y-1"><p className="text-base font-semibold" role="status">{checking ? 'Checking coupons…' : balance.usable_count == null ? nextCheck : `${plural(balance.usable_count, 'coupon')} available`}</p><p className="text-ink-subtle">KMS count: {balance.observation?.remaining_count ?? 'Unknown'}{balance.observation ? ` · ${formatShortDate(balance.observation.observed_on)}` : ''}</p></div>
+        <div className="space-y-1"><p className="text-base font-semibold" role="status">{checking ? 'Checking coupons…' : balance.usable_count == null ? nextCheck : `${plural(balance.usable_count, 'coupon')} available`}</p><p className="text-ink-subtle">KMS count: {balance.kms_active_count ?? balance.observation?.remaining_count ?? 'Unknown'}{balance.kms_active_count == null && balance.observation ? ` · ${formatShortDate(balance.observation.observed_on)}` : ''}</p></div>
         <div className="flex flex-wrap gap-2">{[
           { label: 'On unpaid enrollments', count: balance.reserved_count, hint: 'These coupons are reserved for enrollments that have not been paid.' },
-          { label: 'Receipts to record', count: balance.receipt_pending_count, hint: 'Record the issued KMS receipt reference for these paid enrollments.' },
-          { label: 'Used coupons to check', count: balance.used_awaiting_sync_count, hint: 'These uses stay unavailable until you check whether the KMS count already includes their deduction.' },
+          { label: balance.kms_managed ? 'Unlinked receipts' : 'Receipts to record', count: balance.receipt_pending_count, hint: balance.kms_managed ? 'A missing receipt link does not reduce the next KMS count.' : 'Record the issued KMS receipt reference for these paid enrollments.' },
+          { label: 'Used coupons to check', count: balance.used_awaiting_sync_count, hint: balance.kms_managed ? 'Check these receipts against KMS usage records.' : 'These uses stay unavailable until you check whether the KMS count already includes their deduction.' },
         ].filter(item => item.count > 0).map(item => <Tooltip key={item.label} content={item.hint} className="group-focus-within:opacity-100 group-focus-within:scale-100"><button type="button" title={item.hint} aria-label={`${item.label}: ${item.count}. ${item.hint}`} className="rounded border border-line px-2 py-1 text-ink-subtle underline decoration-dotted underline-offset-4">{item.label} <strong className="text-ink-strong">{item.count}</strong></button></Tooltip>)}</div>
         {!!balance.groups.length && <div className="divide-y divide-line rounded border border-line">{balance.groups.map(group => <div key={group.key} className="flex flex-wrap items-center justify-between gap-2 p-2"><div><span className="font-medium">{formatMOP(group.value, 0)} {group.kind === 'staff' ? 'staff voucher' : 'coupon'}</span><p className="mt-1 text-ink-subtle">{group.usable_count == null ? 'Check details' : `${group.usable_count} available`} · {group.quantity} in KMS</p><p className="mt-1 text-ink-subtle">Expires {formatShortDate(group.expires_on)}</p></div>{onSelect && <Button size="sm" disabled={checking || !balance.usable_count || !group.usable_count} onClick={() => onSelect(group)}>Use coupon</Button>}</div>)}</div>}
-        {balance.checked_at && <p className="text-ink-subtle">Checked {formatShortDate(balance.checked_at)}{balance.checked_by ? ` by ${balance.checked_by}` : ''}</p>}
-        {!!balance.issues.length && <details><summary className="cursor-pointer text-amber-800 dark:text-amber-300">{plural(balance.issues.length, 'check')}</summary><ul className="mt-2 space-y-1">{balance.issues.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul></details>}
+        {balance.kms_active_count == null && balance.checked_at && <p className="text-ink-subtle">Checked {formatShortDate(balance.checked_at)}{balance.checked_by ? ` by ${balance.checked_by}` : ''}</p>}
+        {warning && <p role="alert" className="text-amber-800 dark:text-amber-300">{warning}</p>}
+        {!!details.length && <details><summary className="cursor-pointer text-amber-800 dark:text-amber-300">{plural(details.length, 'check')}</summary><ul className="mt-2 space-y-1">{details.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul></details>}
       </>}
       {auth.isAdmin && !auth.isReadOnly && <div className="flex flex-wrap gap-2">{balance.storage_available && !balance.kms_managed && <Button ref={trigger} size="sm" disabled={checking || !balance.can_verify} title={!balance.observation ? 'Import a current KMS list first.' : undefined} onClick={() => setOpen({ scope, balance })}>Verify coupon details</Button>}<BillingCouponImportButton defaultBranch={branch ?? undefined} storageAvailable={balance.storage_available} writesAvailable={balance.writes_available} onChanged={changed} manualFallback={!balance.kms_managed} /></div>}
       {open?.scope === scope && auth.isAdmin && !auth.isReadOnly && balance.writes_available && <VerifyDialog key={scope} balance={open.balance} trigger={trigger} onClose={() => setOpen(null)} onSaved={changed} onStale={changed} />}

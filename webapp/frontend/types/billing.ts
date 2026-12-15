@@ -556,6 +556,7 @@ export interface BillingCouponGroup {
 }
 export interface BillingCouponBalance {
   kms_managed?: boolean;
+  kms_active_count?: number;
   student_id: number;
   storage_available: boolean;
   writes_available: boolean;

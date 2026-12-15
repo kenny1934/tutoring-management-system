@@ -1,4 +1,4 @@
-"""Read-only KMS coupon checks. These are not spendable coupon stock."""
+"""Validated KMS inventory snapshots and receipt reconciliation previews."""
 from datetime import date, datetime
 from typing import Literal
 

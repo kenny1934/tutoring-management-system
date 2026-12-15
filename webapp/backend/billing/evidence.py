@@ -160,10 +160,10 @@ def load_contexts(db: Session, student_ids: list[int], holidays: set[date], *,
     contexts = {}
     from .coupon_accounting import balances_for_students
     for student_id, balance in balances_for_students(db, student_ids, as_of=as_of).items():
-        # The observation is KMS stock. Local commitments and checked groups
+        # Active inventory, the reconciliation baseline and local commitments
         # remain separate, and all of this evidence participates in the hash.
         coupons[student_id] = ImportedCouponSnapshot(
-            remaining_count=balance.observation.remaining_count if balance.observation else 0,
+            remaining_count=balance.inventory_count,
             cached_value=None, synced_at_utc=None,
             accounting=balance,
         )

@@ -298,11 +298,13 @@ def test_failure_after_one_payment_flush_rolls_back_and_exact_retry_records_each
     assert replay.status_code == 200 and db.query(BillingOperation).filter_by(kind='paid').count() == 2
 
 
-def test_coupon_bank_payment_preserves_kms_receipt_and_imported_balance(run_env):
+@pytest.mark.parametrize('amount,combine', [(200, False), (300, True)])
+def test_coupon_bank_payment_preserves_kms_receipt_and_imported_balance(run_env, amount, combine):
     client, db, _actor, clock = run_env
-    db.add(StudentCoupon(student_id=101, available_coupons=1, coupon_value=300))
+    db.add(StudentCoupon(student_id=101, available_coupons=1, coupon_value=amount))
     db.commit()
-    value = payment(client, coupon={'kind': 'ordinary', 'value': 300, 'verified': True,
+    value = payment(client, coupon={'kind': 'ordinary', 'value': amount, 'verified': True,
+        'combine_next_month': combine, 'allow_transition_combination': combine,
         'available_count': 1, 'expires_on': '2027-06-30'})
     run, _ = prepare(client)
     run, _ = uploaded(client, run)
@@ -311,6 +313,7 @@ def test_coupon_bank_payment_preserves_kms_receipt_and_imported_balance(run_env)
     result, _ = confirmation(client, run, reviewed)
     assert result.status_code == 200, result.text
     stored = db.get(BillingPayment, value['id'])
+    assert stored.coupon_value == amount
     assert stored.status == 'Paid' and stored.coupon_status == 'awaiting_receipt'
     assert stored.receipt_reference is None and db.query(StudentCoupon).one().available_coupons == 1
 
