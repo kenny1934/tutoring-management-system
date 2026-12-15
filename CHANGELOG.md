@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.36](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.35...v2.4.36) (2026-12-16)
+
+### Bug Fixes
+
+* **Coupon eligibility**: You can apply a $300 coupon only when tuition exceeds $1,800 before discounts.
+* **Coupon availability**: You can see the latest KMS balance and use available coupons while earlier receipts await review.
+* **Receipts**: CSM now matches numeric receipt numbers with or without the correct centre prefix.
+
 ## [2.4.35](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.34...v2.4.35) (2026-12-14)
 
 ### Improvements
