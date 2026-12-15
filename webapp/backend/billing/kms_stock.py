@@ -4,10 +4,13 @@ Reservations remain interchangeable within value/expiry groups. A particular
 KMS number is bound only after its receipt proves which coupon was redeemed.
 """
 from collections import Counter
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import os
+import re
 
 from .coupon_models import KmsCouponCheck, KmsCouponLock, KmsCouponRedemption, KmsCouponVerification, KmsCouponSeenUsed
-from .coupon_schemas import CouponIssue
+from .coupon_schemas import CouponGroup, CouponIssue
 from .drafts import DraftConflict
 from .kms_schemas import KmsSnapshot, KmsCoupon
 
@@ -47,11 +50,20 @@ def facts(db, ids):
     redeemed = db.query(KmsCouponRedemption).filter(KmsCouponRedemption.student_id.in_(ids)).all()
     codes = {s.id: (s.home_location or '') + (s.school_student_id or '') for s in db.query(
         Student.id, Student.home_location, Student.school_student_id).filter(Student.id.in_(ids)).all()}
+    # A later duplicate student code must not grant two accounts the same stock.
+    linked_codes = {r.company_id for r in links} | {
+        code for code in codes.values() if re.fullmatch(r'(MSA|MSB)[0-9]+', code)}
+    if linked_codes:
+        owners = Counter(branch + school_id for branch, school_id in db.query(
+            Student.home_location, Student.school_student_id).filter(
+                Student.home_location.in_({code[:3] for code in linked_codes}),
+                Student.school_student_id.in_({code[3:] for code in linked_codes})).all())
+        codes = {sid: code for sid, code in codes.items() if owners[code] == 1}
     branches = {code[:3] for code in codes.values()} | {r.company_id[:3] for r in links}
     known = {(branch, number) for branch, number in db.query(KmsCouponSeenUsed.branch, KmsCouponSeenUsed.number).filter(
         KmsCouponSeenUsed.branch.in_(branches)).all()}
     latest = {}
-    for branch in {r.company_id[:3] for r in links}:
+    for branch in sorted(branches & {'MSA', 'MSB'}):
         check = db.query(KmsCouponCheck).filter_by(branch=branch).order_by(KmsCouponCheck.sequence.desc()).first()
         if check:
             latest[branch] = check
@@ -71,8 +83,17 @@ def groups(coupons):
             for (kind, value, expiry), count in sorted(counts.items(), key=lambda item: (item[0][2], item[0][1]))]
 
 
-def receipt(value):
-    return (value or '').strip().casefold()
+def receipt(value, branch):
+    """Compare invoice IDs within their verified branch without changing stored text."""
+    key = (value or '').strip().casefold()
+    if branch in {'MSA', 'MSB'} and re.fullmatch(r'[0-9]+', key):
+        return f'{branch.lower()}-{key}'
+    return key
+
+
+def receipt_branch_matches(value, branch):
+    prefix = re.match(r'^(MSA|MSB)-[0-9]+$', (value or '').strip(), re.IGNORECASE)
+    return not prefix or prefix[1].upper() == branch
 
 
 def known_used(evidence, student_id):
@@ -106,7 +127,9 @@ def financial_issues(use, ledger_facts):
     deduction = paid[0].coupon_value if paid else int(legacy.discount.discount_value) if legacy and legacy.discount else None
     if deduction != use.value:
         problems.append(CouponIssue(code='KMS_SYNC_PAYMENT_VALUE', message='The coupon deduction differs from its CSM enrollment.'))
-    if paid and receipt(paid[0].receipt_reference) != receipt(use.receipt_reference):
+    evidence = ledger_facts[7] if len(ledger_facts) > 7 else None
+    branch = evidence['codes'].get(use.student_id, '')[:3] if evidence else None
+    if paid and receipt(paid[0].receipt_reference, branch) != receipt(use.receipt_reference, branch):
         problems.append(CouponIssue(code='KMS_SYNC_RECEIPT', message='The payment and coupon receipt numbers differ.'))
     if paid_on and use.coupon_used_on and use.coupon_used_on < paid_on:
         problems.append(CouponIssue(code='KMS_SYNC_PAYMENT_DATE', message='The KMS coupon use is before the recorded payment.'))
@@ -122,7 +145,9 @@ def use_issues(use, source_coupon, ledger_facts):
     state, _ = _use_state(use, ledger_facts[4], ledger_facts[5])
     if state != 'receipt_recorded' or not use.receipt_reference:
         problems.append(CouponIssue(code='KMS_SYNC_PAYMENT', message='Check the payment and its KMS receipt.'))
-    if (use.value != source_coupon.value or receipt(use.receipt_reference) != receipt(source_coupon.receipt_reference)
+    branch = source_coupon.company_id[:3]
+    if (use.value != source_coupon.value or not receipt_branch_matches(source_coupon.receipt_reference, branch)
+            or receipt(use.receipt_reference, branch) != receipt(source_coupon.receipt_reference, branch)
             or (use.coupon_used_on and use.coupon_used_on != source_coupon.used_on)):
         problems.append(CouponIssue(code='KMS_SYNC_RECEIPT', message='The KMS coupon use differs from the CSM receipt.'))
     paid = ledger_facts[4].get(use.payment_id) if use.payment_id else None
@@ -133,6 +158,73 @@ def use_issues(use, source_coupon, ledger_facts):
     if use.expires_on and source_coupon.used_on and source_coupon.used_on > use.expires_on:
         problems.append(CouponIssue(code='KMS_SYNC_EXPIRY', message='Check the coupon expiry and payment date.'))
     return problems
+
+
+def sync_overdue(fetched_at, now):
+    """Allow 15 minutes for the hourly 08:00–22:00 Macau job to complete."""
+    local = now.astimezone(ZoneInfo('Asia/Macau')) - timedelta(minutes=15)
+    if local.hour < 8:
+        local -= timedelta(days=1)
+        hour = 22
+    else:
+        hour = min(local.hour, 22)
+    return fetched_at < local.replace(hour=hour, minute=0, second=0, microsecond=0)
+
+
+def pending_refresh(use, facts, fetched_at):
+    """Bridge the interval between recording payment and the next KMS list."""
+    from .drafts import utc
+    payment = facts[4].get(use.payment_id)
+    if payment:
+        return bool(payment[0].paid_at and fetched_at <= utc(payment[0].paid_at))
+    # Legacy enrollments have no paid_at. Mark paid stamps local modification
+    # time. Only protect an existing reservation with a known expiry.
+    enrollment = facts[5].get(use.legacy_enrollment_id)
+    if not enrollment or not enrollment.last_modified_time or not use.expires_on:
+        return False
+    return fetched_at <= enrollment.last_modified_time.replace(tzinfo=ZoneInfo('Asia/Macau'))
+
+
+def live_balance(result, facts, *, as_of):
+    """Use the latest complete branch read even if receipt reconciliation is on hold.
+
+    The observation and verification remain the audit baseline. Never attach a
+    receipt or choose a specific coupon number merely because stock changed.
+    """
+    from .coupon_accounting import group_key
+    evidence = facts[7]
+    account = facts[0][result.student_id]
+    link = evidence['links'][account.verification_id]
+    source = evidence['latest_sources'][link.company_id[:3]]
+    active = inventory(source, link.company_id)
+    result.kms_active_count = len(active)
+    result.groups = []
+    held = Counter()
+    for use in result.uses:
+        if use.state == 'released' or use.accounted_in_observation:
+            continue
+        if use.state == 'reserved' or pending_refresh(use, facts, source.fetched_at):
+            held[(use.value, use.expires_on)] += 1
+
+    unavailable = {number for number in active if (source.branch, number) in evidence['known_used']}
+    unavailable.update(r.number for r in evidence['redemptions'].values() if r.branch == source.branch)
+    eligible = Counter((c.value, c.expires_on) for c in active.values()
+                       if c.number not in unavailable and c.issued_on <= as_of <= c.expires_on)
+    for group in groups(active.values()):
+        key = group.value, group.expires_on
+        result.groups.append(CouponGroup(**group.model_dump(), key=group_key(group),
+                                         usable_count=max(0, eligible[key] - held[key])))
+    result.usable_count = sum(g.usable_count for g in result.groups)
+    if any(count > eligible[key] for key, count in held.items()):
+        result.issues.append(CouponIssue(code='KMS_RESERVATION_SHORTFALL',
+            message='KMS has fewer matching coupons than reserved. Review the discounted enrollment.'))
+    warn_if_stale(result, source)
+
+
+def warn_if_stale(result, source):
+    if sync_overdue(source.fetched_at, datetime.now(timezone.utc)):
+        result.issues.append(CouponIssue(code='KMS_STALE',
+            message='The scheduled KMS check is overdue. Showing the last successful count.'))
 
 
 def balance_issues(student_id, ledger_facts, result, *, as_of):
@@ -158,13 +250,15 @@ def balance_issues(student_id, ledger_facts, result, *, as_of):
         warn('KMS_SYNC_DATE', 'A coupon was issued after the current fee date.')
     expected = {group_key(g): g.quantity for g in groups(source_active.values())}
     actual = {g.key: g.quantity for g in result.groups}
-    if (applied.branch != link.company_id[:3] or expected != actual or not result.observation
+    if (current.branch != applied.branch or applied.branch != link.company_id[:3] or expected != actual or not result.observation
             or result.observation.remaining_count != len(source_active)
             or result.observation.source_sha256 != digest({'kms_check_id': link.check_id})):
         warn('KMS_SYNC_PROVENANCE', 'The saved coupon details need a KMS update.')
     if inventory(current, link.company_id) != source_active:
-        warn('KMS_SYNC_CHANGED', 'KMS coupons changed. Review the update before using them.')
+        warn('KMS_SYNC_CHANGED', 'The active KMS list differs from the last reconciled list.')
     current_numbers = {c.number: c for c in current.coupons}
+    if any(number not in current_numbers and old.expires_on >= as_of for number, old in source_active.items()):
+        warn('KMS_COUPON_MISSING', 'A coupon disappeared from KMS without a redemption. Review any affected enrollment.')
     own_uses = {u.id: u for u in ledger_facts[3].get(student_id, [])}
     for use in own_uses.values():
         state, _ = _use_state(use, ledger_facts[4], ledger_facts[5])

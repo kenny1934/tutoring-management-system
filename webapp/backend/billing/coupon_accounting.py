@@ -202,6 +202,9 @@ def _balance(student_id, facts, *, as_of):
             problems.append(issue('COUPON_DETAILS_REVIEW', 'Check the saved coupon details.'))
     if observed and not current_check:
         problems.append(issue('COUPON_DETAILS_REQUIRED', 'Check the coupon values and expiry in KMS.'))
+    # Local imports use the stored groups. Linked KMS accounts use the latest
+    # list below, so a previous reconciliation cannot reject a new group.
+    linked = bool(len(facts) > 7 and facts[7] and student_id in facts[7]['managed'])
     own_uses = uses.get(student_id, [])
     unaccounted_uses = False
     tracked = {u.payment_id for u in own_uses if u.payment_id}
@@ -234,7 +237,7 @@ def _balance(student_id, facts, *, as_of):
         if (not accounted and use.expires_on and use.receipt_reference and not use.coupon_used_on
                 and (not use.receipt_recorded_at or utc(use.receipt_recorded_at).astimezone(HK).date() > use.expires_on)):
             problems.append(issue('COUPON_REDEMPTION_DATE_REVIEW', 'Check the actual KMS redemption date for this expired coupon.'))
-        if accounted:
+        if accounted or linked:
             continue
         if (state != 'reserved' and current_check and use.verification_id != check.id and use.id not in decisions):
             problems.append(issue('COUPON_RECONCILIATION_REQUIRED', 'Check which coupon uses this KMS count includes.'))
@@ -264,7 +267,21 @@ def _balance(student_id, facts, *, as_of):
     if safe_zero:
         problems = [p for p in problems if p.code != 'COUPON_DETAILS_REQUIRED']
     result.issues = list({(p.code, p.message): p for p in problems}.values())
-    if safe_zero:
+    if managed and current_check and not any(p.code in {
+            'KMS_SYNC_REQUIRED', 'KMS_SYNC_PROVENANCE', 'COUPON_SOURCE_REVIEW',
+            'UNTRACKED_COUPON_PAYMENT', 'KMS_SYNC_PAYMENT', 'KMS_SYNC_RECEIPT',
+            'KMS_SYNC_EXPIRY', 'KMS_SYNC_SOURCE', 'KMS_SYNC_PAYMENT_VALUE'} for p in result.issues):
+        kms_stock.live_balance(result, facts, as_of=as_of)
+    elif not managed and not observed and len(facts) > 7 and facts[7]:
+        # A complete KMS list can prove zero before the first verification.
+        # Never infer positive spendable stock without a verified owner.
+        code = facts[7]['codes'].get(student_id, '')
+        source = facts[7]['latest_sources'].get(code[:3])
+        if source and not kms_stock.inventory(source, code):
+            result.kms_active_count = result.usable_count = 0
+            result.issues = [p for p in result.issues if p.code != 'KMS_OBSERVATION_REQUIRED']
+            kms_stock.warn_if_stale(result, source)
+    elif safe_zero:
         result.usable_count = 0
     elif observed and current_check and not result.issues:
         result.usable_count = sum(g.usable_count for g in result.groups)

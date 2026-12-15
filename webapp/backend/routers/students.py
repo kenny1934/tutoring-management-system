@@ -416,6 +416,18 @@ def get_student_coupon(
 
     Returns coupon availability and value for enrollment discount auto-selection.
     """
+    from billing import coupon_accounting, kms_stock
+    if kms_stock.storage_enabled():
+        balance = coupon_accounting.balance_for_student(db, student_id)
+        # This legacy form accepts a single ordinary discount. Never suggest
+        # the staff voucher or fall back to the old spreadsheet on a hold.
+        ordinary = [g for g in balance.groups if g.kind == 'ordinary' and g.value in (200, 300)
+                    and g.usable_count > 0 and balance.usable_count]
+        first = min(ordinary, key=lambda g: (g.expires_on, g.value), default=None)
+        return StudentCouponResponse(has_coupon=bool(first), synced=balance.kms_active_count is not None,
+            available=sum(g.usable_count for g in ordinary) if balance.usable_count is not None else None,
+            value=first.value if first else None)
+
     coupon = db.query(StudentCoupon).filter(StudentCoupon.student_id == student_id).first()
     if coupon is None:
         return StudentCouponResponse(has_coupon=False)

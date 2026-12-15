@@ -10,7 +10,7 @@ from datetime import date, timedelta
 import pytest
 from pydantic import ValidationError
 
-from billing.calculator import preview_billing
+from billing.calculator import BillingPolicy, preview_billing
 from billing.schemas import BillingPreviewRequest
 
 
@@ -114,7 +114,7 @@ def test_short_first_exception_does_not_silently_waive_trial_eligibility(closure
     assert 'SHORT_FIRST_TRIAL_REVIEW' in codes(result)
 
 
-def test_short_first_exception_still_uses_four_lesson_ordinary_coupon_floor(closures):
+def test_short_first_exception_allows_300_coupon_for_five_lessons(closures):
     data = request('2026-11-11', ('Tue', 'Wed'), coupon=coupon(), adjustment={
         'through': '2026-11-30', 'reason': 'Family agrees a shorter first payment.'})
     result = preview_billing(data, closures, allow_adjustment=True)
@@ -275,6 +275,26 @@ def test_entered_coverage_through_december_does_not_generate_a_november_payment(
     assert 'COVERAGE_ASSUMED' in codes(result)
     assert not any(p.collection.debit_from and p.collection.debit_from.month == 11
                    for p in result.periods)
+
+
+@pytest.mark.parametrize('value,unit_fee,minimum,applied', [
+    (200, 400, 4, True),
+    (300, 400, 5, False),
+    (300, 450, 5, False),  # Exactly $1,800 is insufficient.
+    (300, 451, 4, True),
+])
+def test_four_lesson_coupon_requires_qualifying_tuition(value, unit_fee, minimum, applied):
+    selected = {**coupon(), 'value': value}
+    data = request('2026-12-07', ('Mon',), mode='transition', coupon=selected)
+    result = preview_billing(data, set(), policy=BillingPolicy(unit_fee=unit_fee))
+    first, option = result.periods[0], result.coupon_options[0]
+    assert first.lesson_count == 4
+    assert first.total_fee == 4 * unit_fee - (value if applied else 0)
+    assert option.minimum_sessions == minimum
+    assert option.applied is applied
+    if not applied:
+        assert option.reason == 'min_sessions'
+        assert option.can_include_next_month
 
 
 def test_three_lesson_transition_saves_coupon_for_january_without_extension(closures):
@@ -559,7 +579,7 @@ def test_explicit_transition_coupon_option_includes_january_and_preserves_method
         assert following.coverage_through == date(2027, 3, 31)
         assert following.collection.due_before_lesson == date(2027, 2, 13)
     option = result.coupon_options[0]
-    assert option.applied and option.reason is None and option.minimum_sessions == 4
+    assert option.applied and option.reason is None and option.minimum_sessions == 5
     assert option.can_include_next_month and option.next_month_included
     assert option.include_next_month == date(2027, 1, 1)
     assert result.coupon_options[1].reason == 'already_used'
@@ -569,7 +589,7 @@ def test_short_transition_exposes_eligible_next_month_without_changing_coverage(
     result = preview_billing(request('2026-12-05', ('Sat',), mode='transition', payment_method='autopay', coupon=coupon()), closures)
     assert result.periods[0].coverage_through == date(2026, 12, 31)
     option = result.coupon_options[0]
-    assert not option.applied and option.reason == 'min_sessions' and option.minimum_sessions == 4
+    assert not option.applied and option.reason == 'min_sessions' and option.minimum_sessions == 5
     assert option.can_include_next_month and option.include_next_month == date(2027, 1, 1)
     assert not option.next_month_included
 

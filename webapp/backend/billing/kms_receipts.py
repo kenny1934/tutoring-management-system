@@ -21,6 +21,7 @@ def proposals(db, student_id, company_id, source, facts, claims):
             continue
         options = [coupon for coupon in source.coupons if coupon.state == 'used'
                    and coupon.company_id == company_id and coupon.value == use.value
+                   and kms_stock.receipt_branch_matches(coupon.receipt_reference, source.branch)
                    and coupon.used_on == paid.payment_date
                    and (not use.coupon_used_on or use.coupon_used_on == coupon.used_on)]
         if len(options) == 1:
@@ -53,16 +54,16 @@ def proposals(db, student_id, company_id, source, facts, claims):
                             for paid_on, value in old_payments)
     # A receipt must not already belong to another payment, including payments
     # without a coupon and earlier academic years.
-    receipts = {kms_stock.receipt(ref) for ref, in db.query(BillingPayment.receipt_reference).join(
+    receipts = {kms_stock.receipt(ref, source.branch) for ref, in db.query(BillingPayment.receipt_reference).join(
         BillingAccount, BillingAccount.id == BillingPayment.account_id).filter(
         BillingAccount.student_id == student_id, BillingPayment.receipt_reference.isnot(None)).all()}
-    receipts.update(kms_stock.receipt(u.receipt_reference) for u in uses if u.receipt_reference)
+    receipts.update(kms_stock.receipt(u.receipt_reference, source.branch) for u in uses if u.receipt_reference)
     return {use_id: coupon for use_id, coupon in candidates.items()
             if counts[coupon.number] == 1 and possible_owners(coupon) == 1
             and (source.branch, coupon.number) not in claims
-            and kms_stock.receipt(coupon.receipt_reference) not in receipts
+            and kms_stock.receipt(coupon.receipt_reference, source.branch) not in receipts
             and sum(c.state == 'used' and c.company_id == company_id
-                    and kms_stock.receipt(c.receipt_reference) == kms_stock.receipt(coupon.receipt_reference)
+                    and kms_stock.receipt(c.receipt_reference, source.branch) == kms_stock.receipt(coupon.receipt_reference, source.branch)
                     for c in source.coupons) == 1}
 
 

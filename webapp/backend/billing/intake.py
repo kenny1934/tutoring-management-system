@@ -73,7 +73,7 @@ def intake_source(db, student_id, *, as_of, trial_enrollment_id=None, trial_sess
     balance = balances_for_students(db, [student_id], as_of=as_of).get(student_id)
     if balance is not None:
         coupon_snapshot = ImportedCouponSnapshot(
-            remaining_count=balance.observation.remaining_count if balance.observation else 0,
+            remaining_count=balance.inventory_count,
             cached_value=None, synced_at_utc=None,
             accounting=balance,
         )

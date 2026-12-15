@@ -31,6 +31,12 @@ class BillingPolicy:
     ordinary_minimum: int = 4
     version: str = 'regular-calendar-preview-v1'
 
+    def ordinary_coupon_minimum(self, value: int) -> int:
+        if value == 300:
+            # KMS requires gross tuition strictly above $1,800, excluding materials.
+            return max(self.ordinary_minimum, 1800 // self.unit_fee + 1)
+        return self.ordinary_minimum
+
 
 def month_end(day: date) -> date:
     return day.replace(day=calendar.monthrange(day.year, day.month)[1])
@@ -170,7 +176,7 @@ def preview_billing(
         # Old saved scenarios keep their original dates and review hashes.
         def qualifies(lessons):
             if coupon.kind == 'ordinary':
-                return len(lessons) >= policy.ordinary_minimum
+                return len(lessons) >= policy.ordinary_coupon_minimum(coupon.value)
             initial_transition = first and policy.transition_from <= lessons[0].date <= policy.transition_end
             if transition or kind == 'legacy' or initial_transition:
                 return len(lessons) >= 6
@@ -227,7 +233,7 @@ def preview_billing(
 
         def minimum_sessions(lessons):
             if coupon.kind == 'ordinary':
-                return policy.ordinary_minimum
+                return policy.ordinary_coupon_minimum(coupon.value)
             initial_transition = first and policy.transition_from <= lessons[0].date <= policy.transition_end
             return 6 if transition or kind == 'legacy' or initial_transition else None
 

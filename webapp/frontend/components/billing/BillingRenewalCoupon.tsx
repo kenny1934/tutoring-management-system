@@ -5,7 +5,7 @@ import { useId } from 'react';
 import { Button, Field, Select } from '@/components/controls';
 import { formatMOP, formatShortDate } from '@/lib/formatters';
 import type { BillingCouponBalance } from '@/types/billing';
-import { availableRenewalCoupons, matchingRenewalCoupon, type RenewalCouponSelection } from './renewal-coupon-options';
+import { availableRenewalCoupons, couponInventoryWarning, matchingRenewalCoupon, type RenewalCouponSelection } from './renewal-coupon-options';
 export { availableRenewalCoupons, matchingRenewalCoupon, suggestRenewalCoupon, type RenewalCouponSelection } from './renewal-coupon-options';
 
 export function BillingRenewalCoupon({ studentId, balance, checking, failed, selection, disabled, suggesting = false, onSelect, onRetry, combine, canCombine, onCombine, feedback, combineLabel = 'Include next month', combineReason }: {
@@ -27,6 +27,7 @@ export function BillingRenewalCoupon({ studentId, balance, checking, failed, sel
 }) {
   const combineReasonId = useId();
   const studentBalance = balance?.student_id === studentId ? balance : undefined;
+  const warning = couponInventoryWarning(studentBalance);
   const groups = availableRenewalCoupons(studentBalance);
   const selected = matchingRenewalCoupon(studentBalance, selection, checking || failed);
   const unavailable = !checking && !failed && !groups.length;
@@ -36,6 +37,7 @@ export function BillingRenewalCoupon({ studentId, balance, checking, failed, sel
     : !groups.length ? studentBalance?.usable_count === 0 ? 'No coupons available.' : 'Coupon details need checking.'
     : staleSelection ? 'Select a coupon again.' : combineReason || 'Not available for this enrollment.';
   return <section aria-label="Renewal coupon" className="space-y-2 text-xs">
+    {warning && <p role="alert" className="text-amber-800 dark:text-amber-300">{warning}</p>}
     <Field label="Coupon" id="renewal-coupon" hint={feedback && <span role="status" className={feedback.tone === 'warning' ? 'text-amber-800 dark:text-amber-300' : 'text-ink-subtle'}>{feedback.message}</span>}><Select id="renewal-coupon" value={selected?.key ?? (selection ? '__changed' : suggesting ? '__suggesting' : '')} disabled={disabled} onChange={event => {
       if (event.target.value && (checking || failed)) return;
       const group = groups.find(item => item.key === event.target.value);

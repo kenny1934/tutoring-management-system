@@ -117,3 +117,12 @@ def test_unenabled_historical_feature_cannot_record_receipt(env, monkeypatch):
     assert response.status_code == 409
     assert not env[1].get(CouponUse, env[3]).receipt_reference
     assert env[1].get(CouponAccount, 101).version == 1
+
+
+def test_duplicate_branch_prefixed_receipt_is_rejected(env):
+    _, db, _, uid = env
+    db.add(CouponUse(id=str(uuid4()), student_id=101, value=300,
+                     state='receipt_recorded', receipt_reference='MSA-004471'))
+    db.commit()
+    assert record(env, {**payload(), 'receipt_reference': '004471'}).status_code == 409
+    assert not db.get(CouponUse, uid).receipt_reference

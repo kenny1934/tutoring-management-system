@@ -1,7 +1,7 @@
 """Record verified receipt facts for paid enrollments from the earlier scheme."""
 from uuid import UUID
 
-from models import Enrollment
+from models import Enrollment, Student
 from . import coupon_accounting as accounting, kms_stock
 from .coupon_models import CouponUse
 from .coupon_schemas import CouponBalance
@@ -47,7 +47,8 @@ def record_receipt(db, student_id, use_id: UUID, data, actor, *, as_of):
     refs += [ref for ref, in db.query(BillingPayment.receipt_reference).join(
         BillingAccount, BillingAccount.id == BillingPayment.account_id).filter(
         BillingAccount.student_id == student_id, BillingPayment.receipt_reference.isnot(None)).all()]
-    if any((ref or '').strip().casefold() == reference.casefold() for ref in refs):
+    branch = db.get(Student, student_id).home_location
+    if any(kms_stock.receipt(ref, branch) == kms_stock.receipt(reference, branch) for ref in refs):
         raise DraftConflict('This student already has this receipt number. Check the enrollment before continuing.')
     use.receipt_reference = reference
     use.coupon_used_on = data.coupon_used_on

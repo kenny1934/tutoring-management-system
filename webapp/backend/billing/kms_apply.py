@@ -75,9 +75,9 @@ def assess(db, row, review, facts, *, as_of):
         carry, consumed = {}, {}
         uses = facts[3].get(sid, [])
         auto_receipts = kms_receipts.proposals(db, sid, student_row.company_id, source, facts, existing_claims)
-        receipt_claims = Counter((kms_stock.receipt(u.receipt_reference), u.value) for u in uses
+        receipt_claims = Counter((kms_stock.receipt(u.receipt_reference, source.branch), u.value) for u in uses
             if u.receipt_reference and accounting._use_state(u, facts[4], facts[5])[0] != 'released')
-        receipt_claims.update((kms_stock.receipt(c.receipt_reference), c.value) for c in auto_receipts.values())
+        receipt_claims.update((kms_stock.receipt(c.receipt_reference, source.branch), c.value) for c in auto_receipts.values())
         for use in uses:
             use_facts = facts
             automatic = auto_receipts.get(use.id)
@@ -124,8 +124,9 @@ def assess(db, row, review, facts, *, as_of):
                 continue
             if use.receipt_reference:
                 exact = [c for c in source.coupons if c.state == 'used' and c.company_id == student_row.company_id
-                    and c.value == use.value and kms_stock.receipt(c.receipt_reference) == kms_stock.receipt(use.receipt_reference)]
-                if len(exact) != 1 or receipt_claims[(kms_stock.receipt(use.receipt_reference), use.value)] != 1:
+                    and kms_stock.receipt_branch_matches(c.receipt_reference, source.branch)
+                    and c.value == use.value and kms_stock.receipt(c.receipt_reference, source.branch) == kms_stock.receipt(use.receipt_reference, source.branch)]
+                if len(exact) != 1 or receipt_claims[(kms_stock.receipt(use.receipt_reference, source.branch), use.value)] != 1:
                     warn('KMS_SYNC_RECEIPT', 'Match this enrollment with its KMS coupon receipt.')
                     continue
                 used = exact[0]
@@ -164,13 +165,14 @@ def assess(db, row, review, facts, *, as_of):
                 consumed[use.id] = {'number': used.number, 'used_on': used.used_on, 'expires_on': expiry,
                                     'coupon': used.model_dump(mode='json'),
                                     'receipt_reference': use.receipt_reference, 'automatic_receipt': automatic is not None}
+            elif state == 'awaiting_receipt' and not kms_stock.pending_refresh(use, facts, source.fetched_at):
+                # A completed payment without a match stays in the receipt queue.
+                # Carrying it forward would reserve another active KMS coupon.
+                continue
             elif state in {'reserved', 'awaiting_receipt'}:
                 options = [g for g in groups if g.value == use.value and (not use.expires_on or g.expires_on == use.expires_on)]
                 if len(options) != 1:
-                    if state == 'awaiting_receipt':
-                        warn('KMS_SYNC_RECEIPT', 'Record the KMS receipt for this enrollment.')
-                    else:
-                        warn('KMS_SYNC_RESERVATION', 'Check the value and expiry of the existing coupon reservation.')
+                    warn('KMS_SYNC_RESERVATION', 'Check the value and expiry of the existing coupon reservation.')
                     continue
                 group = options[0]
                 carry[use.id] = {'group_key': accounting.group_key(group), 'expires_on': group.expires_on}

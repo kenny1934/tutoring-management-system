@@ -5,7 +5,11 @@ export interface RenewalCouponSelection {
   group: BillingCouponGroup;
 }
 
-/** Only fresh, reconciled ledger stock can be offered for a renewal. */
+export const inventoryWarnings = new Set(['KMS_STALE', 'KMS_COUPON_MISSING', 'KMS_RESERVATION_SHORTFALL']);
+
+export function couponInventoryWarning(balance?: BillingCouponBalance) {
+  return balance?.issues.filter(issue => inventoryWarnings.has(issue.code)).map(issue => issue.message).join(' ');
+}
 export function availableRenewalCoupons(balance?: BillingCouponBalance) {
   if (!balance?.storage_available || !balance.observation || !balance.checked_at || !(balance.usable_count && balance.usable_count > 0)) return [];
   return balance.groups.filter(group => group.usable_count != null && group.usable_count > 0)

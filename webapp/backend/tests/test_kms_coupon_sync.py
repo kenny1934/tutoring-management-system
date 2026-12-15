@@ -274,3 +274,25 @@ def test_cli_accepts_an_active_superadmin_owner(env, monkeypatch):
     monkeypatch.setattr(kms_sync, 'sync_branch', sync)
     assert kms_sync.main(['--branch', 'MSA']) == 0
     assert branches == ['MSA']
+
+
+def test_failed_refresh_retains_last_successful_inventory(env, monkeypatch):
+    from types import SimpleNamespace
+    db, _, _ = env
+    run(env)
+    def fail():
+        raise KmsReadError('Synthetic unavailable report')
+    monkeypatch.setattr(kms_preview, 'KmsClient', lambda _: SimpleNamespace(read=fail))
+    with pytest.raises(KmsReadError):
+        run(env)
+    balance = coupon_accounting.balance_for_student(db, 101)
+    assert balance.kms_active_count == balance.usable_count == 2
+    assert db.query(KmsCouponCheck).count() == 1
+
+
+def test_overdue_check_respects_macau_overnight_pause():
+    from datetime import datetime, timezone
+    from billing.kms_stock import sync_overdue
+    evening = datetime(2026, 12, 15, 14, 0, 17, tzinfo=timezone.utc)
+    assert not sync_overdue(evening, datetime(2026, 12, 16, 0, 14, tzinfo=timezone.utc))
+    assert sync_overdue(evening, datetime(2026, 12, 16, 0, 15, tzinfo=timezone.utc))

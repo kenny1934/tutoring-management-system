@@ -687,10 +687,13 @@ def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, poli
     if coupon_accounting.storage_enabled():
         reference = (getattr(data, 'receipt_reference', None) or '').strip()
         if kind in {'paid', 'receipt'} and reference:
-            duplicate = db.query(BillingPayment.id).join(BillingAccount,
+            from .kms_stock import receipt
+            branch = detail.review.student.home_location
+            refs = db.query(BillingPayment.receipt_reference).join(BillingAccount,
                 BillingAccount.id == BillingPayment.account_id).filter(
                 BillingAccount.student_id == student_id, BillingPayment.id != payment.id,
-                BillingPayment.receipt_reference == reference).first()
+                BillingPayment.receipt_reference.isnot(None)).all()
+            duplicate = any(receipt(ref, branch) == receipt(reference, branch) for ref, in refs)
             if duplicate and getattr(data, 'acknowledge_duplicate_receipt', None) is not True:
                 raise DraftConflict('This student already has this receipt number. Check KMS and acknowledge the duplicate before continuing.')
         coupon_accounting.payment_changed(db, student_id, payment, data, kind=kind, as_of=as_of)
