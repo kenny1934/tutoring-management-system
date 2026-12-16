@@ -697,11 +697,13 @@ def test_read_only_staff_can_inspect_but_cannot_change_participation(http, role)
     assert db.query(MakeupParticipationEvent).count() == 0
 
 
-def test_unrelated_tutor_and_forged_tutor_scope_cannot_read_student_facts(http):
+def test_cross_tutor_booking_check_keeps_participation_and_tutor_scope_restricted(http):
     client, _, actor = http
     actor.id, actor.role = 3, 'Tutor'
     assert client.get('/api/billing/students/101/participation').status_code == 404
-    assert client.get('/api/makeup/eligibility', params={'session_ids': 110}).status_code == 404
+    check = client.get('/api/makeup/eligibility', params={'session_ids': 110})
+    assert check.status_code == 200 and check.json()['eligibility']['110']['can_book']
+    assert client.get('/api/makeup/eligibility', params={'session_ids': 120}).status_code == 404
     assert client.get('/api/makeup/eligibility', params={'session_ids': 110, 'tutor_id': 2}).status_code == 403
     assert client.get('/api/billing/students/101/participation', params={'tutor_id': 2}).status_code == 403
 

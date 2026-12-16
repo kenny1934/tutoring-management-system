@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from auth.dependencies import get_current_user, get_effective_role, require_admin_write
+from constants import PENDING_MAKEUP_STATUSES
 from database import get_db
 from models import Enrollment, SessionLog, Tutor
 from makeup_schemas import (
@@ -36,10 +37,15 @@ def read_makeup_eligibility(
 ):
     scope = source_scope(request, user, tutor_id)
     ids = set(session_ids)
-    owners = db.query(SessionLog.id, SessionLog.student_id, SessionLog.tutor_id).filter(SessionLog.id.in_(ids)).all()
+    owners = db.query(
+        SessionLog.id, SessionLog.student_id, SessionLog.tutor_id, SessionLog.session_status,
+    ).filter(SessionLog.id.in_(ids)).all()
     if len(owners) != len(ids):
         raise HTTPException(status_code=404, detail='A requested session is unavailable.')
-    if scope is not None:
+    # The scheduling dialog refreshes one pending lesson at a time. Any tutor
+    # can arrange it, while batch queries still follow the billing scope.
+    pending_booking = len(ids) == 1 and owners[0].session_status in PENDING_MAKEUP_STATUSES
+    if scope is not None and not pending_booking:
         student_ids = {row.student_id for row in owners}
         allowed = {row[0] for row in db.query(Enrollment.student_id).filter(
             Enrollment.student_id.in_(student_ids), Enrollment.tutor_id == scope,

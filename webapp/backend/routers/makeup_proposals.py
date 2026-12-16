@@ -20,7 +20,6 @@ from models import (
     MakeupProposal, MakeupProposalSlot, SessionLog, Tutor, TutorMessage,
     ExamRevisionSlot, CalendarEvent, Enrollment, ExtensionRequest
 )
-from utils.makeup_access import verify_makeup_access
 from utils.makeup_validators import (
     assert_not_holiday,
     assert_summer_reschedule_deadline,
@@ -286,7 +285,6 @@ async def create_proposal(
             detail=f"Session must be in 'Pending Make-up' status, got '{original_session.session_status}'"
         )
 
-    verify_makeup_access(db, original_session, current_user)
     lock_billing_session(db, original_session.id)
     if data.proposal_type == "specific_slots":
         for proposed in data.slots:
