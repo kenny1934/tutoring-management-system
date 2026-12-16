@@ -35,7 +35,6 @@ from services.unlisted_lessons import fill_unlisted_lessons
 from routers.homework import load_homework_to_check
 from utils.response_builders import build_session_response as _build_session_response, build_linked_session_info as _build_linked_session_info, batch_find_root_original_session_dates, batch_load_summer_slots, borrowed_lesson_number
 from utils.rate_limiter import check_user_rate_limit
-from utils.makeup_access import verify_makeup_access
 from utils.makeup_validators import (
     find_root_original_session as _find_root_original_session,
     validate_makeup_constraints,
@@ -1213,7 +1212,6 @@ async def undo_session_status(
         )
 
     if session.previous_session_status == "Make-up Class" and session.session_date >= hk_now().date():
-        verify_makeup_access(db, session, current_user)
         correction = session.session_status in (*COMPLETED_STATUSES, "No Show", *PENDING_MAKEUP_STATUSES)
         assert_makeup_entitlement(db, session, session.session_date, existing_booking=correction)
 
@@ -1294,7 +1292,6 @@ async def redo_session_status(
     _check_redo(session, current_user.id, status, redo_token)
 
     if status == "Make-up Class" and session.session_date >= hk_now().date():
-        verify_makeup_access(db, session, current_user)
         assert_makeup_entitlement(db, session, session.session_date)
 
     # Store current status as previous (for undo again if needed)
@@ -1660,8 +1657,6 @@ async def schedule_makeup(
 
     if not original_session:
         raise HTTPException(status_code=404, detail=f"Session with ID {session_id} not found")
-
-    verify_makeup_access(db, original_session, current_user)
 
     # Validate status
     if "Pending Make-up" not in original_session.session_status:

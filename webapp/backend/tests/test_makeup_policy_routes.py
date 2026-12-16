@@ -10,8 +10,8 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
 from models import Enrollment, ExtensionRequest, SessionLog, Tutor
-from routers import sessions, extension_requests
-from schemas import SessionUpdate, ScheduleMakeupRequest, ExtensionRequestApprove
+from routers import sessions, extension_requests, makeup_proposals
+from schemas import MakeupProposalCreate, SessionUpdate, ScheduleMakeupRequest, ExtensionRequestApprove
 from tests.test_makeup_entitlement_verification import records, prepaid_starter, preview, commit_change, future_booking, course, NOW
 from utils.makeup_validators import validate_makeup_constraints
 
@@ -128,12 +128,31 @@ def test_early_booking_preserves_paid_source_and_replacement_links(records, repl
         assert db.get(SessionLog, 130).rescheduled_to_id == source_id
 
 
-def test_unrelated_tutor_cannot_direct_book_new_policy_student(records):
+@pytest.mark.parametrize('target', [2, 3])
+def test_cross_tutor_booking_for_self_or_colleague(records, target):
+    db, _ = records
+    result = asyncio.run(sessions.schedule_makeup(110, ScheduleMakeupRequest(
+        session_date=date(2027, 4, 10), time_slot='10:00 - 11:30', location='MSA', tutor_id=target),
+        db.get(Tutor, 3), db))
+    assert result.makeup_session.tutor_id == target
+    assert db.get(SessionLog, 110).rescheduled_to_id == result.makeup_session.id
+
+
+def test_cross_tutor_proposal(records, monkeypatch):
+    db, _ = records
+    monkeypatch.setattr(makeup_proposals, 'hk_now', lambda: datetime(2027, 3, 20, 12))
+    result = asyncio.run(makeup_proposals.create_proposal(MakeupProposalCreate(
+        original_session_id=110, proposal_type='needs_input', needs_input_tutor_id=2),
+        db.get(Tutor, 3), db))
+    assert result.original_session_id == 110
+
+
+def test_cross_tutor_booking_still_checks_academic_year(records):
     db, _ = records
     with pytest.raises(HTTPException) as caught:
         asyncio.run(sessions.schedule_makeup(110, ScheduleMakeupRequest(
-            session_date=date(2027, 4, 10), time_slot='10:00 - 11:30', location='MSA', tutor_id=3), db.get(Tutor, 3), db))
-    assert caught.value.status_code == 403
+            session_date=date(2027, 7, 1), time_slot='10:00 - 11:30', location='MSA', tutor_id=3), db.get(Tutor, 3), db))
+    assert caught.value.detail['error'] == 'MAKEUP_YEAR_ENDED'
     assert db.get(SessionLog, 110).rescheduled_to_id is None
 
 
