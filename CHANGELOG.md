@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.4.37](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.36...v2.4.37) (2026-12-16)
+
+### Bug Fixes
+
+* **Make-up lessons**: Tutors can once again check availability, book a make-up or propose a time for another tutor’s student.
+
 ## [2.4.36](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.35...v2.4.36) (2026-12-16)
 
 ### Bug Fixes
