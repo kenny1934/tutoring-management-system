@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.38](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.37...v2.4.38) (2026-12-17)
+
+### Features
+
+* **Autopay preparation**: You can record payments already received by transfer or cash and choose whether to include earlier unpaid fees in the next bank file.
+* **Bank results**: You can compare bank results with payment notes and enrolment changes, verify matching date groups together and track retries.
+
 ## [2.4.37](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.36...v2.4.37) (2026-12-16)
 
 ### Bug Fixes
