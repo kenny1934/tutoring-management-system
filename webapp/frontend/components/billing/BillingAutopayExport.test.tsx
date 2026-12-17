@@ -41,7 +41,7 @@ describe('reviewed bank file', () => {
     fireEvent.change(within(dialog).getByLabelText('Home branch'), { target: { value: 'MSB' } }); await ready();
     expect(mocks.preview).toHaveBeenCalledWith({ collection_month: '2026-11', branch: 'MSB' }, expect.any(AbortSignal));
     expect(within(dialog).getByText('MSB02100')).toBeInTheDocument();
-    expect(within(dialog).getByText('Includes every payment ready to collect for this home branch, regardless of the student filters.')).toBeInTheDocument();
+    expect(within(dialog).getByText('All Ready payments at this branch are selected by default.')).toBeInTheDocument();
     mocks.export.mockResolvedValueOnce(file(preview('MSB')));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Download Excel' }));
     await screen.findByRole('region', { name: 'Downloaded bank file' });

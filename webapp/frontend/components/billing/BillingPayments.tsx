@@ -61,7 +61,7 @@ export function BillingPayments({ action, onActionClose, presentation = 'default
       const overdue = billingPaymentStatus(item) === 'Overdue';
       return <button key={item.id} type="button" onClick={event => { trigger.current = event.currentTarget; setSelection({ scope, id: item.id }); }} className="space-y-2 rounded-md border border-line bg-paper p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-medium">{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.last_lesson_date)}</span><PaymentMethodBadge method={period.collection.method} /></div>
-        <p className="text-sm">{plural(period.lesson_count, 'session')} · ${period.total_fee?.toLocaleString('en-US')}</p>
+        <p className="text-sm">{plural(period.lesson_count, 'session')} <strong className="ml-2">${period.total_fee?.toLocaleString('en-US')}</strong></p>
         <div className="flex flex-wrap gap-1.5"><Badge tone={item.status === 'Cancelled' ? 'neutral' : item.status === 'Paid' ? 'success' : overdue ? 'danger' : 'warning'}>{billingPaymentStatus(item)}</Badge>{item.sent_at && <Badge tone="info">Message sent</Badge>}{item.review_issues.length > 0 && <Badge tone="warning">Check enrollment</Badge>}</div>
       </button>;
     })}</div>
@@ -256,14 +256,14 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>{task?.received_amount != null ? formatMOP(task.received_amount, 0) : 'Amount to check'}</strong><span className="text-ink-subtle">Received {formatShortDate(task?.payment_date ?? detail.payment_date)}</span><Badge tone="success">Paid</Badge></div>
       </section>
       {!!detail.review_issues.length && <div role="alert" className="text-sm text-amber-800 dark:text-amber-300">{detail.review_issues.join(' ')}</div>}
-      {saved ? <div className="space-y-1 rounded border border-emerald-300 bg-emerald-50 p-3 dark:border-emerald-800 dark:bg-emerald-950/30"><p ref={resultNotice} tabIndex={-1} role="status" className="text-sm font-medium outline-none">KMS receipt reference saved.</p><p className="break-words text-sm">{student.student_name} · {detail.receipt_reference}</p></div> : auth.isAdmin && canWrite ? <form id={receiptFormId} aria-label="Record KMS receipt" className="space-y-3" onSubmit={event => { event.preventDefault(); void run('receipt'); }}>
+      {saved ? <div className="space-y-1 rounded border border-emerald-300 bg-emerald-50 p-3 dark:border-emerald-800 dark:bg-emerald-950/30"><p ref={resultNotice} tabIndex={-1} role="status" className="text-sm font-medium outline-none">KMS receipt reference saved.</p><p className="break-words text-sm">{student.student_name} <span className="ml-2 font-mono">{detail.receipt_reference}</span></p></div> : auth.isAdmin && canWrite ? <form id={receiptFormId} aria-label="Record KMS receipt" className="space-y-3" onSubmit={event => { event.preventDefault(); void run('receipt'); }}>
         <Field label="Issued KMS receipt reference" id="issued-kms-receipt"><Input ref={receiptInput} id="issued-kms-receipt" required value={receipt} maxLength={100} disabled={busy} onChange={event => changeReceipt(event.target.value)} /></Field>
         {couponReceipt && <ReceiptCouponCheck selected={couponSelected} onSelect={setCouponSelected} usedOn={couponUsedOn} onDate={setCouponUsedOn} busy={busy} />}
         {duplicateReceipt && <DuplicateReceiptCheck checked={duplicateAcknowledged} onChange={setDuplicateAcknowledged} busy={busy} />}
       </form> : <p className="text-sm text-ink-subtle">KMS receipt not recorded.</p>}
       {notice?.error && <p ref={resultNotice} tabIndex={-1} role="alert" className="text-sm text-red-700 dark:text-red-300">{notice.text}</p>}
       {unverified && <Button size="sm" disabled={busy} onClick={() => { void run('refresh'); }}>Refresh payment</Button>}
-      <details className="rounded border border-line p-3"><summary className="cursor-pointer text-sm font-medium">Enrollment details</summary><div className="mt-3 space-y-4"><BillingDraftSummaryContent review={detail.review} /><section aria-label="Linked enrollments" className="space-y-2">{detail.lines.map(line => <Link key={line.enrollment_id} href={`/enrollments/${line.enrollment_id}`} className="flex flex-wrap justify-between gap-2 rounded border border-line p-3 text-xs"><span>Enrollment #{line.enrollment_id} · {line.tutor_name}</span><span>{plural(line.lesson_count, 'session')}</span></Link>)}</section></div></details>
+      <details className="rounded border border-line p-3"><summary className="cursor-pointer text-sm font-medium">Enrollment details</summary><div className="mt-3 space-y-4"><BillingDraftSummaryContent review={detail.review} /><section aria-label="Linked enrollments" className="space-y-2">{detail.lines.map(line => <Link key={line.enrollment_id} href={`/enrollments/${line.enrollment_id}`} className="flex flex-wrap justify-between gap-2 rounded border border-line p-3 text-xs"><span>Enrollment #{line.enrollment_id} {line.tutor_name}</span><span>{plural(line.lesson_count, 'session')}</span></Link>)}</section></div></details>
       {receiptFooter ? createPortal(controls, receiptFooter) : controls}
     </div>;
   }
@@ -348,7 +348,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       {action !== 'message' && <div className="space-y-2 text-sm">
         <BillingPaymentStatus detail={detail} />
         <p className="text-ink-subtle">{detail.lines.length > 1 ? `This action applies to all ${detail.lines.length} enrollments in this payment.` : `Enrollment #${detail.lines[0]?.enrollment_id}`}</p>
-        {detail.lines.length > 1 && <ul className="space-y-1 text-xs text-ink-subtle">{detail.lines.map(line => <li key={line.enrollment_id}>#{line.enrollment_id} · {line.tutor_name} · {plural(line.lesson_count, 'session')}</li>)}</ul>}
+        {detail.lines.length > 1 && <ul className="space-y-1 text-xs text-ink-subtle">{detail.lines.map(line => <li key={line.enrollment_id}>#{line.enrollment_id} {line.tutor_name} ({plural(line.lesson_count, 'session')})</li>)}</ul>}
       </div>}
       {!!detail.review_issues.length && <p role="alert" className="text-sm text-amber-800 dark:text-amber-300">{detail.review_issues.join(' ')}</p>}
       {action !== 'message' && !canEdit && <p role="status" className="text-sm text-ink-subtle">Payment changes are unavailable. Refresh the payment or check your access.</p>}
@@ -359,7 +359,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       {action === 'cancel' && canEdit && <>{cancellationForm}<Button disabled={busy} onClick={onActionClose}>Keep enrollment</Button></>}
       {action === 'undo' && canEdit && (undoOpen && detail.undo_payment_issue === null
         ? <>
-            <p className="text-sm text-ink-subtle">{formatShortDate(detail.payment_date)} · {detail.received_method === 'cash' ? 'Cash' : 'Bank transfer'}</p>
+            <p className="text-sm text-ink-subtle">{formatShortDate(detail.payment_date)} ({detail.received_method === 'cash' ? 'Cash' : 'Bank transfer'})</p>
             {undoForm}
           </>
         : <p role="alert" className="text-sm">{detail.undo_payment_issue || 'This payment changed. Close and reopen it to review the latest details.'}</p>)}
@@ -432,13 +432,13 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       </section> : detail.lines.map(line => <div key={line.enrollment_id} className="space-y-2">{detail.lines.length > 1 && <h4 className="text-sm font-medium">Enrollment #{line.enrollment_id}</h4>}<BillingEnrollmentSessions enrollmentId={line.enrollment_id} studentId={detail.student_id} /></div>)}
     </section>
     <BillingChecks issues={renewalNotes} presentation="renewal" />
-    <details className="border-t border-line pt-3"><summary className="cursor-pointer text-sm">Payment history</summary><ol className="mt-3 space-y-2 text-xs">{detail.history.map((event, index) => <li key={index}>{({ schedule_adjusted: 'Enrollment schedule updated', supplement_paid: 'Additional tuition received', charges: 'Charges updated', confirmed: 'Enrollment created', sent: 'Message marked sent', paid: 'Payment recorded', payment_undone: 'Payment undone', receipt: 'KMS receipt recorded', kms_receipt: 'KMS receipt linked automatically', cancelled: 'Enrollment cancelled', cancel: 'Enrollment cancelled' } as Record<string, string>)[event.kind] ?? event.kind} · {event.actor_name} · {formatShortDate(event.created_at)}
+    <details className="border-t border-line pt-3"><summary className="cursor-pointer text-sm">Payment history</summary><ol className="mt-3 space-y-2 text-xs">{detail.history.map((event, index) => <li key={index}>{({ schedule_adjusted: 'Enrollment schedule updated', supplement_paid: 'Additional tuition received', charges: 'Charges updated', confirmed: 'Enrollment created', sent: 'Message marked sent', paid: 'Payment recorded', payment_undone: 'Payment undone', receipt: 'KMS receipt recorded', kms_receipt: 'KMS receipt linked automatically', cancelled: 'Enrollment cancelled', cancel: 'Enrollment cancelled' } as Record<string, string>)[event.kind] ?? event.kind} by {event.actor_name} on {formatShortDate(event.created_at)}
         {event.kind === 'paid' && event.total != null && <p className="mt-1">
-          {formatMOP(event.total, 0)} · {event.received_method === 'bank_transfer' ? 'Bank transfer' : event.received_method === 'autopay' ? 'Autopay' : 'Cash'}
-          {event.payment_date && ` · ${formatShortDate(event.payment_date)}`}
+          {formatMOP(event.total, 0)} via {event.received_method === 'bank_transfer' ? 'Bank transfer' : event.received_method === 'autopay' ? 'Autopay' : 'Cash'}
+          {event.payment_date && ` on ${formatShortDate(event.payment_date)}`}
         </p>}
         {event.reason && <p className="mt-1 whitespace-pre-wrap break-words">{event.reason}
-          {event.previous_total != null && event.total != null && ` · ${formatMOP(event.previous_total, 0)} → ${formatMOP(event.total, 0)}`}
+          {event.previous_total != null && event.total != null && ` (${formatMOP(event.previous_total, 0)} → ${formatMOP(event.total, 0)})`}
         </p>}
       </li>)}</ol></details>
     {notice && <p ref={resultNotice} tabIndex={-1} role={notice.error ? 'alert' : 'status'} className="text-sm">{notice.text}</p>}
@@ -484,7 +484,7 @@ function PaymentSummary({ detail, onOpenEnrollment, flat = false }: { flat?: boo
             {index === 0 && <Badge tone={status === 'Cancelled' ? 'neutral' : status === 'Paid' ? 'success' : status === 'Overdue' ? 'danger' : 'warning'}>{status}</Badge>}
           </div>
           <p className="flex items-center gap-2 text-sm"><UserRound className="h-3.5 w-3.5 shrink-0 text-ink-subtle" aria-hidden="true" />{line.tutor_name}{multiple && <span className="ml-auto text-xs text-ink-subtle">{plural(line.lesson_count, 'session')}</span>}</p>
-          {slot && <p className="flex items-center gap-2 text-xs text-ink-subtle"><Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span>{[slot.weekday, slot.time_slot, slot.location].filter(Boolean).join(' · ')}</span></p>}
+          {slot && <p className="flex items-center gap-2 text-xs text-ink-subtle"><Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span>{[slot.weekday, slot.time_slot, slot.location].filter(Boolean).join(', ')}</span></p>}
         </div>;
       })}
     </section>

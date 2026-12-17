@@ -2,7 +2,7 @@
 from datetime import date, datetime
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from .bank_export_schemas import BankExportIssue, BankExportPreview, BankExportPreviewRequest
+from .bank_export_schemas import Allocation, BankExportIssue, BankExportPreview, BankExportPreviewRequest
 from .schemas import BillingStudent
 
 RunStatus = Literal['prepared', 'submitted', 'processed', 'needs_attention', 'discarded']
@@ -46,6 +46,7 @@ class ResultConfirm(BaseModel):
 
 
 class ResultRow(BaseModel):
+    allocations: list[Allocation] = Field(default_factory=list, exclude_if=lambda v: not v)
     contract_no: str
     amount: str
     raw_status: str
@@ -105,12 +106,60 @@ class RunSummary(BaseModel):
 
 
 class RunHistory(BaseModel):
+    payment_ids: list[str] = Field(default_factory=list)
+    note: str | None = None
     kind: str
     actor_name: str
     created_at: datetime
 
 
+class FollowUp(RunAction):
+    action: Literal['verify', 'prepare_retry', 'submit_retry', 'discard_retry', 'close']
+    payment_ids: list[str] = Field(default_factory=list, max_length=2000)
+    reason: str = Field(default='', max_length=1000)
+    expected_summary: str
+
+
+class ScheduleDifference(BaseModel):
+    makeup: bool = False
+    enrollment_id: int
+    lesson_date: date | None = None
+    field: str
+    before: str
+    current: str
+
+
+class ReconciliationRow(BaseModel):
+    enrollment_ids: list[int] = Field(default_factory=list)
+    schedule_changes: list[ScheduleDifference] | None = None
+    payment_id: str
+    status: str
+    payment_status: str
+    group: Literal['check', 'dates', 'cancelled', 'unpaid', 'ready', 'recorded', 'retry'] = 'check'
+    changed: bool = False
+    verified: bool = False
+    payment_date: date | None = None
+    method: str | None = None
+    retryable: bool = False
+    debit_dates: list[date] = Field(default_factory=list)
+    payment_notes: dict[str, str] = Field(default_factory=dict)
+    receipts: list[str] = Field(default_factory=list)
+    needs_verification: bool = False
+
+
+class Reconciliation(BaseModel):
+    rows: list[ReconciliationRow]
+    summary_hash: str
+    can_close: bool
+    closed: bool
+    retry_file: BankExportPreview | None = None
+    retry_submitted: bool = False
+    note: str | None = None
+
+
 class RunDetail(RunSummary):
+    reports: list[ResultReview] = Field(default_factory=list)
+    reconciliation: Reconciliation | None = None
     export_preview: BankExportPreview
     issues: list[BankExportIssue]
     can_submit: bool

@@ -135,7 +135,7 @@ def test_claims_block_another_file_and_discard_retry_cannot_release_a_new_owners
     replay = client.post(f"/api/billing/autopay/runs/{old['id']}/discard", json=discarded_payload)
     assert replay.status_code == 200 and replay.json()['status'] == 'discarded'
     assert db.get(BankRunClaim, value['id']).run_id == new['id']
-    assert client.get(f"/api/billing/autopay/runs/{old['id']}/file").status_code == 200
+    assert client.get(f"/api/billing/autopay/runs/{old['id']}/file").status_code == 409
 
 
 def test_submitted_run_cannot_be_discarded_or_release_its_claim(run_env):
@@ -413,3 +413,58 @@ def test_changed_evidence_under_the_same_bank_identity_cannot_overwrite_the_firs
     result, _ = confirmation(client, run, other, key='attempt-conflicting-bank-result')
     assert result.status_code == 409 and db.get(BillingPayment, value['id']).status == 'Pending Payment'
     assert db.query(BankResultIdentity).one().import_id == first['id']
+
+
+@pytest.mark.parametrize('earlier_method', ['autopay', 'manual'])
+def test_combined_deduction_requires_notice_and_records_each_payment(run_env, earlier_method, monkeypatch):
+    client, db, _, clock = run_env
+    earlier = payment(client)
+    add_source(db, student_id=101, source_id=31, location='MSA', first=date(2026, 11, 21), school_id='10')
+    later = payment(client, source_id=31, key='combined-later')
+    if earlier_method == 'manual':
+        original = db.get(BillingPayment, earlier['id'])
+        snapshot = deepcopy(original.snapshot)
+        period = snapshot['review']['period']
+        period['collection'] = {'method': 'manual', 'due_before_lesson': period['first_lesson_date']}
+        snapshot['review']['scenario']['payment_method'] = 'manual'
+        original.snapshot = snapshot
+        db.commit()
+    scope = dict(collection_month='2026-12', branch='MSA', combine_ids=[later['id']])
+    previewed = client.post('/api/billing/autopay/export-preview', json=scope).json()
+    assert previewed['can_download'], previewed
+    assert len(previewed['rows']) == 1
+    row = previewed['rows'][0]
+    assert [a['payment_id'] for a in row['allocations']] == [earlier['id'], later['id']]
+    assert Decimal(row['amount']) == sum(Decimal(a['amount']) for a in row['allocations'])
+    data = dict(**scope, expected_content_hash=previewed['content_hash'], idempotency_key='combined')
+    assert client.post('/api/billing/autopay/runs', json=data).status_code == 409
+    result = client.post('/api/billing/autopay/runs', json={**data, 'family_informed': True})
+    assert result.status_code == 200, result.text
+    saved = result.json()
+    assert db.query(BankRunClaim).count() == 2
+    run, _ = uploaded(client, saved)
+    clock[0] = date(2026, 12, 23)
+    review = import_result(client, run, source(run, date='2026/12/21'))
+    assert review['can_confirm'] and review['ready_count'] == 1
+    from billing import workflow
+    from billing.drafts import DraftConflict
+    original_mutation = workflow.mutate_payment
+
+    def reject_second(db, student_id, payment_id, *args, **kwargs):
+        if payment_id == later['id']:
+            raise DraftConflict('Simulated stale second payment.')
+        return original_mutation(db, student_id, payment_id, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(workflow, 'mutate_payment', reject_second)
+        failed, _ = confirmation(client, run, review, key='atomic-combination')
+        assert failed.status_code == 409
+        assert all(db.get(BillingPayment, part['payment_id']).status == 'Pending Payment'
+                   for part in row['allocations'])
+    response = client.post(f"/api/billing/autopay/runs/{run['id']}/results/{review['id']}/confirm",
+        json={'expected_review_hash': review['review_hash'], 'idempotency_key': 'confirm-combined'})
+    assert response.status_code == 200, response.text
+    assert response.json()['recorded_count'] == 1
+    for part in row['allocations']:
+        paid = db.get(BillingPayment, part['payment_id'])
+        assert paid.status == 'Paid' and paid.received_amount == Decimal(part['amount'])

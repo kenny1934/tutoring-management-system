@@ -22,7 +22,18 @@ export function checkBankExportPreview(preview: BillingAutopayExportPreview, sco
       || !row.payment_id || payments.has(row.payment_id) || contracts.has(row.contract_no)
       || !Number.isInteger(row.payment_version) || row.payment_version < 1
       || !row.amount || !MONEY.test(row.amount) || cents(row.amount) <= BigInt(0)) throw new Error('Could not verify every bank entry. Refresh the preview.');
-    payments.add(row.payment_id); contracts.add(row.contract_no); total += cents(row.amount);
+    if (row.allocations?.length) {
+      let subtotal = BigInt(0);
+      for (const part of row.allocations) {
+        if (!part.payment_id || payments.has(part.payment_id) || !MONEY.test(part.amount) || cents(part.amount) <= BigInt(0))
+          throw new Error('Review the combined payments again.');
+        payments.add(part.payment_id);
+        subtotal += cents(part.amount);
+      }
+      if (!row.allocations.some(part => part.payment_id === row.payment_id) || subtotal !== cents(row.amount))
+        throw new Error('The combined amount changed. Refresh the preview.');
+    } else payments.add(row.payment_id);
+    contracts.add(row.contract_no); total += cents(row.amount);
   }
   if (preview.issues.length || !preview.payment_count || preview.rows.length !== preview.payment_count || !preview.total_amount
     || cents(preview.total_amount) !== total || !HASH.test(preview.content_hash) || !safeFilename(preview.filename)) throw new Error('Could not verify the bank total. Refresh the preview.');

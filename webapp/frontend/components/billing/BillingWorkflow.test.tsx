@@ -547,7 +547,7 @@ describe('correcting a manual payment', () => {
     expect(changed).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: 'Record payment' })).toBeVisible();
     expect(screen.getByText('Wrong student')).toBeInTheDocument();
-    expect(screen.getByText(/Payment undone · Admin/)).toBeInTheDocument();
+    expect(screen.getByText(/Payment undone by Admin/)).toBeInTheDocument();
   });
 
   it('explains a blocked payment without offering the action', async () => {

@@ -136,8 +136,7 @@ describe('autopay collection review', () => {
     expect(within(panel).getByRole('button', { name: /Check bank results/ })).toBeVisible();
     fireEvent.click(within(panel).getByRole('button', { name: /Mark as uploaded for MSA.*Nov 2026/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Bank file & results' });
-    await waitFor(() => expect(within(dialog).getByText('November 2026')).toBeVisible());
-    expect(within(dialog).getByLabelText('Home branch')).toHaveValue('MSA');
+    await waitFor(() => expect(within(dialog).getByRole('heading', {name:'MSA November 2026'})).toBeVisible());
     await waitFor(() => expect(mocks.bankRun).toHaveBeenCalledWith('november', expect.any(AbortSignal)));
   });
 
@@ -148,7 +147,7 @@ describe('autopay collection review', () => {
     expect(within(card).getByRole('button', { name: 'Bank file & results for Synthetic Student' })).toHaveTextContent('Bank file & results');
     expect(within(card).queryByText('Open run')).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Bank file & results for Synthetic Student' })); const dialog = await screen.findByRole('dialog', { name: 'Bank file & results' });
-    await within(dialog).findByText('Synthetic selected run.'); expect(within(dialog).getByLabelText('Home branch')).toHaveValue('MSA'); expect(within(dialog).getByText('November 2026')).toBeInTheDocument();
+    await within(dialog).findByText('Synthetic selected run.'); await waitFor(() => expect(within(dialog).getByRole('heading', {name:'MSA November 2026'})).toBeVisible());
     expect(mocks.bankRuns).toHaveBeenCalledWith({ collection_month: '2026-11', branch: 'MSA' }, expect.any(AbortSignal)); expect(mocks.bankRun).toHaveBeenCalledWith('earlier-run', expect.any(AbortSignal)); expect(mocks.autopay.mock.calls[0][0].location).toBe('MSB');
   });
 
@@ -185,7 +184,7 @@ describe('autopay collection review', () => {
     const card = await screen.findByRole('article', { name: 'Synthetic Student autopay' });
     const summary = screen.getByRole('region', { name: 'Collection summary' });
     expect(within(summary).getByText('MOP 6,000')).toBeInTheDocument();
-    expect(within(summary).getByText('Ready to collect · 2 payments')).toBeInTheDocument();
+    expect(within(summary).getByText('Ready to collect (2 payments)')).toBeInTheDocument();
     expect(within(summary).getByText('Nov 20, 2026 to Nov 22, 2026')).toBeInTheDocument();
     expect(within(card).getByText('Dec 19, 2026 to Jan 31, 2027')).toBeInTheDocument();
     expect(within(card).getByText('6 sessions')).toBeInTheDocument();
@@ -212,7 +211,7 @@ describe('autopay collection review', () => {
     const card = await screen.findByRole('article');
     expect(within(card).getByText('Draft amount')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Collection summary' })).getByText('MOP 0')).toBeInTheDocument();
-    expect(screen.queryByText('Ready to collect · 1 payment')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ready to collect (1 payment)')).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Details for Synthetic Student' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Review draft' })).toBeVisible());
     expect(screen.queryByRole('link', { name: 'Review draft' })).not.toBeInTheDocument();
