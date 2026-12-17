@@ -67,7 +67,7 @@ describe('focused receipt entry in the outstanding queue', () => {
     const duplicate = await within(dialog).findByRole('checkbox', { name: 'I checked KMS. This receipt number is correct for this payment.' });
     expect(submit).toBeDisabled(); fireEvent.click(duplicate); fireEvent.click(submit);
     await within(dialog).findByText('KMS receipt reference saved.');
-    expect(within(dialog).getByText('Synthetic Student · KMS-ONE')).toBeInTheDocument();
+    expect(within(dialog).getByText('KMS-ONE').parentElement).toHaveTextContent(/^Synthetic Student KMS-ONE$/);
     const next = within(dialog).getByRole('button', { name: 'Next receipt' }); await waitFor(() => expect(next).toBeEnabled());
     expect(mocks.payment).not.toHaveBeenCalledWith('payment-two', expect.anything());
     expect(mocks.recordReceipt).toHaveBeenCalledWith('payment-one', expect.objectContaining({ receipt_reference: 'KMS-ONE', coupon_selected: true, coupon_used_on: '2026-10-21', expected_version: 2 }), expect.any(AbortSignal));
@@ -77,7 +77,7 @@ describe('focused receipt entry in the outstanding queue', () => {
     expect(within(dialog).getByRole('checkbox', { name: 'The coupon was selected on this receipt in KMS.' })).not.toBeChecked();
     expect(within(dialog).queryByLabelText('Coupon used on (optional)')).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('checkbox', { name: 'I checked KMS. This receipt number is correct for this payment.' })).not.toBeInTheDocument();
-    expect(within(dialog).queryByText('Synthetic Student · KMS-ONE')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('KMS-ONE')).not.toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Record KMS receipt' })).toBeDisabled();
   });
 
@@ -86,7 +86,7 @@ describe('focused receipt entry in the outstanding queue', () => {
     fillReceipt(dialog); mocks.receipts.mockRejectedValue(new Error('List refresh failed.'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Record KMS receipt' }));
     await screen.findByText('Could not load KMS receipts.');
-    expect(await within(dialog).findByText('Synthetic Student · KMS-ONE')).toBeInTheDocument();
+    expect((await within(dialog).findByText('KMS-ONE')).parentElement).toHaveTextContent(/^Synthetic Student KMS-ONE$/);
     expect(within(dialog).getByRole('button', { name: 'Next receipt' })).toBeDisabled();
     expect(mocks.payment).not.toHaveBeenCalledWith('payment-two', expect.anything());
     mocks.receipts.mockImplementation(async () => response(remaining)); fireEvent.click(screen.getByRole('button', { name: 'Retry receipts' }));
