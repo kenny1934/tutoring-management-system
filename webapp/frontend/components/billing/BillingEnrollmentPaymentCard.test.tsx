@@ -96,7 +96,7 @@ it('states the enrollment share and combined scope before a bulk collection', as
   const record = screen.getByRole('button', { name: 'Record payment' }); await waitFor(() => expect(record).toBeEnabled()); fireEvent.click(record);
   const dialog = await screen.findByRole('dialog');
   await waitFor(() => expect(within(dialog).getByText('This action applies to all 2 enrollments in this payment.')).toBeVisible());
-  expect(within(dialog).getByText(/#20 · Tutor A/)).toBeVisible(); expect(within(dialog).getByText(/#21 · Tutor B/)).toBeVisible();
+  expect(within(dialog).getByText(/#20 Tutor A/)).toBeVisible(); expect(within(dialog).getByText(/#21 Tutor B/)).toBeVisible();
 });
 it('does not offer a pointless editor for a renewal with no editable charges', async () => {
   current = basePayment(); current.lines = [current.lines[0]]; current.review.period.deductions = [];
@@ -333,8 +333,8 @@ it('confirms all linked enrolments and refreshes the card after undo', async () 
   show();
   const { dialog } = await openUndoMenu();
   expect(within(dialog).getByText(/2 enrolments to Pending Payment/)).toBeVisible();
-  expect(within(dialog).getByText(/#20 · Tutor A/)).toBeVisible();
-  expect(within(dialog).getByText(/#21 · Tutor B/)).toBeVisible();
+  expect(within(dialog).getByText(/#20 Tutor A/)).toBeVisible();
+  expect(within(dialog).getByText(/#21 Tutor B/)).toBeVisible();
   fireEvent.change(within(dialog).getByLabelText('Reason for undoing payment'), { target: { value: 'Wrong payment' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm undo' }));
   await screen.findByText(/Payment returned to Pending Payment/);

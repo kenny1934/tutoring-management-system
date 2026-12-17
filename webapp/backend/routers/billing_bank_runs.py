@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session, defer
 from auth.dependencies import require_admin_write
 from database import get_db
 from models import Tutor
-from billing import bank_runs
+from billing import bank_runs, workflow
+from billing.schemas import BillingManualPaidRequest
+from billing.bank_run_schemas import FollowUp
 from billing.bank_results import BankReportError, parse_bank_report
 from billing.bank_run_models import BankRun
 from billing.bank_run_schemas import (ResultConfirm, ResultReview, RunAction, RunCreate, RunDetail,
@@ -95,6 +97,8 @@ def read_run(run_id: UUID, _user: Tutor = Depends(require_admin_write), db: Sess
 def read_run_file(run_id: UUID, _user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
     require_storage()
     run = translated(lambda: bank_runs.find_run(db, run_id))
+    if run.status == 'discarded':
+        raise HTTPException(status_code=409, detail='This file was discarded.')
     if bank_runs._file_issues(run):
         raise HTTPException(status_code=409, detail='The saved bank file needs review.')
     preview = bank_runs._preview(run)
@@ -148,3 +152,38 @@ def confirm_results(run_id: UUID, import_id: UUID, data: ResultConfirm,
     require_writes()
     return persist(db, user, lambda actor: bank_runs.confirm_results(db, str(run_id), str(import_id), data,
                                                     actor, as_of=today(), policy=POLICY))
+
+
+@router.post('/billing/autopay/manual/{student_id}/{payment_id}')
+def record_transfer(student_id: int, payment_id: UUID, data: BillingManualPaidRequest,
+                    user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
+    require_writes()
+    return persist(db, user, lambda actor: workflow.mutate_payment(db, student_id, str(payment_id),
+        data, actor, kind='paid', as_of=today(), policy=POLICY, guard_collection=True, bank_override=True))
+
+
+@router.post('/billing/autopay/runs/{run_id}/follow-up', response_model=RunDetail)
+def follow_up(run_id: UUID, data: FollowUp, user: Tutor = Depends(require_admin_write),
+              db: Session = Depends(get_db)):
+    require_writes()
+    return persist(db, user, lambda actor: bank_runs.follow_up(db, str(run_id), data, actor,
+        as_of=today(), holidays=holiday_dates(db), policy=POLICY))
+
+
+@router.get('/billing/autopay/runs/{run_id}/retry-file')
+def retry_file(run_id: UUID, version: int, _user: Tutor = Depends(require_admin_write),
+               db: Session = Depends(get_db)):
+    require_writes()
+    current = read_run(run_id, _user, db)
+    summary = current.reconciliation
+    if (current.issues or current.version != version or not summary or summary.retry_submitted
+            or not summary.retry_file):
+        raise HTTPException(status_code=409, detail='Refresh the prepared retry.')
+    preview = summary.retry_file
+    translated(lambda: bank_runs.validate_retry(db, current, preview, as_of=today(),
+                                                holidays=holiday_dates(db), policy=POLICY))
+    return Response(content=bank_runs.workbook_bytes(preview),
+        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers={'Content-Disposition': f'attachment; filename="{preview.filename}"', 'Cache-Control': 'no-store',
+                 'X-CSM-Export-Total': preview.total_amount, 'X-CSM-Export-Count': str(preview.payment_count),
+                 'X-CSM-Export-Hash': preview.content_hash})

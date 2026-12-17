@@ -12,6 +12,9 @@ class BankExportPreviewRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     collection_month: str = Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
     branch: BankBranch
+    exclude_ids: list[str] = Field(default_factory=list, max_length=2000)
+    combine_ids: list[str] = Field(default_factory=list, max_length=2000)
+    family_informed: bool = False
 
 
 class BankExportRequest(BankExportPreviewRequest):
@@ -24,7 +27,31 @@ class BankExportIssue(BaseModel):
     student_id: int | None = None
 
 
+class Allocation(BaseModel):
+    payment_id: str
+    payment_version: int
+    amount: str
+    method: Literal['manual', 'autopay']
+    coverage_from: str
+    coverage_through: str
+
+
+class CollectionChoice(BaseModel):
+    student: BillingStudent
+    current: Allocation
+    earlier: list[Allocation]
+    requires_combination: bool
+
+
 class BankExportRow(BaseModel):
+    allocations: list[Allocation] = Field(default_factory=list, exclude_if=lambda v: not v)
+
+    def parts(self):
+        if not self.allocations:
+            return [self]
+        return [self.model_copy(update={'payment_id': a.payment_id, 'payment_version': a.payment_version,
+                                        'amount': a.amount, 'allocations': []}) for a in self.allocations]
+
     payment_id: str
     payment_version: int
     student: BillingStudent
@@ -37,6 +64,7 @@ class BankExportPreview(BaseModel):
     collection_month: str
     branch: BankBranch
     payment_count: int
+    choices: list[CollectionChoice] = Field(default_factory=list, exclude_if=lambda v: not v)
     excluded_claimed_count: int = 0
     total_amount: str | None
     content_hash: str

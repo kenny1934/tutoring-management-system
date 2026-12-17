@@ -335,7 +335,7 @@ def _full_target_paid(context, paid_lessons, start, end, holidays):
         return False
 
 
-def build_autopay_run(db, *, as_of, month, holidays, tutor_id=None, location=None, policy=BillingPolicy()):
+def build_autopay_run(db, *, as_of, month, holidays, tutor_id=None, location=None, policy=BillingPolicy(), include_arrears=False):
     """Read batched evidence. No locks, flushes, record changes or bank actions."""
     confirmed_available = workflow_storage_enabled()
     preparation_available = storage_enabled() or confirmed_available
@@ -382,7 +382,10 @@ def build_autopay_run(db, *, as_of, month, holidays, tutor_id=None, location=Non
                 if (payment.status == 'Pending Payment' and review and review.period.collection.method == 'autopay'
                         and window and window < month):
                     earlier_debt.add(sid)
-                if valid and not due and not (covers and window and (window < month or payment.status == 'Paid'
+                arrears = (include_arrears and payment.status == 'Pending Payment' and review
+                           and (window and window < month or review.period.collection.method == 'manual'
+                                and review.period.coverage_through < target_start))
+                if valid and not due and not arrears and not (covers and window and (window < month or payment.status == 'Paid'
                         or review.period.collection.method == 'manual')):
                     continue
             except BAD_EVIDENCE:
@@ -444,7 +447,7 @@ def build_autopay_run(db, *, as_of, month, holidays, tutor_id=None, location=Non
                 # Confirmation approves this renewal. Notice and debit dates
                 # guide staff, but late administration must not prevent collection.
                 if sid in earlier_debt and due:
-                    row.reasons.append(reason('OUTSTANDING_PAYMENT', 'An earlier Autopay payment is still unpaid. Review it before collecting this renewal.'))
+                    row.reasons.append(reason('OUTSTANDING_PAYMENT', 'An earlier Autopay payment is unpaid. Check the bank file for a combined debit or collect the earlier month separately.'))
                 if due_counts[sid] > 1:
                     row.reasons.append(reason('MULTIPLE_DUE_PAYMENTS', 'This student has multiple unpaid payments for this month. Review them before collecting.'))
                 if not row.reasons:

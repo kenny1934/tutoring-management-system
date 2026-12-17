@@ -59,7 +59,7 @@ def preview_bank_export(
     data: BankExportPreviewRequest,
     _user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db),
 ):
-    return preview_export(db, as_of=today(), month=export_month(data), branch=data.branch,
+    return preview_export(db, as_of=today(), month=export_month(data), branch=data.branch, selection=data,
                           holidays=holiday_dates(db) if workflow_storage_enabled() else set(), policy=POLICY)
 
 
@@ -70,6 +70,8 @@ def download_bank_export(
 ):
     month = export_month(data)
     from billing.bank_runs import storage_enabled as run_storage_enabled
+    if data.combine_ids or data.exclude_ids:
+        raise HTTPException(status_code=409, detail='Save a run to customise the collection.')
     if run_storage_enabled():
         raise HTTPException(status_code=409, detail='Save the bank file as an Autopay run before downloading it.')
     try:

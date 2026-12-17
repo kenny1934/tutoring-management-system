@@ -5,7 +5,7 @@ import { BillingBankResults } from './BillingBankResults';
 import { formatShortDate } from '@/lib/formatters';
 import type { BillingAutopayExportPreview, BillingBankResultReview, BillingBankRunDetail } from '@/types/billing';
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), bankRuns: vi.fn(), autopayExportPreview: vi.fn(), autopayExport: vi.fn(), saveBankRun: vi.fn(), bankRun: vi.fn(), bankRunFile: vi.fn(), submitBankRun: vi.fn(), discardBankRun: vi.fn(), previewBankResult: vi.fn(), bankResult: vi.fn(), confirmBankResult: vi.fn(), download: vi.fn(), copy: vi.fn(), busy: vi.fn(), version: vi.fn(), refresh: vi.fn(), changed: vi.fn(), invalidate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ payment: vi.fn(), auth: vi.fn(), bankFollowUp: vi.fn(), recordAutopayTransfer: vi.fn(), bankRuns: vi.fn(), autopayExportPreview: vi.fn(), autopayExport: vi.fn(), saveBankRun: vi.fn(), bankRun: vi.fn(), bankRunFile: vi.fn(), submitBankRun: vi.fn(), discardBankRun: vi.fn(), previewBankResult: vi.fn(), bankResult: vi.fn(), confirmBankResult: vi.fn(), download: vi.fn(), copy: vi.fn(), busy: vi.fn(), version: vi.fn(), refresh: vi.fn(), changed: vi.fn(), invalidate: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
 vi.mock('@/lib/billing-api', () => ({ billingAPI: mocks }));
 vi.mock('@/lib/geometry-utils', () => ({ downloadBlob: mocks.download }));
@@ -53,7 +53,7 @@ describe('saved bank file lifecycle', () => {
     expect(mocks.saveBankRun).toHaveBeenCalledWith({ collection_month: '2026-11', branch: 'MSA', expected_content_hash: preview().content_hash, idempotency_key: expect.any(String) }, expect.any(AbortSignal));
     expect(mocks.bankRunFile).toHaveBeenCalledWith('run-one', expect.any(AbortSignal)); expect(mocks.autopayExport).not.toHaveBeenCalled();
     expect(mocks.saveBankRun.mock.invocationCallOrder[0]).toBeLessThan(mocks.bankRunFile.mock.invocationCallOrder[0]);
-    expect(within(snapshot).getByText('1600.00')).toBeInTheDocument(); expect(screen.getAllByText(preview().filename)).toHaveLength(1); expect(screen.getByRole('button', { name: 'Run history (1)' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(snapshot).getByText('1600.00')).toBeInTheDocument(); expect(screen.getAllByText(preview().filename)).toHaveLength(1); expect(screen.getByRole('button', { name: 'Run history' })).toBeEnabled();
     fireEvent.click(within(snapshot).getByRole('button', { name: 'Copy total' })); await within(dialog).findByText('Total copied.'); expect(mocks.copy).toHaveBeenCalledWith('1600.00');
     expect(mocks.submitBankRun).not.toHaveBeenCalled(); expect(mocks.confirmBankResult).not.toHaveBeenCalled();
   });
@@ -86,7 +86,7 @@ describe('saved bank file lifecycle', () => {
 
   it('does not bypass unavailable saved-run writes with the old export endpoint', async () => {
     mocks.bankRuns.mockResolvedValue({ storage_available: true, writes_available: false, runs: [] }); show(); await open(); await screen.findByText('Saving bank runs is not available yet.');
-    expect(screen.getByRole('button', { name: 'Save and download' })).toBeDisabled(); expect(mocks.autopayExport).not.toHaveBeenCalled(); expect(mocks.saveBankRun).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Save and download' })).toBeDisabled(); expect(mocks.autopayExport).not.toHaveBeenCalled(); expect(mocks.saveBankRun).not.toHaveBeenCalled();
   });
 
   it('does not guess capabilities on a failed history read or accept a different branch run', async () => {
@@ -102,9 +102,9 @@ describe('saved bank file lifecycle', () => {
     fireEvent.change(screen.getByLabelText('Bank batch number (optional)'), { target: { value: ' 00012 ' } }); fireEvent.click(screen.getByRole('checkbox', { name: 'I uploaded this file in the bank portal.' })); fireEvent.click(confirm);
     const notice = await screen.findByText('Upload confirmed.'); expect(notice).toHaveFocus(); expect(mocks.submitBankRun).toHaveBeenCalledWith('run-one', { expected_version: 1, bank_batch_no: '00012', idempotency_key: expect.any(String) }, expect.any(AbortSignal));
     expect(mocks.confirmBankResult).not.toHaveBeenCalled(); expect(mocks.previewBankResult).not.toHaveBeenCalled(); expect(screen.queryByRole('button', { name: 'Discard run' })).not.toBeInTheDocument();
-    const upload = screen.getByRole('region', { name: 'Bank result review' }); const fileDetails = screen.getByText('File details').closest('details')!;
-    expect(fileDetails).not.toHaveAttribute('open'); expect(upload.compareDocumentPosition(fileDetails) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(upload).getByLabelText('Bank result file')).toBeVisible(); expect(within(saved).getByRole('button', { name: 'Download Excel' }).closest('details')).toBe(fileDetails);
+    const upload = screen.getByRole('region', { name: 'Bank result review' }); const fileDetails = screen.getByRole('region', {name:'File details'});
+    expect(fileDetails).toBeVisible(); expect(upload.compareDocumentPosition(fileDetails) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(upload).getByLabelText('Bank result file')).toBeVisible(); expect(within(fileDetails).getByRole('button', { name: 'Download Excel' })).toBeVisible();
   });
 
   it('requires an unsubmitted confirmation and reason to discard and holds a stale version for review', async () => {
@@ -116,7 +116,7 @@ describe('saved bank file lifecycle', () => {
   });
 
   it('contains keyboard focus in nested payment details and restores the exact triggering button', async () => {
-    await openHistory(); fireEvent.click(screen.getByText('Payments in this file'));
+    await openHistory(); expect(screen.getByText('Payments in this file')).toBeInTheDocument();
     const trigger = screen.getByRole('button', { name: 'Payment details' }); trigger.focus(); fireEvent.click(trigger);
     const payment = await screen.findByRole('dialog', { name: 'Payment' }); const close = within(payment).getByRole('button', { name: 'Close modal' });
     await waitFor(() => expect(close).toHaveFocus()); expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(false); expect(close).toHaveFocus();
@@ -128,7 +128,7 @@ describe('saved bank file lifecycle', () => {
   it('keeps the review action in the dialog footer and opens payment details from the result row', async () => {
     const value = { ...submitted(), version: 3, latest_import: review() }; await openHistory(value);
     const result = screen.getByRole('region', { name: 'Bank result review' });
-    expect(screen.queryByText('Payments in this file')).not.toBeInTheDocument(); expect(screen.getByText('File details').closest('details')).not.toHaveAttribute('open');
+    expect(screen.queryByText('Payments in this file')).not.toBeInTheDocument(); expect(screen.getByRole('region', {name:'File details'})).toBeVisible();
     expect(screen.queryByLabelText('Bank result file')).not.toBeInTheDocument(); expect(screen.getByRole('button', { name: 'Import another file' })).toBeInTheDocument();
     const footer = await screen.findByRole('region', { name: 'Record reviewed payments' }); expect(result.contains(footer)).toBe(false); expect(screen.getByRole('dialog', { name: 'Bank file & results' }).contains(footer)).toBe(true);
     // The dialog body must absorb the height reduction on a narrow phone.
@@ -139,11 +139,13 @@ describe('saved bank file lifecycle', () => {
     expect(within(popup).getByText('Exact payment details')).toBeInTheDocument(); fireEvent.keyDown(document, { key: 'Escape' }); await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Payment' })).not.toBeInTheDocument()); expect(trigger).toHaveFocus();
   });
 
-  it('keeps the final progress step incomplete while one collected payment still needs checking', async () => {
+  it('shows the review count while one collected payment still needs checking', async () => {
     const frozen = preview(); frozen.payment_count = 2; frozen.total_amount = '3200.00'; frozen.rows.push({ ...frozen.rows[0], payment_id: 'payment-two', contract_no: 'MSA02101', student: { ...frozen.rows[0].student, id: 5, school_student_id: '2101' } });
     const partial = review({ payment_count: 2, total_amount: '3200.00', success_count: 2, successful_amount: '3200.00', ready_count: 0, ready_amount: '0.00', recorded_count: 1, recorded_amount: '1600.00', review_count: 1, can_confirm: false }); partial.rows[0].record_status = 'recorded'; partial.rows.push({ ...partial.rows[0], contract_no: 'MSA02101', payment_id: 'payment-two', record_status: 'review', reason: 'Payment changed.' });
     await openHistory({ ...submitted(), version: 3, payment_count: 2, total_amount: '3200.00', export_preview: frozen, latest_import: partial });
-    const progress = screen.getByRole('list', { name: 'Bank run progress' }); expect(within(progress).getByText('Payments recorded').closest('li')).toHaveAttribute('aria-current', 'step'); expect(screen.getByText('1 of 2 payments recorded · 1 to check')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'Record 1 payment' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Bank run progress' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Needs review (1)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record 1 payment' })).not.toBeInTheDocument();
   });
 
   it('aborts a held saved-file download and clears private run data on an auth change', async () => {
@@ -155,13 +157,30 @@ describe('saved bank file lifecycle', () => {
 });
 
 describe('reviewed bank results', () => {
-  it('puts every row in exactly one record-status group and keeps raw bank facts on demand', () => {
+  it('shows the correct fee period for a payment note directly in bank results', () => {
+    const file = preview();
+    const current = {payment_id:'payment-one', payment_version:2, method:'autopay' as const, amount:'800.00',
+      coverage_from:'2026-11-01', coverage_through:'2026-11-30'};
+    const earlier = {...current, payment_id:'earlier', coverage_from:'2026-10-01', coverage_through:'2026-10-31'};
+    file.rows[0].allocations = [earlier, current];
+    results({...submitted(), export_preview:file, latest_import:review(), reconciliation:{
+      summary_hash:'scope', closed:false, can_close:false, retry_file:null, retry_submitted:false,
+      rows:[{payment_id:current.payment_id, status:'Check payment against bank', payment_status:'Paid',
+        needs_verification:true, retryable:false, receipts:[], debit_dates:[], payment_notes:{earlier:'October transfer',other:'Unrelated'}}]
+    }});
+    const row = within(screen.getByRole('article'));
+    expect(row.getByText('Payment note (' + formatShortDate(earlier.coverage_from) + ')')).toBeVisible();
+    expect(row.getByText('October transfer')).toBeVisible();
+    expect(row.queryByText('Unrelated')).not.toBeInTheDocument();
+  });
+
+  it('puts every row in exactly one record-status group and shows bank status inline', () => {
     const value = review({ payment_count: 4, review_count: 1, failed_count: 1, recorded_count: 1 });
     value.rows = (['ready', 'recorded', 'unpaid', 'review'] as const).map((status, index) => ({ ...value.rows[0], contract_no: `MSA0210${index}`, record_status: status, outcome: status === 'unpaid' ? 'rejected' : 'collected', reason: `Reason ${status}`, student: null }));
     results({ ...submitted(), latest_import: value });
     for (const [group, reason] of [['Ready to record', 'ready'], ['Recorded', 'recorded'], ['Not collected', 'unpaid'], ['Needs review', 'review']]) {
       fireEvent.click(screen.getByRole('button', { name: `${group} (1)` })); expect(screen.getAllByRole('article')).toHaveLength(1); expect(screen.getByText(`Reason ${reason}`)).toBeInTheDocument();
-      expect(screen.getByText('Bank status and code').closest('details')).not.toHaveAttribute('open');
+      expect(screen.getByLabelText('Bank status and code').closest('details')).toBeNull();
     }
   });
 
@@ -214,5 +233,293 @@ describe('reviewed bank results', () => {
     const partial = review({ ready_count: 0, recorded_count: 1, recorded_amount: '1600.00', payment_count: 2, failed_count: 1, can_confirm: false }); partial.rows[0].record_status = 'recorded'; partial.rows.push({ ...partial.rows[0], contract_no: 'MSA02101', outcome: 'rejected', record_status: 'unpaid', reason: 'Account closed.' });
     mocks.previewBankResult.mockResolvedValueOnce(partial); results(); chooseFile(); fireEvent.click(screen.getByRole('button', { name: 'Import bank results' })); await screen.findByText('No new payments to record.');
     expect(screen.queryByText('These results are already recorded.')).not.toBeInTheDocument(); fireEvent.click(screen.getByRole('button', { name: 'Not collected (1)' })); expect(screen.getByText('Account closed.')).toBeInTheDocument(); expect(mocks.confirmBankResult).not.toHaveBeenCalled();
+  });
+});
+
+describe('Autopay exceptions', () => {
+  it('shows a rejected transfer inside the open payment dialog', async () => {
+    const file = preview();
+    const current = {payment_id: 'payment-one', payment_version: 2, method: 'autopay' as const, amount: '1600.00', coverage_from: '2026-12-01', coverage_through: '2026-12-31'};
+    mocks.autopayExportPreview.mockResolvedValueOnce({...file, choices: [{student: file.rows[0].student, current, earlier: [], requires_combination: false}]});
+    mocks.recordAutopayTransfer.mockRejectedValueOnce(new Error('Payment changed. Refresh the preview.'));
+    show(); await open(); await ready();
+    fireEvent.click(screen.getByRole('button', {name: 'Record manual payment for Synthetic Student'}));
+    await screen.findByLabelText('Payment date');
+    fireEvent.change(screen.getByLabelText('Payment date'), {target: {value: '2026-11-15'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Mark as paid'}));
+    const dialog = screen.getByLabelText('Payment date').closest('[role="dialog"]')!;
+    expect(await within(dialog as HTMLElement).findByRole('alert')).toHaveTextContent('Payment changed. Refresh the preview.');
+    expect(screen.getByLabelText('Payment date')).toHaveValue('2026-11-15');
+    expect(mocks.saveBankRun).not.toHaveBeenCalled();
+  });
+
+  it('records a dated bank transfer without saving or downloading an autopay file', async () => {
+    const file = preview();
+    const current = {payment_id: 'payment-one', payment_version: 2, method: 'autopay' as const, amount: '1600.00', coverage_from: '2026-12-01', coverage_through: '2026-12-31'};
+    mocks.autopayExportPreview.mockResolvedValueOnce({...file, choices: [{student: file.rows[0].student, current, earlier: [], requires_combination: false}]});
+    mocks.recordAutopayTransfer.mockResolvedValue({});
+    show(); await open(); await ready();
+    fireEvent.click(screen.getByRole('button', {name: 'Record manual payment for Synthetic Student'}));
+    await screen.findByLabelText('Payment date');
+    expect(screen.getByRole('button', {name: 'Save and download'})).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Payment date'), {target: {value: '2026-11-15'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Mark as paid'}));
+    await waitFor(() => expect(mocks.recordAutopayTransfer).toHaveBeenCalledWith(4, 'payment-one', expect.objectContaining({
+      amount: 1600, method: 'bank_transfer', payment_date: '2026-11-15', expected_version: 2,
+    }), expect.any(AbortSignal)));
+    await ready();
+    expect(mocks.saveBankRun).not.toHaveBeenCalled();
+  });
+
+  it('requires a specific period for a manual transfer when earlier fees are unpaid', async () => {
+    const file = preview();
+    const row = file.rows[0];
+    const current = { payment_id: row.payment_id, payment_version: 2, amount: '1600.00', method: 'autopay' as const, coverage_from: '2026-12-01', coverage_through: '2026-12-31' };
+    const earlier = { ...current, payment_id: 'earlier', method: 'manual' as const, coverage_from: '2026-11-01', coverage_through: '2026-11-30' };
+    file.choices = [{ current, student: row.student, earlier: [earlier], requires_combination: false }];
+    mocks.autopayExportPreview.mockResolvedValueOnce(file);
+    mocks.recordAutopayTransfer.mockResolvedValueOnce({});
+    show(); await open(); await ready();
+    fireEvent.click(screen.getByRole('button', {name: 'Record manual payment for Synthetic Student'}));
+    fireEvent.change(await screen.findByLabelText('Payment date'), {target: {value: '2026-11-15'}});
+    const submit = screen.getByRole('button', {name: 'Mark as paid'});
+    expect(submit).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Payment period'), {target: {value: earlier.payment_id}});
+    fireEvent.click(submit);
+    await waitFor(() => expect(mocks.recordAutopayTransfer).toHaveBeenCalledWith(4, earlier.payment_id,
+      expect.objectContaining({amount: 1600, payment_date: '2026-11-15'}), expect.any(AbortSignal)));
+    expect(mocks.saveBankRun).not.toHaveBeenCalled();
+  });
+
+  it('cancels fee edits without changing the file and applies exclusion only to the preview', async () => {
+    const file = preview();
+    const row = file.rows[0];
+    const current = { payment_id: row.payment_id, payment_version: 2, amount: '1600.00', method: 'autopay' as const, coverage_from: '2026-12-01', coverage_through: '2026-12-31' };
+    const earlier = { ...current, payment_id: 'earlier', method: 'manual' as const, coverage_from: '2026-11-01', coverage_through: '2026-11-30' };
+    file.choices = [{ current, student: row.student, earlier: [earlier], requires_combination: false }];
+    mocks.autopayExportPreview.mockResolvedValueOnce(file)
+      .mockResolvedValueOnce({...file, rows: [], payment_count: 0, total_amount: '0.00', can_download: false});
+    show(); await open(); await ready();
+    const review = screen.getByRole('button', {name: 'Review fees for Synthetic Student'});
+    fireEvent.click(review);
+    expect(screen.getByRole('radio', {name: /Tuition only/})).toBeChecked();
+    expect(screen.getByRole('button', {name: 'Update preview'})).toBeDisabled();
+    fireEvent.click(screen.getByRole('radio', {name: /Exclude from this file/}));
+    fireEvent.click(screen.getByRole('button', {name: 'Cancel'}));
+    expect(screen.getByRole('checkbox', {name: /Synthetic Student/})).toBeChecked();
+    expect(mocks.autopayExportPreview).toHaveBeenCalledTimes(1);
+    fireEvent.click(review);
+    expect(screen.getByRole('radio', {name: /Tuition only/})).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', {name: /Exclude from this file/}));
+    fireEvent.click(screen.getByRole('button', {name: 'Update preview'}));
+    await waitFor(() => expect(screen.getByRole('checkbox', {name: /Synthetic Student/})).not.toBeChecked());
+    expect(mocks.autopayExportPreview).toHaveBeenLastCalledWith(expect.objectContaining({exclude_ids: ['payment-one'], combine_ids: []}), expect.any(AbortSignal));
+    expect(mocks.saveBankRun).not.toHaveBeenCalled();
+    expect(mocks.recordAutopayTransfer).not.toHaveBeenCalled();
+  });
+
+  it('rechecks excluded payments and requires notice before combining fees', async () => {
+    const file = preview();
+    const row = file.rows[0];
+    const current = { payment_id: row.payment_id, payment_version: 2, amount: '1600.00', method: 'autopay' as const, coverage_from: '2026-12-01', coverage_through: '2026-12-31' };
+    const earlier = { ...current, payment_id: 'earlier', method: 'manual' as const, coverage_from: '2026-11-01', coverage_through: '2026-11-30' };
+    file.choices = [{ current, student: row.student, earlier: [earlier], requires_combination: false }];
+    mocks.autopayExportPreview.mockResolvedValueOnce(file)
+      .mockResolvedValueOnce({...file, rows: [], payment_count: 0, total_amount: '0.00', can_download: false})
+      .mockResolvedValueOnce({...file, rows: [{...row, allocations: [earlier, current], amount: '3200.00'}], total_amount: '3200.00'});
+    show(); await open(); await ready();
+    fireEvent.click(screen.getByRole('checkbox', {name: /Synthetic Student/}));
+    await waitFor(() => expect(screen.getByRole('checkbox', {name: /Synthetic Student/})).not.toBeChecked());
+    expect(mocks.autopayExportPreview).toHaveBeenLastCalledWith(expect.objectContaining({exclude_ids: ['payment-one']}), expect.any(AbortSignal));
+    fireEvent.click(screen.getByRole('button', {name: 'Review fees for Synthetic Student'}));
+    fireEvent.click(await screen.findByRole('radio', {name: /Tuition \+ earlier unpaid fees/}));
+    fireEvent.click(screen.getByRole('button', {name: 'Update preview'}));
+    const notice = await screen.findByLabelText(/I verified bank authorisation/);
+    expect(screen.getByRole('button', {name: 'Save and download'})).toBeDisabled();
+    fireEvent.click(notice);
+    await ready();
+    expect(screen.getByText('Combined')).toBeVisible();
+    expect(mocks.autopayExportPreview).toHaveBeenLastCalledWith(expect.objectContaining({combine_ids: ['payment-one'], exclude_ids: []}), expect.any(AbortSignal));
+  });
+
+  it('refreshes missing schedule details before presenting a changed payment for verification', async () => {
+    const value: BillingBankRunDetail = {...submitted(), version:3, latest_import:review(),
+      reconciliation:{can_close:true, closed:false,retry_file:null,retry_submitted:false,summary_hash:'old',
+        rows:[{payment_id:'payment-one', status:'Check payment against bank', group:'dates', method:'autopay',
+          changed:true, payment_date:'2026-12-03',payment_status:'Paid',retryable:false,needs_verification:true,
+          receipts:[],debit_dates:['2026-11-30']}]}};
+    await openHistory(value);
+    const button = await screen.findByRole('button',{name:'Review Synthetic Student'});
+    const current = structuredClone(value);
+    current.reconciliation!.summary_hash = 'fresh';
+    current.reconciliation!.rows[0].enrollment_ids = [91];
+    current.reconciliation!.rows[0].schedule_changes = ['2026-12-13','2026-12-27'].map(lesson_date =>
+      ({lesson_date,field:'Tutor',before:'First tutor',current:'Cover tutor',enrollment_id:91}));
+    mocks.bankRun.mockResolvedValueOnce(current);
+    fireEvent.click(button);
+    const changes = await screen.findByRole('region',{name:'Enrollment changes'});
+    expect(within(changes).getAllByText('Cover tutor')).toHaveLength(2);
+    expect(within(changes).getByRole('link',{name:'Enrollment #91'})).toHaveAttribute('href','/enrollments/91');
+    expect(screen.queryByText('Earlier schedule unavailable')).not.toBeInTheDocument();
+    expect(mocks.bankFollowUp).not.toHaveBeenCalled();
+    mocks.bankFollowUp.mockRejectedValueOnce(new Error('Refresh first'));
+    fireEvent.click(screen.getByRole('button',{name:'Verify 1 payment'}));
+    await screen.findByText('Refresh first');
+    expect(mocks.bankFollowUp).toHaveBeenCalledWith('run-one',expect.objectContaining({expected_summary:'fresh'}),expect.any(AbortSignal));
+  });
+
+  it('groups interleaved results, keeps student number order and separates later collections', async () => {
+    const file = preview();
+    const outcomes = ['collected','rejected','collected','unknown','rejected','rejected','collected'] as const;
+    file.rows = outcomes.map((_,i) => ({...file.rows[0], payment_id:'p'+i, contract_no:'MSA0'+(100+i),
+      student:{...file.rows[0].student, id:100+i, school_student_id:String(100+i),student_name:'Student '+i}}));
+    file.payment_count = outcomes.length;
+    file.total_amount = '11200.00';
+    const batch = review({ready_count:0, review_count:7, success_count:3, failed_count:4, payment_count:7, can_confirm:false});
+    batch.rows = file.rows.map((entry,i) => ({...batch.rows[0], ...entry, outcome:outcomes[i], record_status:'review', reason:'Check payment'}));
+    const rows = file.rows.map(({payment_id},i) => ({
+      payment_id, group:outcomes[i]==='collected' || i===4 ? 'dates' as const : 'check' as const,
+      payment_status:'Paid', method:'autopay', status:'Check payment against bank', payment_date:'2026-11-26',
+      receipts:[], debit_dates:i===4 ? ['2026-11-25'] : outcomes[i]==='collected' ? ['2026-11-20'] : [],
+      needs_verification:true, retryable:false}));
+    batch.rows.reverse();
+    results({...submitted(), export_preview:file, latest_import:batch, reports:[batch],
+      reconciliation:{rows,closed:false,can_close:true,summary_hash:'test',retry_file:null,retry_submitted:false}});
+    fireEvent.click(screen.getByRole('button',{name:/Batch 00012/}));
+    const report = within(screen.getByRole('region',{name:'Bank result review'}));
+    expect(report.getAllByRole('region').map(section => section.getAttribute('aria-label'))).toEqual([
+      'Rejected (2)', 'Unconfirmed (1)', 'Rejected, collected later (1)', 'Collected (3)',
+    ]);
+    const toggles = report.getAllByRole('button', {expanded:false});
+    expect(toggles).toHaveLength(4);
+    expect(report.queryByRole('article')).toBeNull();
+    toggles.forEach(toggle => fireEvent.click(toggle));
+    expect(report.getAllByRole('article').map(row => within(row).getByText(/^Student /).textContent)).toEqual(
+      [1,5,3,4,0,2,6].map(i => 'Student '+i));
+    expect(report.getAllByText('Check dates')).toHaveLength(1);
+    expect(report.getAllByText('Check receipt')).toHaveLength(2);
+    expect(report.getByText('Collected ' + formatShortDate('2026-11-25'))).toBeVisible();
+    fireEvent.click(toggles[0]);
+    expect(toggles[0]).toHaveAttribute('aria-expanded','false');
+    expect(report.getAllByRole('article')).toHaveLength(5);
+    expect(batch.rows[0].payment_id).toBe('p6');
+    expect(mocks.confirmBankResult).not.toHaveBeenCalled();
+  });
+
+  it('keeps separate reports accessible and requires verification of date differences before closing', async () => {
+    const original = review({id: 'first', bank_batch_no: '00111', debit_date: '2026-11-20'});
+    const retry = review({id: 'second', bank_batch_no: '00222', debit_date: '2026-11-25', ready_count:0, review_count:1, can_confirm:false});
+    retry.rows[0].record_status = 'review';
+    retry.rows[0].reason = 'Payment is already marked paid. Check it against the bank result';
+    await openHistory({...submitted(), version: 3, latest_import: retry, reports: [original, retry],
+      reconciliation: {can_close: true, closed: false, retry_file: null, retry_submitted: false, summary_hash: 'hash',
+        rows: [{payment_id: 'payment-one', status: 'Check payment against bank', group: 'dates', method: 'autopay', payment_date: '2026-11-26', payment_status: 'Paid', retryable: false,
+          needs_verification: true, receipts: ['autopay · 2026-11-26 · 1600'], debit_dates: ['2026-11-25']}]}
+    });
+    expect(await screen.findByRole('button', {name:'Check dates (1)'})).toHaveAttribute('aria-pressed','true');
+    expect(screen.getByText('Compare the bank and CSM dates for each group.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', {name: 'Bank submissions (2)'}));
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region',{name:'Record reviewed payments'})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: /Batch 00111/}));
+    expect(screen.getByText('00111')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'All submissions'}));
+    fireEvent.click(screen.getByRole('button',{name:/Batch 00222/}));
+    const batchRow = within(screen.getByRole('article').closest('section')!);
+    expect(batchRow.getByText('Check dates')).toBeVisible();
+    expect(batchRow.getByText('Paid')).toBeVisible();
+    expect(batchRow.getByText('Collected')).toBeVisible();
+    expect(batchRow.getByText(formatShortDate('2026-11-25'))).toBeVisible();
+    expect(batchRow.getByText(formatShortDate('2026-11-26'))).toBeVisible();
+    expect(batchRow.queryByText(retry.rows[0].reason)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name:'Collection'}));
+    fireEvent.click(screen.getByRole('button', {name:'Review 1 payment'}));
+    expect(screen.queryByRole('button', {name: 'Close collection'})).not.toBeInTheDocument();
+    expect(screen.getByRole('button', {name:'Verify 1 payment'})).toBeEnabled();
+    mocks.bankFollowUp.mockRejectedValueOnce(new Error('Refresh first'));
+    fireEvent.click(screen.getByRole('button', {name:'Verify 1 payment'}));
+    await screen.findByText('Refresh first');
+    expect(mocks.bankFollowUp).toHaveBeenCalledWith('run-one',expect.objectContaining({action:'verify', payment_ids:['payment-one'],reason:expect.stringContaining('Verified bank debit')}),expect.any(AbortSignal));
+    expect(screen.queryByRole('textbox', {name:'What did you check?'})).not.toBeInTheDocument();
+  });
+
+  it('opens payment checks first and keeps enrolment changes out of grouped date verification', async () => {
+    const file = preview();
+    file.rows = Array.from({length:4}, (_,i) => ({...file.rows[0], payment_id:'p'+i, contract_no:'MSA0'+(100+i),
+      student: {...file.rows[0].student, id:100+i, school_student_id:String(100+i), student_name:'Student '+i}}));
+    file.total_amount = '6400.00';
+    file.payment_count = 4;
+    const rows = file.rows.map(({payment_id},i) => ({payment_id, group:i===0 ? 'check' as const : 'dates' as const, changed:i===3,
+      payment_status:'Paid', method:'autopay', status:'Check payment against bank', payment_date:'2026-11-24',
+      receipts:[], debit_dates:i===0 ? [] : ['2026-11-20'], needs_verification:true, retryable:false}));
+    await openHistory({...submitted(), version:3, latest_import:review(), export_preview:file, payment_count:4, total_amount:'6400.00',
+      reconciliation:{rows,closed:false,can_close:true,summary_hash:'proof',retry_file:null,retry_submitted:false}});
+    expect(await screen.findByRole('button',{name:'Check payment (1)'})).toHaveAttribute('aria-pressed','true');
+    expect(screen.getByText('No bank result')).toBeVisible();
+    expect(screen.queryByText('Student 1')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Check dates (3)'}));
+    expect(screen.getByText('Check enrollment')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'Review 2 payments'}));
+    expect(within(screen.getByRole('list', {name:'Students'})).getAllByRole('listitem')).toHaveLength(2);
+    const all = screen.getByRole('checkbox', {name:'Select all (2)'});
+    expect(all).not.toBeChecked();
+    expect(screen.getByRole('button',{name:'Verify selected'})).toBeDisabled();
+    fireEvent.click(all);
+    expect(screen.getByText(/2 of 2 selected/)).toHaveTextContent('MOP 3,200.00');
+    mocks.bankFollowUp.mockRejectedValueOnce(new Error('Updated'));
+    fireEvent.click(screen.getByRole('button',{name:'Verify 2 payments'}));
+    await screen.findByText('Updated');
+    expect(mocks.bankFollowUp).toHaveBeenCalledWith('run-one',expect.objectContaining({action:'verify',payment_ids:['p1','p2'],expected_summary:'proof'}),expect.any(AbortSignal));
+    fireEvent.click(screen.getByRole('checkbox',{name:/Student 1/}));
+    expect(all).toBePartiallyChecked();
+    expect(screen.getByText(/1 of 2 selected/)).toHaveTextContent('MOP 1,600.00');
+    mocks.bankFollowUp.mockRejectedValueOnce(new Error('Try again'));
+    fireEvent.click(screen.getByRole('button',{name:'Verify 1 payment'}));
+    await screen.findByText('Try again');
+    expect(mocks.bankFollowUp).toHaveBeenLastCalledWith('run-one',expect.objectContaining({action:'verify',payment_ids:['p2']}),expect.any(AbortSignal));
+  });
+
+  it('shows four payment checks and three date groups for 45 students, with seven date exceptions', async () => {
+    const file = preview();
+    file.rows = Array.from({length:45}, (_,i) => ({...file.rows[0], payment_id:'p'+i, contract_no:'MSA0'+(100+i),
+      student:{...file.rows[0].student, id:100+i, school_student_id:String(100+i), student_name:'Student '+i}}));
+    file.total_amount = '72000.00';
+    file.payment_count = 45;
+    const rows = file.rows.map(({payment_id},i) => ({payment_id,
+      group:i<4 ? 'check' as const : i<43 ? 'dates' as const : 'cancelled' as const,
+      enrollment_ids:i===30 ? [72] : [],
+      schedule_changes:i===30 ? [{enrollment_id:72,makeup:true,lesson_date:'2026-11-21',field:'Tutor',before:'Old tutor',current:'New tutor'}] : null,
+      payment_notes:i===0 ? {[payment_id]:'手動轉帳'} : {}, changed:i===2 || (i>=30 && i<37), payment_status:i<43 ? 'Paid' : 'Cancelled',
+      method:'autopay', status:'Check payment against bank', payment_date:i<37?'2026-12-03':i<42?'2026-12-09':'2026-12-10',
+      receipts:[], debit_dates:i>=4 && i<43 ? [i<37?'2026-11-30':'2026-12-03'] : [], needs_verification:true, retryable:false}));
+    await openHistory({...submitted(), version:3, latest_import:review(), export_preview:file, payment_count:45, total_amount:file.total_amount,
+      reconciliation:{rows,closed:false,can_close:true,summary_hash:'proof',retry_file:null,retry_submitted:false}});
+    expect(await screen.findByRole('button',{name:'Check payment (4)'})).toHaveAttribute('aria-pressed','true');
+    expect(screen.getAllByRole('button',{name:/Review Student/})).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button',{name:'Check dates (39)'}));
+    for (const name of ['Review 26 payments','Review 5 payments','Review 1 payment']) {
+      expect(screen.getByRole('button',{name})).toBeInTheDocument();
+    }
+    expect(screen.getAllByRole('button',{name:/Review Student/})).toHaveLength(7);
+    expect(screen.getByRole('button',{name:'Cancelled (2)'})).toBeInTheDocument();
+    expect(screen.getByText('Tutor changed')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'Review Student 30'}));
+    const change = await screen.findByRole('region',{name:'Enrollment changes'});
+    expect(within(change).getByRole('link',{name:'Enrollment #72'})).toHaveAttribute('href','/enrollments/72');
+    await waitFor(() => expect(within(change).getByText('Make-up')).toBeVisible());
+    expect(within(change).getByText('Before change')).toBeVisible();
+    expect(within(change).getByText('Old tutor')).toBeInTheDocument();
+    expect(within(change).getByText('New tutor')).toBeInTheDocument();
+    expect(within(change).getByText(formatShortDate('2026-11-21'))).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog',{name:'Review payment'})).getByRole('button',{name:'Close modal'}));
+    await waitFor(() => expect(screen.queryByRole('dialog',{name:'Review payment'})).not.toBeInTheDocument());
+    expect(screen.queryByText('手動轉帳')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Check payment (4)'}));
+    expect(screen.getByText('手動轉帳')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'Review Student 0'}));
+    const dialog = await screen.findByRole('dialog',{name:'Review payment'});
+    await waitFor(() => expect(within(dialog).getByText('手動轉帳')).toBeVisible());
+    expect(within(dialog).getByText('Payment note')).toBeVisible();
+    expect(mocks.bankFollowUp).not.toHaveBeenCalled();
   });
 });

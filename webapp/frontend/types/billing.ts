@@ -677,13 +677,27 @@ export interface BillingAutopayExportScope {
   branch: BillingBankBranch;
 }
 
+export interface BankAllocation {
+  payment_id: string;
+  payment_version: number;
+  amount: string;
+  method: 'manual' | 'autopay';
+  coverage_from: string;
+  coverage_through: string;
+}
+export interface BankSelection {
+  exclude_ids?: string[];
+  combine_ids?: string[];
+  family_informed?: boolean;
+}
 export interface BillingAutopayExportPreview extends BillingAutopayExportScope {
+  choices?: {student: BillingStudent; current: BankAllocation; earlier: BankAllocation[]; requires_combination: boolean}[];
   excluded_claimed_count?: number;
   payment_count: number;
   total_amount: string | null;
   content_hash: string;
   filename: string;
-  rows: { payment_id: string; payment_version: number; student: BillingStudent; contract_no: string; amount: string | null }[];
+  rows: { allocations?: BankAllocation[]; payment_id: string; payment_version: number; student: BillingStudent; contract_no: string; amount: string | null }[];
   issues: { code: string; message: string; student_id?: number | null }[];
   can_download: boolean;
 }
@@ -727,9 +741,26 @@ export interface BillingBankRunDetail extends BillingBankRunSummary {
   can_download: boolean;
   can_import_results: boolean;
   latest_import: BillingBankResultReview | null;
-  history: { kind: string; actor_name: string; created_at: string }[];
+  reports?: BillingBankResultReview[];
+  reconciliation?: {
+    rows: { payment_id: string; payment_status: string; status: string;
+      group?: 'check' | 'dates' | 'cancelled' | 'unpaid' | 'ready' | 'recorded' | 'retry';
+      changed?: boolean; verified?: boolean; payment_date?: string | null; method?: string | null;
+      payment_notes?: Record<string, string>;
+      enrollment_ids?: number[];
+      schedule_changes?: { enrollment_id: number; makeup?: boolean; lesson_date?: string | null; field: string; before: string; current: string }[] | null;
+      retryable: boolean; needs_verification: boolean; receipts: string[]; debit_dates: string[] }[];
+    summary_hash: string;
+    closed: boolean;
+    can_close: boolean;
+    retry_file: BillingAutopayExportPreview | null;
+    retry_submitted: boolean;
+    note?: string | null;
+  } | null;
+  history: { kind: string; note?: string | null; payment_ids?: string[]; actor_name: string; created_at: string }[];
 }
 export interface BillingBankResultRow {
+  allocations?: BankAllocation[];
   contract_no: string;
   amount: string | null;
   raw_status: string;

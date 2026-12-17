@@ -1,6 +1,6 @@
 """Persistent bank runs against invented financial records in isolated SQLite."""
 from copy import deepcopy
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -103,17 +103,17 @@ def test_preparation_claims_and_frozen_file_have_no_payment_effect(env):
         'collection_month': '2026-11', 'branch': 'MSA', 'expected_content_hash': fresh['content_hash']}).status_code == 409
 
 
-def test_discard_releases_only_unsubmitted_claim_and_retains_file(env):
+def test_discard_releases_only_unsubmitted_claim_and_invalidates_download(env):
     client, db, _, payment = env
     run, _ = prepared(client)
     body = {'expected_version': run['version'], 'idempotency_key': 'discard-one', 'reason': 'Wrong branch review.'}
     response = client.post(f"/api/billing/autopay/runs/{run['id']}/discard", json=body)
     assert response.status_code == 200, response.text
     discarded = response.json()
-    assert discarded['status'] == 'discarded' and discarded['can_download']
+    assert discarded['status'] == 'discarded' and not discarded['can_download']
     assert not discarded['can_submit'] and db.query(BankRunClaim).count() == 0
     assert preview(client)['can_download'] and db.get(BillingPayment, payment.id).status == 'Pending Payment'
-    assert client.get(f"/api/billing/autopay/runs/{run['id']}/file").status_code == 200
+    assert client.get(f"/api/billing/autopay/runs/{run['id']}/file").status_code == 409
     assert client.post(f"/api/billing/autopay/runs/{run['id']}/discard", json=body).json() == discarded
 
 
@@ -365,3 +365,189 @@ def test_delayed_collection_records_actual_bank_date_and_follow_up(env, monkeypa
     retry = client.post(f"/api/billing/autopay/runs/{saved['id']}/results/{review['id']}/confirm", json=body)
     assert retry.json() == response.json()
     assert db.query(BillingOperation).filter_by(kind='paid').count() == 1
+
+
+def follow(client, run, action, ids=None, note=''):
+    return client.post(f"/api/billing/autopay/runs/{run['id']}/follow-up", json={
+        'expected_version': run['version'], 'expected_summary': run['reconciliation']['summary_hash'],
+        'idempotency_key': f"{action}-{run['version']}", 'action': action,
+        'payment_ids': ids or [], 'reason': note})
+
+
+def test_selective_export_and_manual_transfer_preserve_mandate(env):
+    client, db, _, payment = env
+    later = clone_payment_for_student(db, payment, 201)
+    review = preview(client, exclude_ids=[payment.id])
+    assert [row['payment_id'] for row in review['rows']] == [later.id]
+    data = dict(collection_month='2026-11', branch='MSA', exclude_ids=[payment.id],
+                expected_content_hash=review['content_hash'], idempotency_key='save-selected')
+    assert client.post('/api/billing/autopay/runs', json=data).status_code == 200
+    body = dict(expected_version=payment.version, amount=payment.snapshot['review']['period']['total_fee'],
+                method='bank_transfer', payment_date='2026-11-16', idempotency_key='manual-transfer')
+    denied = client.post(f'/api/billing/autopay/manual/201/{later.id}', json={**body,
+        'expected_version': later.version, 'idempotency_key': 'claimed-transfer'})
+    assert denied.status_code == 409
+    result = client.post(f'/api/billing/autopay/manual/101/{payment.id}', json=body)
+    assert result.status_code == 200, result.text
+    assert payment.status == 'Paid' and payment.received_method == 'bank_transfer'
+    preference = db.query(BillingPreference).filter_by(account_id=payment.account_id).one()
+    assert preference.mandate_ready and preference.payment_method == 'autopay'
+
+
+def test_reconcile_partial_reports_retry_and_close(env, monkeypatch):
+    client, db, _, payment = env
+    other = clone_payment_for_student(db, payment, 201)
+    missing = clone_payment_for_student(db, payment, 202)
+    run, _ = prepared(client)
+    run, _ = submitted(client, run)
+    monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 30))
+    url = f"/api/billing/autopay/runs/{run['id']}"
+    first = deepcopy(run)
+    first['export_preview']['rows'] = [row for row in run['export_preview']['rows'] if row['payment_id'] != missing.id]
+    rejected = next(r for r in first['export_preview']['rows'] if r['payment_id'] == other.id)
+    report = uploaded(client, run, report_for(first, outcomes={rejected['contract_no']: ('Rejected', 'AT0311')}))
+    assert report['can_confirm'] and report['ready_count'] == 1
+    assert confirm(client, report)[0].status_code == 200
+    current = client.get(url).json()
+    assert current['status'] == 'needs_attention'
+    assert follow(client, current, 'prepare_retry', [missing.id]).status_code == 409
+    result = follow(client, current, 'prepare_retry', [other.id])
+    assert result.status_code == 200, result.text
+    current = result.json()
+    retry_url = url + '/retry-file?version=' + str(current['version'])
+    preference = db.query(BillingPreference).filter_by(account_id=other.account_id).one()
+    preference.mandate_ready = False
+    db.commit()
+    assert client.get(retry_url).status_code == 409
+    preference.mandate_ready = True
+    db.commit()
+    assert client.get(retry_url).content.startswith(b'PK')
+    current = follow(client, current, 'submit_retry').json()
+    assert client.get(retry_url).status_code == 409
+    second = deepcopy(run)
+    second['export_preview']['rows'] = [row for row in run['export_preview']['rows'] if row['payment_id'] != payment.id]
+    report = uploaded(client, current, report_for(second, batch='000001234', date='2026/11/24'))
+    assert report['can_confirm'] and report['ready_count'] == 2
+    assert confirm(client, report, key='confirm-second')[0].status_code == 200
+    current = client.get(url).json()
+    assert len(current['reports']) == 2 and current['reconciliation']['can_close']
+    assert all(row['status'] == 'Recorded' for row in current['reconciliation']['rows'])
+    assert follow(client, current, 'close', note='Checked two batches.').json()['reconciliation']['closed']
+    assert db.query(BillingOperation).filter_by(kind='paid').count() == 3
+
+
+def test_two_successful_batches_hold_both_reports(env, monkeypatch):
+    client, db, _, payment = env
+    run, _ = prepared(client)
+    run, _ = submitted(client, run)
+    monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 30))
+    uploaded(client, run, report_for(run))
+    url = f"/api/billing/autopay/runs/{run['id']}"
+    uploaded(client, client.get(url).json(), report_for(run, batch='000001234'))
+    current = client.get(url).json()
+    assert all(not report['can_confirm'] for report in current['reports'])
+    assert current['reconciliation']['rows'][0]['status'] == 'Possible double charge'
+    assert payment.status == 'Pending Payment'
+
+
+def test_posting_date_mismatch_requires_explicit_review_and_preserves_receipt(env, monkeypatch):
+    client, db, _, payment = env
+    run, _ = prepared(client)
+    run, _ = submitted(client, run)
+    monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 30))
+    monkeypatch.setattr('routers.billing_workflow.today', lambda: date(2026, 11, 30))
+    receipt = client.post(f"/api/billing/payments/{payment.id}/paid", json={
+        'expected_version': payment.version, 'idempotency_key': 'independent-receipt',
+        'payment_date': '2026-11-24', 'amount': payment.snapshot['review']['period']['total_fee'],
+        'method': 'autopay', 'note': '手動轉帳'})
+    assert receipt.status_code == 200, receipt.text
+    uploaded(client, run, report_for(run))
+    url = f"/api/billing/autopay/runs/{run['id']}"
+    current = client.get(url).json()
+    summary = current['reconciliation']
+    assert summary['rows'][0]['payment_notes'] == {payment.id: '手動轉帳'}
+    assert summary['can_close'] and summary['rows'][0]['needs_verification'], summary
+    assert follow(client, current, 'close', note='Checked posting date.').status_code == 409
+    assert summary['rows'][0]['group'] == 'dates'
+    assert follow(client, current, 'close', [payment.id], 'Needs checking').status_code == 409
+    current = follow(client, current, 'verify', [payment.id], 'Verified posting date with receipt.').json()
+    assert current['reconciliation']['rows'][0]['verified']
+    result = follow(client, current, 'close', [payment.id], 'Verified posting date with receipt.')
+    assert result.status_code == 200, result.text
+    assert result.json()['reconciliation']['closed']
+    assert payment.payment_date == date(2026, 11, 24)
+    assert db.query(BillingOperation).filter_by(kind='paid').count() == 1
+
+
+@pytest.mark.parametrize('case', ['matching', 'different_date', 'changed'])
+def test_verify_date_group_preserves_receipts_and_excludes_other_checks(env, monkeypatch, case):
+    client, db, _, first = env
+    second = clone_payment_for_student(db, first, 201)
+    run, _ = submitted(client, prepared(client)[0])
+    monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 30))
+    monkeypatch.setattr('routers.billing_workflow.today', lambda: date(2026, 11, 30))
+    for payment in (first, second):
+        response = client.post(f"/api/billing/payments/{payment.id}/paid", json={
+            'expected_version': payment.version, 'idempotency_key': 'receipt-' + payment.id,
+            'payment_date': '2026-11-25' if case == 'different_date' and payment == second else '2026-11-24',
+            'amount': payment.snapshot['review']['period']['total_fee'], 'method': 'autopay'})
+        assert response.status_code == 200, response.text
+    if case == 'changed':
+        second.snapshot = {**second.snapshot, 'change': 'synthetic'}
+        db.commit()
+    uploaded(client, run, report_for(run))
+    url = f"/api/billing/autopay/runs/{run['id']}"
+    current = client.get(url).json()
+    response = follow(client, current, 'verify', [first.id, second.id], 'Checked posting dates.')
+    if case != 'matching':
+        assert response.status_code == 409
+        assert not db.query(BankRunOperation).filter_by(kind='verify').count()
+        return
+    assert response.status_code == 200, response.text
+    assert all(r['verified'] for r in client.get(url).json()['reconciliation']['rows'])
+    assert db.query(BillingOperation).filter_by(kind='paid').count() == 2
+    second.version += 1
+    db.commit()
+    verified = {r['payment_id'] for r in client.get(url).json()['reconciliation']['rows'] if r['verified']}
+    assert verified == {first.id}
+
+
+def test_changed_lesson_shows_tutors_and_linked_enrollment(env, monkeypatch):
+    from billing.schedules import prepare_schedule_change, finish_schedule_change
+    from models import Tutor
+
+    client, db, actor, payment = env
+    run, _ = submitted(client, prepared(client)[0])
+    monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 30))
+    monkeypatch.setattr('routers.billing_workflow.today', lambda: date(2026, 11, 30))
+    receipt = client.post(f"/api/billing/payments/{payment.id}/paid", json={
+        'expected_version': payment.version, 'idempotency_key': 'staff-receipt',
+        'payment_date': '2026-11-24', 'amount': payment.snapshot['review']['period']['total_fee'],
+        'method': 'autopay'})
+    assert receipt.status_code == 200
+    enrollment = db.query(BillingPaymentLine).filter_by(payment_id=payment.id).first().enrollment_id
+    db.add(Tutor(id=923, user_email='cover@example.test', tutor_name='Cover tutor', role='Tutor'))
+    db.commit()
+    root = db.query(SessionLog).filter_by(enrollment_id=enrollment).first()
+    makeup = SessionLog(student_id=root.student_id, enrollment_id=enrollment, tutor_id=root.tutor_id,
+                        session_date=root.session_date + timedelta(days=1), time_slot=root.time_slot,
+                        location=root.location, session_status='Attended (Make-up)', make_up_for_id=root.id,
+                        financial_status='Paid')
+    db.add(makeup)
+    db.commit()
+    state = prepare_schedule_change(db, enrollment)
+    lesson = next(row for row in state['lessons'] if row.id == root.id)
+    original = db.get(Tutor, lesson.tutor_id).tutor_name
+    lesson.tutor_id = makeup.tutor_id = 923
+    finish_schedule_change(db, state, actor)
+    db.commit()
+    uploaded(client, run, report_for(run))
+    row = client.get(f"/api/billing/autopay/runs/{run['id']}").json()['reconciliation']['rows'][0]
+    assert row['changed'] and enrollment in row['enrollment_ids']
+    assert row['schedule_changes'] == [
+        {'enrollment_id': enrollment, 'lesson_date': str(item.session_date), 'makeup': item is makeup,
+         'field': 'Tutor', 'before': original, 'current': 'Cover tutor'} for item in (lesson, makeup)]
+    from billing.bank_schedule_changes import schedule_changes
+    expected = db.get(BankRun, run['id']).payment_evidence[payment.id]['snapshot_hash']
+    assert schedule_changes(payment.snapshot, expected, [enrollment], [lesson], root.student_id) is None
+    assert schedule_changes(payment.snapshot, expected, [enrollment], [lesson, makeup], -1) is None

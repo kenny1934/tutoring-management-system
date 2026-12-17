@@ -12,7 +12,7 @@ from .autopay_schemas import AutopayBankRun
 from .bank_export import bank_amount
 from .bank_export_schemas import BankExportPreview
 from .bank_results import REJECTIONS, _issues as report_issues, _row as normalise_result_row
-from .bank_run_models import BankResultIdentity, BankRun, BankRunClaim, BankRunImport
+from .bank_run_models import BankResultIdentity, BankRun, BankRunClaim, BankRunImport, BankRunOperation
 from .bank_runs import matches_recorded_collection, recorded_payment_operations, storage_enabled
 from .calculator import BillingPolicy
 from .drafts import digest
@@ -40,19 +40,17 @@ def _saved_export(run):
 
 
 def _matched_report(run, imported, frozen, identity, as_of):
-    """Prove the report belongs to the exact saved financial set, once per run."""
+    """Require an identified report whose rows are an exact subset of the run."""
     try:
         report = imported.report
         debit_date = date.fromisoformat(report['debit_date'])
         if (report.get('issues') or report_issues(report) or debit_date > as_of
                 or report['currency'] != 'MOP'
-                or (run.bank_batch_no and report['bank_batch_no'] != run.bank_batch_no)
                 or report['bank_identity_hash'] != imported.bank_identity_hash
                 or report['report_hash'] != imported.report_hash
                 or not identity or identity.run_id != run.id or identity.import_id != imported.id
                 or identity.report_hash != imported.report_hash
-                or report['payment_count'] != frozen.payment_count
-                or report['total_amount'] != frozen.total_amount):
+                or not report['rows']):
             return None
         saved = {r.contract_no: r for r in frozen.rows}
         actual = {}
@@ -65,8 +63,6 @@ def _matched_report(run, imported, frozen, identity, as_of):
             if raw['outcome'] != normalised['outcome']:
                 return None
             actual[contract] = normalised
-        if set(actual) != set(saved):
-            return None
         return debit_date, actual
     except INVALID:
         return None
@@ -80,7 +76,7 @@ def _current_matches(raw, payment, owner, saved, run, policy):
                 and raw.payment_version == payment.version and raw.payment_status == payment.status
                 and not any(r.code == 'PAYMENT_INTEGRITY' for r in raw.reasons)
                 and _shape(review, raw.student.id, policy)
-                and review.period.collection.method == 'autopay'
+                and review.period.collection.method == run.payment_evidence[payment.id]['collection']['method']
                 and digest(payment.snapshot) == run.payment_evidence[payment.id]['snapshot_hash']
                 and format(bank_amount(raw.total_fee), '.2f') == saved.amount
                 and format(bank_amount(review.period.total_fee), '.2f') == saved.amount)
@@ -115,14 +111,17 @@ def apply_bank_run_follow_up(db, rows, *, as_of, policy=BillingPolicy()):
     # whole run's financial set for every student. Never load workbook blobs.
     runs = db.query(BankRun.id, BankRun.status, BankRun.branch,
         BankRun.collection_month, BankRun.content_hash, BankRun.export_snapshot, BankRun.payment_evidence,
-        BankRun.export_sha256, BankRun.submitted_at, BankRun.bank_batch_no, BankRun.latest_import_id).filter(
+        BankRun.export_sha256, BankRun.submitted_at, BankRun.bank_batch_no, BankRun.latest_import_id,
+        BankRunOperation.result.label('closure')).outerjoin(BankRunOperation,
+            (BankRunOperation.run_id == BankRun.id) & (BankRunOperation.kind == 'closed')).filter(
             BankRun.id.in_(set(claims.values()))).all()
     by_run = {r.id: r for r in runs if r.status != 'discarded'}
     by_payment = {pid: by_run[rid] for pid, rid in claims.items() if rid in by_run}
     if not by_payment:
         return rows
     import_ids = {r.latest_import_id for r in by_run.values() if r.latest_import_id}
-    imports = {r.id: r for r in db.query(BankRunImport).filter(BankRunImport.id.in_(import_ids)).all()} if import_ids else {}
+    imports = {r.id: r for r in db.query(BankRunImport).filter(BankRunImport.run_id.in_(by_run)).order_by(
+        BankRunImport.created_at, BankRunImport.id).all()} if import_ids else {}
     identity_hashes = {r.bank_identity_hash for r in imports.values()}
     identities = {r.bank_identity_hash: r for r in db.query(BankResultIdentity).filter(
         BankResultIdentity.bank_identity_hash.in_(identity_hashes)).all()} if identity_hashes else {}
@@ -136,9 +135,26 @@ def apply_bank_run_follow_up(db, rows, *, as_of, policy=BillingPolicy()):
     for run in by_run.values():
         frozen = _saved_export(run)
         imported = imports.get(run.latest_import_id)
-        report = (_matched_report(run, imported, frozen, identities.get(imported.bank_identity_hash), as_of)
-                  if frozen and imported and imported.run_id == run.id else None)
-        evidence[run.id] = ({r.payment_id: r for r in frozen.rows} if frozen else {}, imported, report)
+        matched = {}
+        duplicates = set()
+        if frozen and imported and imported.run_id == run.id:
+            for item in imports.values():
+                if item.run_id != run.id:
+                    continue
+                report = _matched_report(run, item, frozen, identities.get(item.bank_identity_hash), as_of)
+                if not report:
+                    continue
+                for contract, raw_row in report[1].items():
+                    previous = matched.get(contract)
+                    if previous and previous[1][1][contract]['outcome'] == 'collected':
+                        if raw_row['outcome'] == 'collected':
+                            duplicates.add(contract)
+                        continue
+                    matched[contract] = (item, report)
+        for contract in duplicates:
+            matched.pop(contract, None)
+        parts = {part.payment_id: part for r in frozen.rows for part in r.parts()} if frozen else {}
+        evidence[run.id] = (parts, imported, matched)
     result = []
     for raw in rows:
         run = by_payment.get(raw.payment_id)
@@ -147,7 +163,7 @@ def apply_bank_run_follow_up(db, rows, *, as_of, policy=BillingPolicy()):
             continue
         row = raw.model_copy(deep=True)
         result.append(row)
-        saved_rows, imported, matched = evidence[run.id]
+        saved_rows, imported, reports = evidence[run.id]
         saved = saved_rows.get(row.payment_id)
         if not saved or saved.student.id != row.student.id or run.branch not in {'MSA', 'MSB'}:
             # An invalid cross-owner claim is not authority to expose that run.
@@ -170,6 +186,12 @@ def apply_bank_run_follow_up(db, rows, *, as_of, policy=BillingPolicy()):
         if not run.latest_import_id:
             _annotate(row, run, 'awaiting_results', 'Awaiting bank results', attention=True)
             continue
+        imported, matched = reports.get(saved.contract_no, (imported, None))
+        if run.closure and raw.payment_status in {'Paid', 'Cancelled'} and row.payment_id in run.closure.get('payment_ids', []):
+            versions = run.closure.get('versions', {})
+            if versions.get(row.payment_id) == raw.payment_version and not any(r.code == 'PAYMENT_INTEGRITY' for r in raw.reasons):
+                _annotate(row, run, 'review', 'Reconciliation verified')
+                continue
         import_id = imported.id if imported and imported.run_id == run.id else None
         if not matched:
             _annotate(row, run, 'review', 'Review bank results', attention=True, import_id=import_id)

@@ -1,6 +1,6 @@
 import { fetchAPI, fetchResponse } from '@/lib/api';
 import type { BillingContextBasis, BillingDraftDetail, BillingDraftReview, BillingDraftReviewRequest, BillingDraftSaveRequest, BillingDraftSummary, BillingOptions, BillingPreviewRequest, BillingPreviewResponse, BillingRosterResponse, StudentBillingContext, BillingPreferences, BillingPaymentDetail, BillingRecordPaymentRequest, BillingQueueCounts, BillingQueueResponse, BillingQueueStage, BillingQueueFilters } from '@/types/billing';
-import type { BillingIntakeContext, BillingAutopayResponse, BillingAutopayStage, BillingAutopayExportScope, BillingAutopayExportPreview, BillingBankRunList, BillingBankRunDetail, BillingBankResultReview } from '@/types/billing';
+import type { BankSelection, BillingIntakeContext, BillingAutopayResponse, BillingAutopayStage, BillingAutopayExportScope, BillingAutopayExportPreview, BillingBankRunList, BillingBankRunDetail, BillingBankResultReview } from '@/types/billing';
 import type { BillingSettings, BillingReceiptTasks, BillingReceiptCount } from '@/types/billing';
 import type { BillingCouponBalance, BillingCouponVerification, BillingCouponReview, BillingCouponImport, BillingBankBranch } from '@/types/billing';
 
@@ -43,15 +43,21 @@ export const billingAPI = {
     fetchAPI<BillingQueueCounts>(`/billing/queue/counts?${queryString({ ...params })}`),
   autopay: (params: { collection_month?: string; stage?: BillingAutopayStage; location?: string; search?: string; tutor_id?: number; offset?: number; limit?: number } = {}) =>
     fetchAPI<BillingAutopayResponse>(`/billing/autopay?${queryString(params)}`),
-  autopayExportPreview: (data: BillingAutopayExportScope, signal?: AbortSignal) =>
+  autopayExportPreview: (data: BillingAutopayExportScope & BankSelection, signal?: AbortSignal) =>
     fetchAPI<BillingAutopayExportPreview>('/billing/autopay/export-preview', { method: 'POST', body: JSON.stringify(data), signal }),
   autopayExport: (data: BillingAutopayExportScope & { expected_content_hash: string }, signal?: AbortSignal) =>
     fetchResponse('/billing/autopay/export', { method: 'POST', body: JSON.stringify(data), signal }),
   bankRuns: (scope: Partial<BillingAutopayExportScope> & { unfinished?: boolean }, signal?: AbortSignal) =>
     fetchAPI<BillingBankRunList>(`/billing/autopay/runs?${queryString({ ...scope })}`, { signal }),
-  saveBankRun: (data: BillingAutopayExportScope & { expected_content_hash: string; idempotency_key: string }, signal?: AbortSignal) =>
+  recordAutopayTransfer: (student: number, payment: string, data: { method: 'cash' | 'bank_transfer'; payment_date: string; amount: number; expected_version: number; idempotency_key: string }, signal?: AbortSignal) =>
+    fetchAPI(`/billing/autopay/manual/${student}/${encodeURIComponent(payment)}`, { method: 'POST', body: JSON.stringify(data), signal }),
+  bankFollowUp: (id: string, data: {action: 'verify' | 'prepare_retry' | 'submit_retry' | 'discard_retry' | 'close'; payment_ids: string[]; expected_version: number; expected_summary: string; reason: string; idempotency_key: string}, signal?: AbortSignal) =>
+    fetchAPI<BillingBankRunDetail>(`/billing/autopay/runs/${encodeURIComponent(id)}/follow-up`, {method: 'POST', body: JSON.stringify(data), signal}),
+  retryBankFile: (id: string, version: number, signal?: AbortSignal) =>
+    fetchResponse(`/billing/autopay/runs/${encodeURIComponent(id)}/retry-file?version=${version}`, { signal }),
+  saveBankRun: (data: BillingAutopayExportScope & BankSelection & { expected_content_hash: string; idempotency_key: string }, signal?: AbortSignal) =>
     fetchAPI<BillingBankRunDetail>('/billing/autopay/runs', { method: 'POST', body: JSON.stringify(data), signal }),
-  bankRun: (id: string, signal?: AbortSignal) => fetchAPI<BillingBankRunDetail>(`/billing/autopay/runs/${encodeURIComponent(id)}`, { signal }),
+  bankRun: (id: string, signal?: AbortSignal) => fetchAPI<BillingBankRunDetail>(`/billing/autopay/runs/${encodeURIComponent(id)}`, { signal, cache: 'no-store' }),
   bankRunFile: (id: string, signal?: AbortSignal) => fetchResponse(`/billing/autopay/runs/${encodeURIComponent(id)}/file`, { signal }),
   submitBankRun: (id: string, data: { expected_version: number; idempotency_key: string; bank_batch_no?: string | null }, signal?: AbortSignal) =>
     fetchAPI<BillingBankRunDetail>(`/billing/autopay/runs/${encodeURIComponent(id)}/submitted`, { method: 'POST', body: JSON.stringify(data), signal }),

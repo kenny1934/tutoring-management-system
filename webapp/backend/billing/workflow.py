@@ -560,7 +560,7 @@ def confirm_draft(db, student_id, draft_id, data, actor, *, as_of, policy=POLICY
     return finish_payment_operation(db, account, payment, data, payload_hash, 'confirmed', actor)
 
 
-def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, policy=POLICY, manual_only=False, guard_collection=False):
+def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, policy=POLICY, manual_only=False, guard_collection=False, bank_override=False):
     if kind in {'receipt', 'sent', 'payment_undone'} or manual_only or guard_collection:
         # Use the owning account for an existing payment. Receipt follow-up
         # survives rollover; guarded batch actions explain earlier-year holds.
@@ -618,7 +618,7 @@ def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, poli
         if data.payment_date > as_of:
             raise ValueError('The payment date cannot be in the future.')
         actual_autopay = detail.review.period.collection.method == 'autopay'
-        if (data.method == 'autopay') != actual_autopay:
+        if not bank_override and (data.method == 'autopay') != actual_autopay:
             raise ValueError('Use the collection method confirmed for this payment.')
         payment.status, payment.paid_at = 'Paid', utc_now()
         payment.payment_date, payment.received_amount, payment.received_method = data.payment_date, data.amount, data.method

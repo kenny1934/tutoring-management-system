@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, RefreshCw } from 'lucide-react';
-import { Badge, Button, Field, Input, Textarea } from '@/components/controls';
+import { Badge, Button, Field, IconButton, Input, Textarea } from '@/components/controls';
 import { Modal } from '@/components/ui/modal';
 import { StudentInfoBadges } from '@/components/ui/student-info-badges';
 import { billingAPI } from '@/lib/billing-api';
@@ -13,14 +13,17 @@ import { downloadBlob } from '@/lib/geometry-utils';
 import type { BillingAutopayExportScope, BillingBankRunDetail } from '@/types/billing';
 import type { BankFileMetadata, SavedBankRun } from './BillingBankRuns';
 import { BillingPayments } from './BillingPayments';
+import { BillingBankReconciliation } from './BillingBankReconciliation';
 import { BillingBankResults } from './BillingBankResults';
 import { BillingDraftFocus } from './BillingDraftReview';
 
-export function BillingBankRunDetails({ id, scope, initial, canWrite, onBusyChange, onChanged }: {
-  id: string; scope: BillingAutopayExportScope; initial?: SavedBankRun; canWrite: boolean;
+export function BillingBankRunDetails({ back, id, scope, initial, canWrite, onBusyChange, onChanged }: {
+  back: React.ReactNode; id: string; scope: BillingAutopayExportScope; initial?: SavedBankRun; canWrite: boolean;
   onBusyChange: (busy: boolean) => void; onChanged: (run: BillingBankRunDetail) => void;
 }) {
   const [run, setRun] = useState<BillingBankRunDetail | null>(() => initial ? checkBankRun(initial.run, id, scope) : null);
+  const [tab, setTab] = useState<'collection' | 'reports' | 'activity'>('collection');
+  const [reportId, setReportId] = useState<string>();
   const [generation, setGeneration] = useState(0);
   const [loading, setLoading] = useState(!initial);
   const [sourceError, setSourceError] = useState<string | null>(null);
@@ -49,7 +52,13 @@ export function BillingBankRunDetails({ id, scope, initial, canWrite, onBusyChan
   const locked = busy || childBusy;
   const safe = !!run && !loading && !sourceError && !stale;
   const hasResults = !!run?.latest_import;
-  const collapseFile = !!run?.submitted_at || hasResults;
+  const submittedFile = !!run?.submitted_at || hasResults;
+  const summary = run?.reconciliation;
+  const reviewing = !!summary && tab === 'collection';
+  const status = summary?.closed ? 'Completed' : summary?.retry_file ? (summary.retry_submitted ? 'Awaiting results' : 'Retry file prepared')
+    : summary?.can_close && !summary.rows.some(r => r.needs_verification && !r.verified) ? 'Ready to close'
+    : run?.reports?.some(r => r.can_confirm) ? 'Ready to record'
+    : summary || run?.latest_import?.review_count ? 'Needs attention' : run ? bankRunStatus[run.status] : 'Loading run';
   const openPayment = (paymentId: string, studentId: number, trigger: HTMLButtonElement) => { paymentTrigger.current = trigger; setPayment({ id: paymentId, studentId }); };
   const formKey = JSON.stringify([id, run?.version, form, batch.trim(), reason.trim()]);
 
@@ -105,41 +114,72 @@ export function BillingBankRunDetails({ id, scope, initial, canWrite, onBusyChan
     <section aria-label={downloaded ? 'Downloaded bank file' : 'Bank file summary'} className="space-y-2 rounded border border-line p-3">
         <p className="break-all text-xs">{downloaded?.filename ?? run.filename}</p>
         <div className="flex flex-wrap justify-between gap-2 text-sm"><span>{plural(downloaded?.payment_count ?? run.payment_count, 'payment')}</span><strong className="tabular-nums">{formatMOP(Number(downloaded?.total_amount ?? run.total_amount), 2)}</strong></div>
-        <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-ink-subtle">Saved {formatShortDate(run.created_at)} · {run.created_by_name}</p>{downloaded && <Badge tone="success">Downloaded</Badge>}</div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-ink-subtle">Saved {formatShortDate(run.created_at)} by {run.created_by_name}</p>{downloaded && <Badge tone="success">Downloaded</Badge>}</div>
         {downloaded && <div className="flex items-center justify-end gap-2"><code className="text-sm tabular-nums">{downloaded.total_amount}</code><Button size="sm" icon={Copy} disabled={locked} onClick={() => { void act('copy'); }}>Copy total</Button></div>}
       </section>
   );
 
-  return <section ref={detailsFocus} tabIndex={-1} className="space-y-4" aria-label="Saved bank run">
-    <div className="flex flex-wrap items-center justify-between gap-2"><Badge tone={run?.status === 'needs_attention' ? 'warning' : run?.status === 'processed' ? 'success' : 'neutral'}>{run ? bankRunStatus[run.status] : 'Loading run'}</Badge><Button size="sm" icon={RefreshCw} disabled={locked || loading} onClick={() => { setStale(true); setGeneration(value => value + 1); }}>Refresh run</Button></div>
+  return <section ref={detailsFocus} tabIndex={-1} className="space-y-3 outline-none!" aria-label="Saved bank run">
+    <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:flex sm:gap-3">
+      <div>{back}</div>
+      <div className="col-span-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 sm:justify-start">
+        <h3 className="text-base font-semibold">{scope.branch} {new Date(scope.collection_month + '-01T00:00:00').toLocaleDateString('en-US', {month:'long', year:'numeric'})}</h3>
+        <Badge tone={run?.status === 'needs_attention' ? 'warning' : run?.status === 'processed' ? 'success' : 'neutral'}>{status}</Badge>
+      </div>
+      <IconButton className="col-start-2 row-start-1 ml-auto" label="Refresh run" icon={RefreshCw} disabled={locked || loading} onClick={() => { setStale(true); setGeneration(value => value + 1); }} /></div>
     {loading && <p role="status" className="text-sm text-ink-subtle">Refreshing run details…</p>}
     {(sourceError || failure) && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{sourceError || failure}</p>}
     {stale && <p className="text-xs text-amber-800 dark:text-amber-300">Refresh the run before continuing.</p>}
     {run && <>
-      <BankRunProgress run={run} />
+      {summary && <nav aria-label="Collection views" className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 border-b border-line sm:flex sm:gap-x-5">
+        {(['collection', 'reports', 'activity'] as const).map(key => <button type="button" key={key} aria-pressed={tab === key}
+          className="min-h-11 border-b-2 border-transparent py-1 text-balance text-sm max-[370px]:text-xs aria-pressed:border-accent-ink aria-pressed:font-semibold hover:text-accent-ink"
+          disabled={locked} onClick={() => { setReportId(undefined); setTab(key); }}>
+          {key === 'collection' ? 'Collection' : key === 'reports' ? 'Bank submissions (' + (run.reports?.length ?? 0) + ')' : 'Activity'}
+        </button>)}
+      </nav>}
       {downloaded && run.status === 'prepared' && canWrite && <p role="status" className="text-sm">Upload the file in the bank portal first, then return here and select <strong>Mark as uploaded</strong>.</p>}
       {notice && <p ref={noticeFocus} tabIndex={-1} role="status" className="text-sm">{notice}</p>}
-      {run.submitted_at && !hasResults && <p className="text-xs text-ink-subtle">Upload confirmed {formatShortDate(run.submitted_at)}{run.bank_batch_no ? ` · Batch ${run.bank_batch_no}` : ''}</p>}
+      {run.submitted_at && !hasResults && <p className="text-xs text-ink-subtle">Upload confirmed {formatShortDate(run.submitted_at)}{run.bank_batch_no ? ` (Batch ${run.bank_batch_no})` : ''}</p>}
       {run.discard_reason && <p className="text-sm">{run.discard_reason}</p>}
       {!!run.issues.length && <ul className="space-y-1 text-xs text-amber-800 dark:text-amber-300">{run.issues.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>}
-      <BillingBankResults run={run} disabled={locked || !safe} canWrite={canWrite && safe} onBusyChange={reportChildBusy} onRunRefresh={() => { setStale(true); setGeneration(value => value + 1); }} onRunVersion={version => setRun(current => current && ({ ...current, version }))} onReviewChange={review => setRun(current => current && ({ ...current, version: review.run_version, latest_import_id: review.id, latest_import: review }))} onOpenPayment={openPayment} />
-      {collapseFile ? <details key={run.latest_import?.id ?? 'submitted'} className="rounded border border-line"><summary className="cursor-pointer px-3 py-2 text-xs">File details</summary><div className="space-y-2 p-3 pt-0">{fileSummary}<Button size="sm" icon={Download} disabled={!safe || locked || !run.can_download} onClick={() => { void act('download'); }}>Download Excel</Button></div></details> : fileSummary}
-      {(!collapseFile || (canWrite && (run.can_submit || run.can_discard))) && <div className="flex flex-wrap gap-2">{!collapseFile && <Button size="sm" icon={Download} disabled={!safe || locked || !run.can_download} onClick={() => { void act('download'); }}>Download Excel</Button>}{canWrite && run.can_submit && <Button size="sm" variant={form === 'submit' ? 'secondary' : 'primary'} disabled={!safe || locked} onClick={() => { setForm(form === 'submit' ? null : 'submit'); setConfirmed(null); }}>Mark as uploaded</Button>}{canWrite && run.can_discard && <Button size="sm" variant="quiet" disabled={!safe || locked} onClick={() => { setForm(form === 'discard' ? null : 'discard'); setConfirmed(null); }}>Discard run</Button>}</div>}
+      {summary && <div hidden={!reviewing}><BillingBankReconciliation active={reviewing} onReports={id => {setReportId(id); setTab('reports');}} run={run} disabled={locked || !safe}
+        writable={canWrite && safe} onBusy={reportChildBusy} onOpen={openPayment}
+        reloadReview={async signal => {
+          const next = checkBankRun(await billingAPI.bankRun(id, signal), id, scope);
+          if (signal.aborted || !active.current || next.version < run.version || !next.reconciliation)
+            throw new Error('Refresh the run before reviewing this payment.');
+          setRun(next);
+          onChanged(next);
+          return next.reconciliation;
+        }}
+        onRefresh={() => { setStale(true); setGeneration(value => value + 1); }} /></div>}
+      {(!summary || tab === 'reports') && <>
+      <BillingBankResults initialReport={reportId} onCollection={summary ? () => { setReportId(undefined); setTab('collection'); } : undefined} run={run} disabled={locked || !safe} canWrite={canWrite && safe} onBusyChange={reportChildBusy} onRunRefresh={() => { setStale(true); setGeneration(value => value + 1); }} onRunVersion={version => setRun(current => current && ({ ...current, version }))} onReviewChange={review => setRun(current => current && ({ ...current, version: review.run_version, latest_import_id: review.id, latest_import: review }))} onOpenPayment={openPayment} />
+      {!submittedFile && fileSummary}
+      {(!submittedFile || (canWrite && (run.can_submit || run.can_discard))) && <div className="flex flex-wrap gap-2">{!submittedFile && <Button size="sm" icon={Download} disabled={!safe || locked || !run.can_download} onClick={() => { void act('download'); }}>Download Excel</Button>}{canWrite && run.can_submit && <Button size="sm" variant={form === 'submit' ? 'secondary' : 'primary'} disabled={!safe || locked} onClick={() => { setForm(form === 'submit' ? null : 'submit'); setConfirmed(null); }}>Mark as uploaded</Button>}{canWrite && run.can_discard && <Button size="sm" variant="quiet" disabled={!safe || locked} onClick={() => { setForm(form === 'discard' ? null : 'discard'); setConfirmed(null); }}>Discard run</Button>}</div>}
+      {form === 'discard' && <p className="text-sm">To revise this file, discard it and prepare a new one. Delete any downloaded copies. They cannot be withdrawn from the bank.</p>}
       {form && <div className="space-y-3 rounded border border-line p-3">{form === 'submit' ? <Field label="Bank batch number (optional)" id="bank-run-batch"><Input maxLength={100} disabled={locked} value={batch} onChange={event => setBatch(event.target.value)} /></Field> : <Field label="Reason" id="bank-run-discard"><Textarea maxLength={1000} disabled={locked} value={reason} onChange={event => setReason(event.target.value)} /></Field>}<label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={locked || !safe} checked={confirmed === formKey} onChange={event => setConfirmed(event.target.checked ? formKey : null)} />{form === 'submit' ? 'I uploaded this file in the bank portal.' : 'I have not uploaded this file to the bank.'}</label><Button size="sm" variant={form === 'submit' ? 'primary' : 'danger'} disabled={!safe || locked || confirmed !== formKey || (form === 'discard' && !reason.trim())} onClick={() => { void act(form); }}>{form === 'submit' ? 'Save upload confirmation' : 'Confirm discard'}</Button></div>}
-      {!hasResults && <details className="border-t border-line pt-3"><summary className="cursor-pointer text-sm">Payments in this file</summary><div className="mt-3 divide-y divide-line rounded border border-line">{run.export_preview.rows.map(row => <div key={row.payment_id} className="space-y-1 p-3"><StudentInfoBadges compact nameHref={`/students/${row.student.id}`} student={{ student_name: row.student.student_name, school_student_id: row.student.school_student_id ?? undefined }} /><div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className="font-mono">{row.contract_no} · {formatMOP(Number(row.amount), 2)}</span><Button size="sm" variant="quiet" disabled={locked} onClick={event => { openPayment(row.payment_id, row.student.id, event.currentTarget); }}>Payment details</Button></div></div>)}</div></details>}
-      {!!run.history.length && <details className="border-t border-line pt-3"><summary className="cursor-pointer text-sm">Activity</summary><ul className="mt-2 space-y-2 text-xs">{run.history.map((event, index) => <li key={index}>{({ prepared: 'File saved', submitted: 'Upload confirmed', discarded: 'Run discarded', results_uploaded: 'Results imported', results_recorded: 'Payments recorded' } as Record<string, string>)[event.kind] || 'Run updated'} · {event.actor_name} · {formatShortDate(event.created_at)}</li>)}</ul></details>}
+      {!hasResults && <section className="border-t border-line pt-3"><h4 className="text-sm font-semibold">Payments in this file</h4><div className="mt-3 divide-y divide-line rounded border border-line">{run.export_preview.rows.map(row => <div key={row.payment_id} className="space-y-1 p-3"><StudentInfoBadges nameHref={`/students/${row.student.id}`} student={{ student_name: row.student.student_name, school_student_id: row.student.school_student_id ?? undefined }} /><div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className="font-mono">{row.contract_no} <strong className="ml-2">{formatMOP(Number(row.amount), 2)}</strong></span><Button size="sm" variant="quiet" disabled={locked} onClick={event => { openPayment(row.payment_id, row.student.id, event.currentTarget); }}>Payment details</Button></div></div>)}</div></section>}
+      </>}
+      {submittedFile && (!summary || tab === 'activity') && <section aria-label="File details" className="grid items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0 text-sm"><strong className="[overflow-wrap:anywhere]">{run.filename}</strong>
+          <p>{plural(run.payment_count, 'payment')} <strong className="ml-2">{formatMOP(Number(run.total_amount), 2)}</strong></p>
+          <p>Saved {formatShortDate(run.created_at)} by {run.created_by_name}</p>
+        </div>
+        <Button size="sm" icon={Download} disabled={!safe || locked || !run.can_download} onClick={() => { void act('download'); }}>Download Excel</Button>
+      </section>}
+      {(!summary || tab === 'activity') && !!run.history.length && <section aria-label="Activity">
+        {!summary && <h3 className="text-sm font-semibold">Activity</h3>}
+        <ul className="divide-y divide-line text-sm">{[...run.history].reverse().map((event, index) => <li key={index} className="space-y-2 py-3 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap justify-between gap-x-3 gap-y-1"><span><strong>{({ verify: 'Verified',  prepared: 'File saved', submitted: 'Upload confirmed', discarded: 'Run discarded', results_uploaded: 'Results imported', results_recorded: 'Payments recorded', prepare_retry: 'Retry prepared', submit_retry: 'Retry uploaded', discard_retry: 'Retry discarded', closed: 'Collection closed' } as Record<string, string>)[event.kind] || 'Run updated'}</strong> by {event.actor_name}</span><time className="text-ink-subtle" dateTime={event.created_at}>{formatShortDate(event.created_at)}</time></div>
+          {event.note && <p className="break-words">{event.note}</p>}
+          {!!event.payment_ids?.length && <ul className="flex flex-wrap gap-1">{event.payment_ids.map(id => {
+              const entry = run.export_preview.rows.find(row => row.payment_id === id);
+              return <li key={id} className="rounded bg-wash px-2 py-1">{entry?.student.student_name} ({entry?.contract_no})</li>;
+            })}</ul>}
+        </li>)}</ul></section>}
     </>}
     {payment && <Modal isOpen title="Payment" size="xl" persistent={childBusy} onClose={() => { if (!childBusyNow.current) setPayment(null); }}><BillingDraftFocus trigger={paymentTrigger}><BillingPayments inline studentId={payment.studentId} initialPaymentId={payment.id} canWrite={false} onChanged={() => {}} onBusyChange={reportChildBusy} /></BillingDraftFocus></Modal>}
   </section>;
-}
-
-function BankRunProgress({ run }: { run: BillingBankRunDetail }) {
-  const review = run.latest_import;
-  const complete = !!review && review.rows.length === run.payment_count && review.rows.every(row => row.record_status === 'recorded');
-  const steps = [
-    { label: 'File saved', done: true }, { label: 'Uploaded to bank', done: !!run.submitted_at },
-    { label: 'Results imported', done: !!review }, { label: 'Payments recorded', done: complete },
-  ];
-  const current = run.status === 'discarded' ? -1 : steps.findIndex(step => !step.done);
-  return <div className="space-y-2"><ol aria-label="Bank run progress" className="grid grid-cols-4 gap-2">{steps.map((step, index) => <li key={step.label} aria-current={current === index ? 'step' : undefined} className="min-w-0 space-y-1 text-xs leading-5"><div className={`flex h-5 w-5 items-center justify-center rounded-full border ${step.done ? 'border-green-600 bg-green-50 text-green-800 dark:border-green-600 dark:bg-green-950 dark:text-green-300' : current === index ? 'border-primary text-accent-ink' : 'border-line text-ink-subtle'}`}>{step.done ? <Check className="h-3 w-3" aria-hidden="true" /> : index + 1}</div><p className={step.done || current === index ? 'text-ink' : 'text-ink-subtle'}>{step.label}</p></li>)}</ol>{review && !complete && <p className="text-xs text-ink-subtle">{review.recorded_count} of {run.payment_count} payments recorded{review.review_count ? ` · ${review.review_count} to check` : ''}{review.failed_count ? ` · ${review.failed_count} not collected` : ''}</p>}</div>;
 }
