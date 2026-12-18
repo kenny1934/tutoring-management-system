@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import useSWR, { useSWRConfig } from 'swr';
 import { autoUpdate, flip, FloatingPortal, offset, shift, useClick, useDismiss, useFloating, useFocus, useHover, useInteractions, useRole } from '@floating-ui/react';
-import { AlertCircle, CheckCircle2, ChevronRight, ClipboardList, FileSpreadsheet, Info, Landmark, RefreshCw, SkipForward } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronRight, ClipboardList, FilePenLine, FileSpreadsheet, Info, Landmark, ReceiptText, RefreshCw, SkipForward, XCircle } from 'lucide-react';
 import { Badge, Button, Field, IconButton, Input, PageHeader, Select, buttonClasses } from '@/components/controls';
 import { PageSurface } from '@/components/layout/PageSurface';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
@@ -32,7 +32,7 @@ const STAGES = [
   { value: 'ready', label: 'Ready', icon: CheckCircle2, colour: 'text-green-700 dark:text-green-400', help: 'Enrollments are confirmed and bank authorisation is ready. Suggested notice and debit dates do not prevent collection.' },
   { value: 'attention', label: 'Needs attention', icon: AlertCircle, colour: 'text-amber-700 dark:text-amber-400', help: 'A payment or enrollment needs checking. See the reason on each row.' },
   { value: 'prepare', label: 'To prepare', icon: ClipboardList, colour: 'text-blue-700 dark:text-blue-400', help: 'Review and create enrollments here. Saved drafts stay here until confirmed.' },
-  { value: 'skipped', label: 'Skipped', icon: SkipForward, colour: 'text-ink-subtle', help: 'No debit is due. Check for prepaid lessons, manual payment or cancelled enrollments.' },
+  { value: 'skipped', label: 'Skipped', icon: SkipForward, colour: 'text-ink-subtle', help: 'Skipped payments are excluded from Autopay. Check unpaid manual payments.' },
 ] as const;
 
 function AutopayStageTab({ item, selected, count, id, onSelect, onKeyDown }: {
@@ -94,6 +94,35 @@ function onlyAuthorisation(row: BillingAutopayRow) {
 
 const BANK_FOLLOW_UP = { prepared: 'File saved', awaiting_results: 'Awaiting bank results', rejected: 'Not collected', review: 'Needs review', record_payment: 'Ready to record', recorded: 'Recorded' };
 
+const rowActionStyle = 'min-h-9 bg-accent-ink/10 text-accent-ink hover:bg-accent-ink/20 dark:text-accent-ink';
+
+function renewalLabel(row: BillingAutopayRow) {
+  return row.draft_id ? 'Continue renewal' : 'Renew enrollment';
+}
+
+function stageStatus(row: BillingAutopayRow) {
+  if (row.stage === 'prepare') {
+    return row.draft_id
+      ? { label: 'Draft', tone: 'info', icon: FilePenLine, codes: ['DRAFT_NOT_CONFIRMED'] } as const
+      : { label: 'Not started', tone: 'neutral', icon: ClipboardList, codes: ['ENROLLMENT_NOT_PREPARED', 'CREATE_ENROLLMENT'] } as const;
+  }
+  if (row.stage !== 'skipped') return null;
+  if (row.payment_status === 'Paid') {
+    return { label: 'Paid', tone: 'success', icon: CheckCircle2, codes: ['ALREADY_PAID', 'PAID', 'PREPAID'] } as const;
+  }
+  if (row.payment_status === 'Cancelled') {
+    return { label: 'Cancelled', tone: 'neutral', icon: XCircle, codes: ['CANCELLED'] } as const;
+  }
+  if (row.payment_status === 'Pending Payment' && row.collection?.method === 'manual') {
+    return { manualUnpaid: true, label: 'Unpaid', tone: 'warning', icon: AlertCircle, codes: ['MANUAL_COLLECTION'] } as const;
+  }
+  // Legacy coverage can include waived lessons without a CSM payment.
+  if (!row.payment_id && row.reasons.some(reason => reason.code === 'PREPAID')) {
+    return { label: 'Lessons covered', tone: 'success', icon: CheckCircle2, codes: ['PREPAID'] } as const;
+  }
+  return null;
+}
+
 function AutopayRow({ row, onOpen, onOpenRun, onAuthorisation, onPrepare, onReview }: { row: BillingAutopayRow; onOpen: (trigger: HTMLButtonElement) => void; onOpenRun?: (trigger: HTMLButtonElement) => void; onAuthorisation?: (trigger: HTMLButtonElement) => void; onPrepare?: (trigger: HTMLButtonElement) => void; onReview?: (trigger: HTMLButtonElement) => void }) {
   const student = row.student;
   const estimated = row.amount_basis === 'estimate';
@@ -101,50 +130,65 @@ function AutopayRow({ row, onOpen, onOpenRun, onAuthorisation, onPrepare, onRevi
   const bank = row.bank_run;
   const bankLabel = bank && BANK_FOLLOW_UP[bank.follow_up];
   const ready = !bank && row.stage === 'ready';
+  const status = stageStatus(row);
+  const manualUnpaid = status && 'manualUnpaid' in status;
+  const manualDue = manualUnpaid ? row.collection?.due_before_lesson : null;
   const checks = new Set<string>();
   if (bank && (bank.follow_up === 'review' || bank.follow_up === 'rejected') && bank.reason && bank.reason !== bankLabel) {
     checks.add(bank.reason);
   }
   for (const reason of row.reasons) {
+    if (status?.codes.some(code => code === reason.code)) continue;
+    if (row.stage === 'prepare' && reason.code === 'MANUAL_COLLECTION' && method === 'manual') continue;
     if (reason.code === 'READY' && (bank || ready)) continue;
     if (reason.label === bankLabel || (bank && reason.label === bank.reason)) continue;
     if (reason.code === 'MANDATE_NOT_READY' && onAuthorisation) checks.add('Bank authorisation required');
     else if (reason.code === 'OUTSTANDING_PAYMENT' && onOpenRun && !bank) checks.add('Earlier Autopay fee unpaid');
     else checks.add(reason.label);
   }
-  if (!bank && !ready && !checks.size) checks.add('Review details');
+  if (!bank && !ready && !status && !checks.size) checks.add('Review details');
   // Details already offers enrollment review or preparation before the bank file.
   const action = onAuthorisation && !onReview && !onPrepare ? { label: 'Record authorisation', open: onAuthorisation, icon: Landmark }
     : onOpenRun && (bank || row.stage === 'attention') ? { label: 'Open bank file', open: onOpenRun, icon: Landmark }
     : onReview ? { label: 'Review enrollment', open: onReview, icon: ClipboardList }
-    : onPrepare ? { label: row.draft_id ? 'Review draft' : 'Renew enrollment', open: onPrepare, icon: ClipboardList }
+    : onPrepare ? { label: renewalLabel(row), open: onPrepare, icon: ClipboardList }
     : null;
+  const paymentLink = !action && !bank && manualUnpaid && row.payment_id
+    ? `/billing/students/${student.id}?view=payments&payment=${encodeURIComponent(row.payment_id)}` : null;
+  const inlineStatus = (ready || status) && !bank && !manualDue && !checks.size;
   const detailsLabel = `Details for ${student.student_name}`;
   return <article aria-label={`${student.student_name} autopay`} className={cn('grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-5 gap-y-3 border-t border-line px-3 py-3 first:border-t-0 sm:px-4 lg:items-center', AUTOPAY_COLUMNS)}>
     <div className="col-span-2 min-w-0 space-y-1.5 lg:col-span-1">
       <StudentInfoBadges nameHref={`/students/${student.id}`} student={{ student_name: student.student_name, school_student_id: student.school_student_id ?? undefined, home_location: student.home_location ?? undefined, grade: student.grade ?? undefined, lang_stream: student.lang_stream ?? undefined, school: student.school ?? undefined }} showLocationPrefix />
       <div className="flex items-center gap-2">
         <PaymentMethodBadge method={method} />
-        {action && <IconButton size="sm" icon={Info} label={detailsLabel} title="Payment details" onClick={event => onOpen(event.currentTarget)} />}
+        {(action || paymentLink) && <IconButton size="sm" icon={Info} label={detailsLabel} title="Payment details" onClick={event => onOpen(event.currentTarget)} />}
       </div>
     </div>
     <div className="min-w-0 text-xs"><span className="text-ink-subtle lg:hidden">Lessons: </span><span>{dates(row.coverage_from, row.coverage_through)}</span>{row.lesson_count != null && <p className="mt-1 text-ink-subtle">{plural(row.lesson_count, 'session')}</p>}</div>
-    <div className="text-right text-sm font-semibold tabular-nums">{amountLabel(row)}{row.payment_status === 'Paid' ? <p className="mt-0.5 text-[11px] font-normal text-green-700 dark:text-green-400">Paid</p> : estimated && <p className="mt-0.5 text-[11px] font-normal text-ink-subtle">{row.origin === 'projection' ? 'Est. tuition' : 'Draft amount'}</p>}</div>
-    <div className={cn('min-w-0 space-y-1 text-sm [overflow-wrap:anywhere]', ready && !checks.size ? 'self-center' : 'col-span-2 lg:col-span-1')}>
-      {ready && <Badge tone="success"><CheckCircle2 className="size-3.5" aria-hidden />Ready</Badge>}
-      {bank && <Badge tone={bank.follow_up === 'review' || bank.follow_up === 'rejected' ? 'warning' : bank.follow_up === 'recorded' ? 'success' : 'neutral'}>{bankLabel}</Badge>}
-      {[...checks].map(label => <div key={label} className="flex items-start gap-1.5">
-        {row.stage === 'attention' && !bank && <AlertCircle aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />}
-        <span>{label}</span>
-      </div>)}
-    </div>
-    <div className={cn('flex justify-end', !(ready && !checks.size) && 'col-span-2 lg:col-span-1')}>
-      {action ? <Button size="sm" variant="quiet" className="min-h-9 bg-accent-ink/10 text-accent-ink hover:bg-accent-ink/20 dark:text-accent-ink"
-        onClick={event => action.open(event.currentTarget)} aria-label={`${action.label} for ${student.student_name}`}>
-        <action.icon className="size-4" aria-hidden />{action.label}
-      </Button> : <Button size="sm" variant="quiet" onClick={event => onOpen(event.currentTarget)} aria-label={detailsLabel}>
-        Details<ChevronRight className="size-4" aria-hidden />
-      </Button>}
+    <div className="text-right text-sm font-semibold tabular-nums">{amountLabel(row)}{row.payment_status === 'Paid' && row.stage !== 'skipped' ? <p className="mt-0.5 text-[11px] font-normal text-green-700 dark:text-green-400">Paid</p> : estimated && <p className="mt-0.5 text-[11px] font-normal text-ink-subtle">{row.origin === 'projection' ? 'Est. tuition' : 'Draft amount'}</p>}</div>
+    <div className={inlineStatus ? 'col-span-2 flex flex-wrap items-center justify-between gap-2 lg:contents' : 'contents'}>
+      <div className={cn('min-w-0 space-y-1 text-sm [overflow-wrap:anywhere]', inlineStatus ? 'self-center' : 'col-span-2 lg:col-span-1')}>
+        {status && <Badge tone={status.tone} className="text-xs"><status.icon className="size-3.5" aria-hidden />{status.label}</Badge>}
+        {manualDue && <p>Due before {formatShortDate(manualDue)}</p>}
+        {ready && <Badge tone="success"><CheckCircle2 className="size-3.5" aria-hidden />Ready</Badge>}
+        {bank && <Badge tone={bank.follow_up === 'review' || bank.follow_up === 'rejected' ? 'warning' : bank.follow_up === 'recorded' ? 'success' : 'neutral'}>{bankLabel}</Badge>}
+        {[...checks].map(label => <div key={label} className="flex items-start gap-1.5">
+          {row.stage === 'attention' && !bank && <AlertCircle aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />}
+          <span>{label}</span>
+        </div>)}
+      </div>
+      <div className={cn('flex justify-end', !inlineStatus && 'col-span-2 lg:col-span-1')}>
+        {action ? <Button size="sm" variant="quiet" className={rowActionStyle}
+          onClick={event => action.open(event.currentTarget)} aria-label={`${action.label} for ${student.student_name}`}>
+          <action.icon className={cn("size-4", row.stage === "prepare" && "hidden min-[360px]:block")} aria-hidden />{action.label}
+        </Button> : paymentLink ? <Link href={paymentLink} aria-label={`Open payment for ${student.student_name}`}
+          className={cn(buttonClasses({ size: 'sm', variant: 'quiet' }), rowActionStyle)}>
+          <ReceiptText className="size-4" aria-hidden />Open payment
+        </Link> : <Button size="sm" variant="quiet" onClick={event => onOpen(event.currentTarget)} aria-label={detailsLabel}>
+          Details<ChevronRight className="size-4" aria-hidden />
+        </Button>}
+      </div>
     </div>
   </article>;
 }
@@ -163,20 +207,26 @@ function AutopayDetails({ row, trigger, onClose, checking, checkError, onRetry, 
   const busy = paymentBusy || authorisationBusy;
   const hasPayment = row.origin === 'payment' && !!row.payment_id;
   const unverified = checking || !!checkError;
+  const draft = row.stage === 'prepare' && !!row.draft_id;
+  const reasons = row.reasons.filter(reason =>
+    !(draft && reason.code === 'DRAFT_NOT_CONFIRMED') &&
+    !(hasPayment && ['READY', 'PAID'].includes(reason.code)) &&
+    !(reason.code === 'MANDATE_NOT_READY' && row.recorded_payment_method === 'autopay' && !row.mandate_ready)
+  );
   return <Modal isOpen title={hasPayment ? 'Payment' : 'Autopay details'} size={hasPayment ? 'lg' : 'md'} persistent={busy} onClose={() => { if (!busy) onClose(); }}>
     <BillingDraftFocus trigger={trigger}>
       {unverified && <div className="space-y-2 text-sm" role={checkError ? 'alert' : 'status'}><p>{checkError || 'Checking collection…'}</p>{checkError && <Button size="sm" onClick={onRetry}>Retry collection</Button>}</div>}
       {/* Preserve the viewer during a refresh so an in-flight read or copy can finish. */}
       <div className="space-y-4" hidden={unverified} inert={unverified}>
-        <div className="flex flex-wrap items-center justify-between gap-2"><StudentInfoBadges nameHref={`/students/${row.student.id}`} student={{ student_name: row.student.student_name, school_student_id: row.student.school_student_id ?? undefined, home_location: row.student.home_location ?? undefined }} showLocationPrefix />{!hasPayment && <PaymentMethodBadge method={row.collection?.method ?? row.recorded_payment_method ?? null} />}<Badge tone={row.stage === 'ready' ? 'success' : row.stage === 'attention' ? 'warning' : 'neutral'}>{STAGES.find(stage => stage.value === row.stage)?.label}</Badge></div>
-        {row.issues?.length ? <BillingChecks issues={row.issues} presentation="attention" studentId={row.student.id} representedByControls={row.recorded_payment_method === 'autopay' && !row.mandate_ready ? ['MANDATE_NOT_READY'] : []} onRecordsChanged={onRecordsChanged} recordsDisabled={busy || unverified} /> : row.reasons.some(reason => (!hasPayment || !['READY', 'PAID'].includes(reason.code)) && !(reason.code === 'MANDATE_NOT_READY' && row.recorded_payment_method === 'autopay' && !row.mandate_ready)) && <ul className="space-y-1 text-sm">{row.reasons.filter(reason => (!hasPayment || !['READY', 'PAID'].includes(reason.code)) && !(reason.code === 'MANDATE_NOT_READY' && row.recorded_payment_method === 'autopay' && !row.mandate_ready)).map((reason, index) => <li key={`${reason.code}:${index}`}>{reason.label}</li>)}</ul>}
+        <div className="flex flex-wrap items-center justify-between gap-2"><StudentInfoBadges nameHref={`/students/${row.student.id}`} student={{ student_name: row.student.student_name, school_student_id: row.student.school_student_id ?? undefined, home_location: row.student.home_location ?? undefined }} showLocationPrefix />{!hasPayment && <PaymentMethodBadge method={row.collection?.method ?? row.recorded_payment_method ?? null} />}{draft ? <Badge tone="info"><FilePenLine className="size-3.5" aria-hidden />Draft</Badge> : <Badge tone={row.stage === 'ready' ? 'success' : row.stage === 'attention' ? 'warning' : 'neutral'}>{STAGES.find(stage => stage.value === row.stage)?.label}</Badge>}</div>
+        {row.issues?.length ? <BillingChecks issues={row.issues} presentation="attention" studentId={row.student.id} representedByControls={row.recorded_payment_method === 'autopay' && !row.mandate_ready ? ['MANDATE_NOT_READY'] : []} onRecordsChanged={onRecordsChanged} recordsDisabled={busy || unverified} /> : reasons.length > 0 && <ul className="space-y-1 text-sm">{reasons.map((reason, index) => <li key={`${reason.code}:${index}`}>{reason.label}</li>)}</ul>}
         {row.recorded_payment_method === 'autopay' && <BillingPaymentSettings studentId={row.student.id} studentName={row.student.student_name} presentation="authorisation-inline" initialAuthorisationOpen={authorisationOpen} recordedMethod={row.recorded_payment_method} mandateReady={row.mandate_ready} storageAvailable={preferencesAvailable} canWrite={canEditAuthorisation && !unverified} onSaved={onSaved} onBusyChange={setAuthorisationBusy} />}
         {hasPayment ? <BillingPayments key={row.payment_id} inline presentation="renewal" studentId={row.student.id} initialPaymentId={row.payment_id} canWrite={false} onChanged={() => {}} onBusyChange={setPaymentBusy} /> : <>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm"><dt className="text-ink-subtle">Lessons</dt><dd>{dates(row.coverage_from, row.coverage_through)}{row.lesson_count != null && <span className="mt-1 block text-xs">{plural(row.lesson_count, 'session')}</span>}</dd><dt className="text-ink-subtle">{row.amount_basis === 'estimate' ? row.origin === 'projection' ? 'Est. tuition' : 'Draft amount' : 'Amount'}</dt><dd>{amountLabel(row)}</dd></dl>
           {row.amount_basis === 'estimate' && <p className="text-xs text-ink-subtle">Confirm the amount when reviewing the enrollment.</p>}
         </>}
         {row.collection && <dl className={cn("grid gap-2 border-t border-line pt-3 text-xs", !hasPayment && "sm:grid-cols-2")}><div><dt className="text-ink-subtle">Suggested notice</dt><dd className="mt-1">{dates(row.collection.notice_from, row.collection.notice_to)}</dd></div>{!hasPayment && <div><dt className="text-ink-subtle">{row.collection.method === 'autopay' ? 'Suggested bank debit' : 'Manual payment due'}</dt><dd className="mt-1">{row.collection.method === 'autopay' ? dates(row.collection.debit_from, row.collection.debit_to) : formatShortDate(row.collection.due_before_lesson)}</dd></div>}</dl>}
-        {(onPrepare || onReview || onOpenRun || (!hasPayment && !onlyAuthorisation(row))) && <div className="flex justify-end border-t border-line pt-3">{onReview ? <Button size="sm" variant="primary" disabled={busy || unverified} onClick={event => onReview(event.currentTarget)}>Review enrollment<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Button> : onPrepare ? <Button size="sm" variant="primary" disabled={busy || unverified} onClick={event => onPrepare(event.currentTarget)}>{row.draft_id ? 'Review draft' : 'Renew enrollment'}<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Button> : onOpenRun ? <Button size="sm" variant="primary" disabled={busy || unverified} onClick={event => onOpenRun(event.currentTarget)}>Bank file &amp; results<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Button> : !hasPayment && <Link aria-disabled={busy} tabIndex={busy ? -1 : undefined} onClick={event => { if (busy) event.preventDefault(); }} href={row.action_url || `/billing/students/${row.student.id}`} className={buttonClasses({ size: 'sm', variant: 'secondary' })}>Review payment plan<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>}</div>}
+        {(onPrepare || onReview || onOpenRun || (!hasPayment && !onlyAuthorisation(row))) && <div className="flex justify-end border-t border-line pt-3">{onReview ? <Button size="sm" variant="primary" disabled={busy || unverified} onClick={event => onReview(event.currentTarget)}>Review enrollment<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Button> : onPrepare ? <Button size="sm" variant="primary" disabled={busy || unverified} onClick={event => onPrepare(event.currentTarget)}>{renewalLabel(row)}<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Button> : onOpenRun ? <Button size="sm" variant="primary" disabled={busy || unverified} onClick={event => onOpenRun(event.currentTarget)}>Bank file &amp; results<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Button> : !hasPayment && <Link aria-disabled={busy} tabIndex={busy ? -1 : undefined} onClick={event => { if (busy) event.preventDefault(); }} href={row.action_url || `/billing/students/${row.student.id}`} className={buttonClasses({ size: 'sm', variant: 'secondary' })}>Review payment plan<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>}</div>}
       </div>
     </BillingDraftFocus>
   </Modal>;
@@ -403,7 +453,7 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
     <section role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${stage}-tab`} aria-busy={state.isValidating || searchPending} className="space-y-3">
       {(state.isLoading || state.isValidating || searchPending) && <p role="status" className="py-6 text-sm text-ink-subtle">Loading autopay…</p>}
       {state.error && !searchPending && <div role="alert" className="rounded border border-red-300 p-4 text-sm"><p>{state.error instanceof Error ? state.error.message : 'Could not load autopay.'}</p><Button size="sm" className="mt-2" onClick={() => { void state.mutate(); }}>Retry</Button></div>}
-      {current && <>{current.rows.length ? <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-paper"><div aria-hidden="true" className={cn('hidden gap-5 border-b border-line bg-tint px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle lg:grid', AUTOPAY_COLUMNS)}><span>Student</span><span>Lessons covered</span><span className="text-right">Amount</span><span>Status</span><span className="w-[8.5rem]" /></div>{current.rows.map(row => <AutopayRow key={row.key} row={row} onReview={reviewAvailable(row) ? element => openRenewal(row, element, true) : undefined} onPrepare={prepareAvailable(row) ? element => openRenewal(row, element) : undefined} onOpen={element => { trigger.current = element; setSelection({ scope: selectionScope, key: row.key }); }} onOpenRun={canOpenRun && bankTarget(row) ? element => openBank(row, element) : undefined} onAuthorisation={canEditAuthorisation && row.recorded_payment_method === 'autopay' && !row.mandate_ready && row.reasons.some(reason => reason.code === 'MANDATE_NOT_READY') ? element => { trigger.current = element; setSelection({ scope: selectionScope, key: row.key, authorisation: true }); } : undefined} />)}</div> : <p className="rounded border border-line p-5 text-sm">{debouncedSearch ? 'No students match this search.' : stage === 'prepare' && !current.preparation_available ? 'Enrollment preparation is unavailable.' : EMPTY[stage]}</p>}
+      {current && <>{current.rows.length ? <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-paper"><div aria-hidden="true" className={cn('hidden gap-5 border-b border-line bg-tint px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle lg:grid', AUTOPAY_COLUMNS)}><span>Student</span><span>Lessons covered</span><span className="text-right">Amount</span><span>{stage === 'prepare' ? 'Enrollment' : stage === 'skipped' ? 'Reason' : 'Status'}</span><span className="w-[8.5rem]" /></div>{current.rows.map(row => <AutopayRow key={row.key} row={row} onReview={reviewAvailable(row) ? element => openRenewal(row, element, true) : undefined} onPrepare={prepareAvailable(row) ? element => openRenewal(row, element) : undefined} onOpen={element => { trigger.current = element; setSelection({ scope: selectionScope, key: row.key }); }} onOpenRun={canOpenRun && bankTarget(row) ? element => openBank(row, element) : undefined} onAuthorisation={canEditAuthorisation && row.recorded_payment_method === 'autopay' && !row.mandate_ready && row.reasons.some(reason => reason.code === 'MANDATE_NOT_READY') ? element => { trigger.current = element; setSelection({ scope: selectionScope, key: row.key, authorisation: true }); } : undefined} />)}</div> : <p className="rounded border border-line p-5 text-sm">{debouncedSearch ? 'No students match this search.' : stage === 'prepare' && !current.preparation_available ? 'Enrollment preparation is unavailable.' : EMPTY[stage]}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm"><p className="text-ink-subtle">{current.total ? `${current.offset + 1}–${Math.min(current.offset + current.rows.length, current.total)} of ${current.total}` : '0 entries'}</p><div className="flex gap-2"><Button size="sm" disabled={offset === 0} onClick={() => setPage({ scope, offset: Math.max(0, offset - limit) })}>Previous</Button><Button size="sm" disabled={offset + limit >= current.total} onClick={() => setPage({ scope, offset: offset + limit })}>Next</Button></div></div></>}
     </section>
     {selected && <AutopayDetails key={`${selectionScope}:${selected.key}`} row={selected} onRecordsChanged={renewalChanged} onReview={reviewAvailable(selected) ? element => openRenewal(selected, element, true) : undefined} onPrepare={prepareAvailable(selected) ? element => openRenewal(selected, element) : undefined} trigger={trigger} checking={state.isValidating} checkError={state.error ? state.error instanceof Error ? state.error.message : 'Could not refresh this collection.' : undefined} onRetry={() => { void state.mutate(); }} onClose={closeDetails} authorisationOpen={selection?.authorisation} preferencesAvailable={preferencesAvailable} canEditAuthorisation={canEditAuthorisation} onSaved={authorisationSaved} onOpenRun={canOpenRun && bankTarget(selected) ? element => openBank(selected, element) : undefined} />}

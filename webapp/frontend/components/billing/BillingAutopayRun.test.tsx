@@ -251,7 +251,7 @@ describe('autopay collection review', () => {
     expect(within(dialog).getByRole('link', { name: 'Synthetic Student' })).toHaveAttribute('href', '/students/4');
     expect(within(dialog).queryByText('Bank debit')).not.toBeInTheDocument();
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Bank file & results' })).toBeVisible());
-    expect(within(dialog).queryByRole('link', { name: 'Review draft' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('link', { name: 'Continue renewal' })).not.toBeInTheDocument();
   });
 
   it('keeps saved and projected preparation estimates out of the ready amount', async () => {
@@ -264,8 +264,8 @@ describe('autopay collection review', () => {
     expect(within(screen.getByRole('region', { name: 'Collection summary' })).getByText('MOP 0')).toBeInTheDocument();
     expect(screen.queryByText('Ready (1 payment)')).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Details for Synthetic Student' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review draft' })).toBeVisible());
-    expect(screen.queryByRole('link', { name: 'Review draft' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue renewal' })).toBeVisible());
+    expect(screen.queryByRole('link', { name: 'Continue renewal' })).not.toBeInTheDocument();
     expect(screen.getByText('Confirm the amount when reviewing the enrollment.')).toBeInTheDocument();
     expect(mocks.payment).not.toHaveBeenCalled();
   });
@@ -276,10 +276,36 @@ describe('autopay collection review', () => {
     mocks.autopay.mockImplementation(({ stage }: { stage: BillingAutopayStage }) => Promise.resolve(response(stage === 'skipped' ? [paid, manual] : [])));
     show(); await screen.findByRole('tab', { name: 'Skipped 5' }); fireEvent.click(screen.getByRole('tab', { name: 'Skipped 5' }));
     const card = await screen.findByRole('article', { name: 'Synthetic Student autopay' });
-    expect(within(card).getByText('Already paid')).toBeInTheDocument(); expect(within(card).getByText('Paid')).toBeInTheDocument();
+    expect(within(card).queryByText('Already paid')).not.toBeInTheDocument(); expect(within(card).getByText('Paid')).toBeInTheDocument();
     const manualCard = screen.getByRole('article', { name: 'Second Student autopay' });
     expect(within(manualCard).getByText('Manual')).toBeInTheDocument(); expect(within(manualCard).getByText('First payment is manual')).toBeInTheDocument();
     expect(screen.getAllByRole('article').map(value => value.getAttribute('aria-label'))).toEqual(['Synthetic Student autopay', 'Second Student autopay']);
+  });
+
+  it('opens the exact unpaid manual payment and shows its deadline without recording it', async () => {
+    const manual = row({ stage: 'skipped', payment_id: 'manual-two',
+      collection: { ...row().collection!, method: 'manual', due_before_lesson: '2026-12-19' },
+      reasons: [{ code: 'MANUAL_COLLECTION', label: 'Collect this enrollment manually' }] });
+    mocks.autopay.mockResolvedValue(response([manual]));
+    show();
+    const card = within(await screen.findByRole('article'));
+    expect(card.getByText('Unpaid')).toBeVisible();
+    expect(card.getByText('Due before Dec 19, 2026')).toBeVisible();
+    expect(card.getByRole('link', { name: 'Open payment for Synthetic Student' })).toHaveAttribute('href', '/billing/students/4?view=payments&payment=manual-two');
+    expect(card.getByRole('button', { name: 'Details for Synthetic Student' })).toBeVisible();
+    expect(mocks.payment).not.toHaveBeenCalled();
+  });
+
+  it.each(['Paid', 'Cancelled'])('keeps %s manual payments out of the unpaid workflow', async payment_status => {
+    const closed = row({ stage: 'skipped', payment_status,
+      collection: { ...row().collection!, method: 'manual' },
+      reasons: [{ code: payment_status === 'Paid' ? 'ALREADY_PAID' : 'CANCELLED', label: 'Original reason' }] });
+    mocks.autopay.mockResolvedValue(response([closed]));
+    show();
+    const card = within(await screen.findByRole('article'));
+    expect(card.getByText(payment_status)).toBeVisible();
+    expect(card.queryByText('Original reason')).toBeNull();
+    expect(card.queryByRole('link', { name: /Open payment/ })).toBeNull();
   });
 
   it('shows a proven legacy prepayment without inventing a payment or amount', async () => {
@@ -292,6 +318,8 @@ describe('autopay collection review', () => {
     show();
     fireEvent.click(await screen.findByRole('tab', { name: 'Skipped 1' }));
     const card = await screen.findByRole('article');
+    expect(within(card).getByText('Lessons covered')).toBeVisible();
+    expect(within(card).queryByText('Paid')).toBeNull();
     expect(within(card).getByText('No debit')).toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Details for Synthetic Student' }));
     const dialog = await screen.findByRole('dialog', { name: 'Autopay details' });
@@ -426,7 +454,7 @@ describe('autopay collection review', () => {
 
 describe('direct autopay preparation', () => {
   function prepare(origin: 'draft' | 'projection' = 'projection') {
-    const value = row({ key: 'prepare-one', stage: 'prepare', origin, payment_id: null, payment_status: null, draft_id: origin === 'draft' ? 'saved-one' : null, amount_basis: 'estimate', reasons: [{ code: 'CREATE_ENROLLMENT', label: 'Prepare the enrollment' }] });
+    const value = row({ key: 'prepare-one', stage: 'prepare', origin, payment_id: null, payment_status: null, draft_id: origin === 'draft' ? 'saved-one' : null, amount_basis: 'estimate', reasons: [origin === 'draft' ? { code: 'DRAFT_NOT_CONFIRMED', label: 'Confirm the saved enrollment' } : { code: 'ENROLLMENT_NOT_PREPARED', label: 'Prepare the enrollment' }] });
     mocks.autopay.mockImplementation(({ stage }: { stage: BillingAutopayStage }) => Promise.resolve(response(stage === 'prepare' ? [value] : [])));
     return value;
   }
@@ -435,7 +463,8 @@ describe('direct autopay preparation', () => {
   }
   it.each(['draft', 'projection'] as const)('opens the exact %s directly from its row', async origin => {
     const value = prepare(origin); await list();
-    fireEvent.click(screen.getByRole('button', { name: `${origin === 'draft' ? 'Review draft' : 'Renew enrollment'} for Synthetic Student` }));
+    expect(screen.getByText(origin === 'draft' ? 'Draft' : 'Not started')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: `${origin === 'draft' ? 'Continue renewal' : 'Renew enrollment'} for Synthetic Student` }));
     await screen.findByRole('dialog', { name: 'Enrollment renewal' });
     expect(mocks.workspace.mock.lastCall![0]).toMatchObject({ row: { student: value.student, enrollment_ids: [7], origin, total_fee: null, amount_basis: 'unknown' }, initialAction: origin === 'draft' ? { kind: 'draft', id: 'saved-one' } : { kind: 'renew' } });
   });
@@ -443,7 +472,11 @@ describe('direct autopay preparation', () => {
     prepare(origin); await list(); const details = screen.getByRole('button', { name: 'Details for Synthetic Student' }); fireEvent.click(details);
     const dialog = await screen.findByRole('dialog', { name: 'Autopay details' });
     expect(within(dialog).queryByRole('link', { name: /Review/ })).not.toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: origin === 'draft' ? 'Review draft' : 'Renew enrollment' }));
+    if (origin === 'draft') {
+      await waitFor(() => expect(within(dialog).getByText('Draft')).toBeVisible());
+      expect(within(dialog).queryByText('Confirm the saved enrollment')).toBeNull();
+    }
+    fireEvent.click(within(dialog).getByRole('button', { name: origin === 'draft' ? 'Continue renewal' : 'Renew enrollment' }));
     await screen.findByRole('dialog', { name: 'Enrollment renewal' });
     expect(screen.queryByRole('dialog', { name: 'Autopay details' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close renewal' })); await waitFor(() => expect(details).toHaveFocus());
@@ -461,9 +494,9 @@ describe('direct autopay preparation', () => {
     if (mode === 'readonly') mocks.auth.mockReturnValue({ user: { id: 1 }, isAdmin: false, isReadOnly: true, canViewAdminPages: true, effectiveRole: 'Supervisor' });
     if (mode === 'paused') mocks.options.mockResolvedValue({ ...options, workflow_writes_available: false });
     if (mode === 'unavailable') mocks.autopay.mockImplementation(({ stage }: { stage: BillingAutopayStage }) => Promise.resolve(response(stage === 'prepare' ? [row({ stage: 'prepare', origin: 'projection', payment_id: null })] : [], { preparation_available: false })));
-    await list(); expect(screen.queryByRole('button', { name: /Renew enrollment for|Review draft for/ })).not.toBeInTheDocument();
+    await list(); expect(screen.queryByRole('button', { name: /Renew enrollment for|Continue renewal for/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Details for Synthetic Student' })); const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).queryByRole('button', { name: /Renew enrollment|Review draft/ })).not.toBeInTheDocument(); expect(within(dialog).queryByRole('link', { name: /Review enrollment|Review draft/ })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /Renew enrollment|Continue renewal/ })).not.toBeInTheDocument(); expect(within(dialog).queryByRole('link', { name: /Review enrollment|Continue renewal/ })).not.toBeInTheDocument();
   });
   it.each(['month', 'branch', 'role', 'search'])('isolates open preparation when %s changes', async mode => {
     prepare(); const view = await list(); fireEvent.click(screen.getByRole('button', { name: 'Renew enrollment for Synthetic Student' })); await screen.findByRole('dialog', { name: 'Enrollment renewal' });
