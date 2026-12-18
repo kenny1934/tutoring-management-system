@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.40](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.39...v2.4.40) (2026-12-19)
+
+### Features
+
+* **Enrolment dates**: You can set an end date for a new enrolment or renewal to cover extra lessons paid for in advance.
+* **Session preview**: You can check lessons by month, see holidays and skipped dates, and keep the total fee in view as you scroll.
+
 ## [2.4.39](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.38...v2.4.39) (2026-12-18)
 
 ### Features
