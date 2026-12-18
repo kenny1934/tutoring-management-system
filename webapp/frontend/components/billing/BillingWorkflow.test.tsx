@@ -115,6 +115,23 @@ describe('confirmed teaching enrollments', () => {
 
 describe('combined payment collection', () => {
   function show() { return render(<BillingPayments canWrite studentId={4} initialPaymentId="payment-1" onChanged={vi.fn()} />, { wrapper: Wrapper }); }
+  it('shows the planned method and actual receipt separately in Autopay payment details', async () => {
+    const paid = payment();
+    paid.review.period.collection.method = 'autopay';
+    mocks.payment.mockResolvedValue({ ...paid, status: 'Paid', received_method: 'bank_transfer',
+      payment_date: '2026-11-17', receipt_reference: 'R-1024', note: 'Transferred before the run' });
+    render(<BillingPayments inline presentation="autopay" studentId={4} initialPaymentId={paid.id} onChanged={vi.fn()} />, { wrapper: Wrapper });
+    const fee = within(await screen.findByRole('region', { name: 'Enrollment fee' }));
+    for (const label of ['MOP 2,800', 'Paid', 'Autopay', 'Bank transfer', 'R-1024', 'Dec 4, 2026 to Dec 31, 2026']) {
+      expect(fee.getByText(label)).toBeVisible();
+    }
+    expect(fee.getByText('Transferred before the run')).toBeVisible();
+    expect(screen.getAllByText('Payment note')).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'Enrollment #20' })).toHaveAttribute('href', '/enrollments/20');
+    expect(screen.getByText('Actual sessions for enrollment 21')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Record payment' })).toBeNull();
+  });
+
   it('uses one flat summary and actual sessions in the payment modal, then shows only the selected task', async () => {
     show();
     const fee = await screen.findByRole('region', { name: 'Enrollment fee' });

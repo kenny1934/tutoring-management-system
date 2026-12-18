@@ -67,14 +67,14 @@ export function BillingEnrollmentSessions({ enrollmentId, studentId }: BillingEn
           {sessions.map(session => {
             const status = getDisplayStatus(session);
             const date = formatShortDate(session.session_date);
-            const details = [session.time_slot, session.location].filter(Boolean).join(' · ');
+            const details = [session.time_slot, session.location].filter(Boolean).join(', ');
             return <li key={session.id}>
               <button type="button" aria-haspopup="dialog" onClick={event => {
                 event.stopPropagation(); trigger.current = event.currentTarget;
                 const rect = event.currentTarget.getBoundingClientRect();
                 setSelection({ studentId, enrollmentId, sessionId: session.id, position: { x: rect.left + rect.width / 2, y: rect.bottom } });
               }}
-                aria-label={`${date}${details ? ` · ${details}` : ''} · ${status}`}
+                aria-label={`${date}${details ? `, ${details}` : ''}, ${status}`}
                 className="flex w-full items-center justify-between gap-2 rounded border border-line bg-tint p-1.5 text-left text-xs transition-colors hover:bg-[#efe5d7] dark:hover:bg-[#4d4638]">
                 <div className="flex min-w-0 items-center gap-2">
                   <SessionLessonBadge session={session} size="xs" className="shrink-0" />

@@ -204,29 +204,44 @@ function AutopayDetails({ row, trigger, onClose, checking, checkError, onRetry, 
 }) {
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [authorisationBusy, setAuthorisationBusy] = useState(false);
+  const [editingAuthorisation, setEditingAuthorisation] = useState(authorisationOpen);
   const busy = paymentBusy || authorisationBusy;
   const hasPayment = row.origin === 'payment' && !!row.payment_id;
   const unverified = checking || !!checkError;
   const draft = row.stage === 'prepare' && !!row.draft_id;
   const reasons = row.reasons.filter(reason =>
     !(draft && reason.code === 'DRAFT_NOT_CONFIRMED') &&
-    !(hasPayment && ['READY', 'PAID'].includes(reason.code)) &&
+    !(hasPayment && ['READY', 'PAID', 'ALREADY_PAID'].includes(reason.code)) &&
     !(reason.code === 'MANDATE_NOT_READY' && row.recorded_payment_method === 'autopay' && !row.mandate_ready)
   );
-  return <Modal isOpen title={hasPayment ? 'Payment' : 'Autopay details'} size={hasPayment ? 'lg' : 'md'} persistent={busy} onClose={() => { if (!busy) onClose(); }}>
+  const authorisationBlocked = row.stage === 'attention' && row.recorded_payment_method === 'autopay' &&
+    !row.mandate_ready && row.reasons.some(reason => reason.code === 'MANDATE_NOT_READY');
+  const next = onReview ? { label: 'Review enrollment', open: onReview }
+    : onPrepare ? { label: renewalLabel(row), open: onPrepare }
+    : onOpenRun ? { label: 'Bank file & results', open: onOpenRun } : null;
+  const showPlan = !hasPayment && !onlyAuthorisation(row);
+  const footer = !unverified && !(editingAuthorisation && row.recorded_payment_method === 'autopay') &&
+    (next || showPlan) && <div className="flex justify-end">
+      {next ? <Button size="sm" variant={authorisationBlocked && canEditAuthorisation ? 'secondary' : 'primary'} disabled={busy} onClick={event => next.open(event.currentTarget)}>
+        {next.label}<ChevronRight className="size-3.5" aria-hidden />
+      </Button> : <Link aria-disabled={busy} tabIndex={busy ? -1 : undefined} onClick={event => { if (busy) event.preventDefault(); }}
+        href={row.action_url || `/billing/students/${row.student.id}`} className={buttonClasses({ size: 'sm', variant: 'secondary' })}>
+        Review payment plan<ChevronRight className="size-3.5" aria-hidden />
+      </Link>}
+    </div>;
+  return <Modal isOpen footer={footer} title={hasPayment ? 'Payment' : 'Autopay details'} size={hasPayment ? 'lg' : 'md'} persistent={busy} onClose={() => { if (!busy) onClose(); }}>
     <BillingDraftFocus trigger={trigger}>
       {unverified && <div className="space-y-2 text-sm" role={checkError ? 'alert' : 'status'}><p>{checkError || 'Checking collection…'}</p>{checkError && <Button size="sm" onClick={onRetry}>Retry collection</Button>}</div>}
       {/* Preserve the viewer during a refresh so an in-flight read or copy can finish. */}
       <div className="space-y-4" hidden={unverified} inert={unverified}>
-        <div className="flex flex-wrap items-center justify-between gap-2"><StudentInfoBadges nameHref={`/students/${row.student.id}`} student={{ student_name: row.student.student_name, school_student_id: row.student.school_student_id ?? undefined, home_location: row.student.home_location ?? undefined }} showLocationPrefix />{!hasPayment && <PaymentMethodBadge method={row.collection?.method ?? row.recorded_payment_method ?? null} />}{draft ? <Badge tone="info"><FilePenLine className="size-3.5" aria-hidden />Draft</Badge> : <Badge tone={row.stage === 'ready' ? 'success' : row.stage === 'attention' ? 'warning' : 'neutral'}>{STAGES.find(stage => stage.value === row.stage)?.label}</Badge>}</div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><StudentInfoBadges nameHref={`/students/${row.student.id}`} student={{ student_name: row.student.student_name, school_student_id: row.student.school_student_id ?? undefined, home_location: row.student.home_location ?? undefined }} showLocationPrefix />{!hasPayment && <PaymentMethodBadge method={row.collection?.method ?? row.recorded_payment_method ?? null} />}{draft ? <Badge tone="info"><FilePenLine className="size-3.5" aria-hidden />Draft</Badge> : <Badge tone={row.stage === 'ready' ? 'success' : row.stage === 'attention' ? 'warning' : 'neutral'}>{row.stage === 'ready' ? 'Autopay ready' : STAGES.find(stage => stage.value === row.stage)?.label}</Badge>}</div>
         {row.issues?.length ? <BillingChecks issues={row.issues} presentation="attention" studentId={row.student.id} representedByControls={row.recorded_payment_method === 'autopay' && !row.mandate_ready ? ['MANDATE_NOT_READY'] : []} onRecordsChanged={onRecordsChanged} recordsDisabled={busy || unverified} /> : reasons.length > 0 && <ul className="space-y-1 text-sm">{reasons.map((reason, index) => <li key={`${reason.code}:${index}`}>{reason.label}</li>)}</ul>}
-        {row.recorded_payment_method === 'autopay' && <BillingPaymentSettings studentId={row.student.id} studentName={row.student.student_name} presentation="authorisation-inline" initialAuthorisationOpen={authorisationOpen} recordedMethod={row.recorded_payment_method} mandateReady={row.mandate_ready} storageAvailable={preferencesAvailable} canWrite={canEditAuthorisation && !unverified} onSaved={onSaved} onBusyChange={setAuthorisationBusy} />}
-        {hasPayment ? <BillingPayments key={row.payment_id} inline presentation="renewal" studentId={row.student.id} initialPaymentId={row.payment_id} canWrite={false} onChanged={() => {}} onBusyChange={setPaymentBusy} /> : <>
+        {row.recorded_payment_method === 'autopay' && <BillingPaymentSettings studentId={row.student.id} studentName={row.student.student_name} presentation="authorisation-inline" authorisationBlocked={authorisationBlocked} initialAuthorisationOpen={authorisationOpen} onAuthorisationOpenChange={setEditingAuthorisation} recordedMethod={row.recorded_payment_method} mandateReady={row.mandate_ready} storageAvailable={preferencesAvailable} canWrite={canEditAuthorisation && !unverified} onSaved={onSaved} onBusyChange={setAuthorisationBusy} />}
+        {hasPayment ? <BillingPayments key={row.payment_id} inline presentation="autopay" studentId={row.student.id} initialPaymentId={row.payment_id} canWrite={false} onChanged={() => {}} onBusyChange={setPaymentBusy} /> : <>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm"><dt className="text-ink-subtle">Lessons</dt><dd>{dates(row.coverage_from, row.coverage_through)}{row.lesson_count != null && <span className="mt-1 block text-xs">{plural(row.lesson_count, 'session')}</span>}</dd><dt className="text-ink-subtle">{row.amount_basis === 'estimate' ? row.origin === 'projection' ? 'Est. tuition' : 'Draft amount' : 'Amount'}</dt><dd>{amountLabel(row)}</dd></dl>
           {row.amount_basis === 'estimate' && <p className="text-xs text-ink-subtle">Confirm the amount when reviewing the enrollment.</p>}
         </>}
         {row.collection && <dl className={cn("grid gap-2 border-t border-line pt-3 text-xs", !hasPayment && "sm:grid-cols-2")}><div><dt className="text-ink-subtle">Suggested notice</dt><dd className="mt-1">{dates(row.collection.notice_from, row.collection.notice_to)}</dd></div>{!hasPayment && <div><dt className="text-ink-subtle">{row.collection.method === 'autopay' ? 'Suggested bank debit' : 'Manual payment due'}</dt><dd className="mt-1">{row.collection.method === 'autopay' ? dates(row.collection.debit_from, row.collection.debit_to) : formatShortDate(row.collection.due_before_lesson)}</dd></div>}</dl>}
-        {(onPrepare || onReview || onOpenRun || (!hasPayment && !onlyAuthorisation(row))) && <div className="flex justify-end border-t border-line pt-3">{onReview ? <Button size="sm" variant="primary" disabled={busy || unverified} onClick={event => onReview(event.currentTarget)}>Review enrollment<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Button> : onPrepare ? <Button size="sm" variant="primary" disabled={busy || unverified} onClick={event => onPrepare(event.currentTarget)}>{renewalLabel(row)}<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Button> : onOpenRun ? <Button size="sm" variant="primary" disabled={busy || unverified} onClick={event => onOpenRun(event.currentTarget)}>Bank file &amp; results<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Button> : !hasPayment && <Link aria-disabled={busy} tabIndex={busy ? -1 : undefined} onClick={event => { if (busy) event.preventDefault(); }} href={row.action_url || `/billing/students/${row.student.id}`} className={buttonClasses({ size: 'sm', variant: 'secondary' })}>Review payment plan<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>}</div>}
       </div>
     </BillingDraftFocus>
   </Modal>;

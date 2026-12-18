@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
-import { CheckCircle2, AlertCircle, Settings2 } from 'lucide-react';
-import { Button, Field, Select } from '@/components/controls';
+import { CheckCircle2, AlertCircle, Landmark, Pencil, Settings2 } from 'lucide-react';
+import { Badge, Button, Field, Select } from '@/components/controls';
 import { Modal } from '@/components/ui/modal';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { useAuth } from '@/contexts/AuthContext';
@@ -17,6 +17,8 @@ interface BillingPaymentSettingsProps {
   onSaved: (value: BillingPreferences) => void;
   studentName?: string;
   initialAuthorisationOpen?: boolean;
+  authorisationBlocked?: boolean;
+  onAuthorisationOpenChange?: (open: boolean) => void;
   storageAvailable?: boolean;
   canWrite?: boolean;
   presentation?: 'compact' | 'inline' | 'badge' | 'authorisation' | 'authorisation-inline';
@@ -34,7 +36,7 @@ export function BillingPaymentSettings(props: BillingPaymentSettingsProps) {
   return <PaymentSettingsContent key={`${scope}:${!!props.storageAvailable}`} {...props} auth={auth} scope={scope} />;
 }
 
-function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOpen = false, onSaved, storageAvailable = false, canWrite = false, presentation = 'compact', recordedMethod, mandateReady, previewMethod, onPreviewMethod, onBusyChange, auth, scope }: BillingPaymentSettingsProps & { auth: ReturnType<typeof useAuth>; scope: string }) {
+function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOpen = false, authorisationBlocked, onAuthorisationOpenChange, onSaved, storageAvailable = false, canWrite = false, presentation = 'compact', recordedMethod, mandateReady, previewMethod, onPreviewMethod, onBusyChange, auth, scope }: BillingPaymentSettingsProps & { auth: ReturnType<typeof useAuth>; scope: string }) {
   const [open, setOpen] = useState(initialAuthorisationOpen && presentation === 'authorisation-inline');
   const authorisation = presentation === 'authorisation' || presentation === 'authorisation-inline';
   const inline = presentation === 'inline' || presentation === 'authorisation-inline';
@@ -65,6 +67,9 @@ function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOp
   const editable = auth.isAdmin || !!onPreviewMethod;
   const writable = auth.isAdmin && !auth.isReadOnly && storageAvailable && canWrite && !!loaded && !preferences.error
     && (!authorisation || (!preferences.isValidating && loaded.payment_method === 'autopay'));
+  const inlineAuthorisation = presentation === 'authorisation-inline';
+  const unchanged = inlineAuthorisation && value.mandate_ready === loaded?.mandate_ready;
+  useLayoutEffect(() => { onAuthorisationOpenChange?.(open); }, [onAuthorisationOpenChange, open]);
   const unavailable = !auth.isAdmin ? 'An admin can save the parent’s payment method.'
     : !storageAvailable || !canWrite ? 'Saving payment methods is not enabled yet.' : null;
   useEffect(() => () => operation.current?.abort(), [actionScope]);
@@ -107,7 +112,7 @@ function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOp
   const authorisationHint = notice ?? (loaded && loaded.payment_method !== 'autopay' ? 'The saved payment method is no longer Autopay. Update the payment plan first.' : !storageAvailable || !canWrite ? 'Saving bank authorisation is not enabled yet.' : !auth.isAdmin || auth.isReadOnly ? 'An admin can update bank authorisation.' : null);
 
   async function save() {
-    if (!writable || busy) return;
+    if (!writable || busy || unchanged) return;
     const body = { payment_method: value.payment_method, mandate_ready: value.mandate_ready, expected_version: value.version };
     const content = JSON.stringify([scope, body]);
     if (retry.current?.content !== content) retry.current = { content, token: crypto.randomUUID() };
@@ -130,7 +135,7 @@ function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOp
     {loading && <p role="status" className="text-xs text-ink-subtle">{authorisation ? 'Loading bank authorisation…' : 'Loading the saved payment method…'}</p>}
     {preferences.error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><span>{authorisation ? 'Could not load bank authorisation.' : 'Could not load the saved payment method.'}</span><Button size="sm" onClick={() => { setEditor(null); void preferences.mutate(); }}>Retry</Button></div>}
     {!authorisation && <Field label={inline ? "Payment plan" : "Parent’s payment preference"} id={fieldId}><Select id={fieldId} value={value.payment_method ?? ''} disabled={busy || loading || !editable} onChange={event => change({ ...value, payment_method: event.target.value as BillingMethod || null }, true)}><option value="">Not recorded</option><option value="autopay">Autopay</option><option value="manual">Manual</option></Select></Field>}
-    {value.payment_method === 'autopay' && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={value.mandate_ready} disabled={busy || !writable} onChange={event => change({ ...value, mandate_ready: event.target.checked })} />Bank authorisation is ready.</label>}
+    {value.payment_method === 'autopay' && <label className={inlineAuthorisation ? 'flex min-h-11 items-center gap-2 rounded-md border border-line bg-paper px-3 py-2 text-sm font-medium' : 'flex items-start gap-2 text-sm'}><input type="checkbox" className={inlineAuthorisation ? 'size-4 shrink-0' : 'mt-1'} checked={value.mandate_ready} disabled={busy || !writable} onChange={event => change({ ...value, mandate_ready: event.target.checked })} />Bank authorisation is ready.</label>}
     {error?.scope === actionScope && <div role="alert" className="space-y-2 text-sm text-red-700 dark:text-red-300"><p>{error.text}</p>{error.reload && <Button size="sm" disabled={busy || preferences.isValidating} onClick={async () => {
       try {
         const fresh = await preferences.mutate();
@@ -145,7 +150,7 @@ function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOp
       {(!inline || savedMethod || previewMethod || previewBeforeEdit.current) && <Button size="sm" disabled={busy} onClick={() => closeEditor()}>{inline ? 'Cancel' : 'Close'}</Button>}
       {immediatePreview && <Button size="sm" disabled={busy || loading || (!value.payment_method && !previewBeforeEdit.current)} onClick={() => closeEditor(true)}>Done</Button>}
       {!authorisation && onPreviewMethod && !inline && <Button size="sm" disabled={busy || loading || !value.payment_method} onClick={() => { if (value.payment_method) { onPreviewMethod(value.payment_method); setNotice(`${value.payment_method === 'manual' ? 'Manual' : 'Autopay'} is used for this preview only.`); if (inline) { returnFocus.current = true; setOpen(false); } } }}>Use for this preview</Button>}
-      <Button size="sm" type="submit" variant="primary" disabled={!writable} loading={busy}>{authorisation ? 'Save authorisation' : 'Save payment method'}</Button>
+      <Button size="sm" type="submit" variant="primary" disabled={!writable || unchanged} loading={busy}>{authorisation ? 'Save authorisation' : 'Save payment method'}</Button>
     </div>
   </form>;
 
@@ -155,8 +160,26 @@ function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOp
     const Icon = savedMandate ? CheckCircle2 : AlertCircle;
     const status = <span className={`inline-flex items-center gap-1.5 text-xs ${savedMandate ? 'text-green-700 dark:text-green-400' : 'text-amber-800 dark:text-amber-300'}`}><Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{label}</span>;
     const canEditAuthorisation = auth.isAdmin && !auth.isReadOnly && storageAvailable && canWrite;
-    return inline ? <section className="space-y-3" aria-label="Bank authorisation">
-      <div className="flex flex-wrap items-center justify-between gap-2">{status}{!open && canEditAuthorisation && <Button ref={trigger} size="sm" variant="secondary" onClick={beginEditing}>{savedMandate ? 'Update authorisation' : 'Record bank authorisation'}</Button>}</div>
+    const blocked = authorisationBlocked && !savedMandate && savedMethod === 'autopay';
+    const panel = blocked ? 'space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/40'
+      : open ? 'space-y-3 rounded-lg border border-line bg-wash p-3' : 'space-y-2';
+    return inline ? <section className={panel} aria-label="Bank authorisation">
+      {blocked ? <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
+          <AlertCircle className="size-5 shrink-0" aria-hidden />Autopay blocked
+        </h3>
+        {!open && (canEditAuthorisation
+          ? <Button ref={trigger} variant="primary" icon={Landmark} className="min-h-10 whitespace-normal" onClick={beginEditing}>
+              Record bank authorisation
+            </Button>
+          : <span className="text-sm">Bank authorisation required</span>)}
+      </div> : open ? <h3 className="text-sm font-semibold">Bank authorisation</h3> : <div className="flex flex-wrap items-center justify-between gap-2">
+        <Badge tone={savedMandate ? 'success' : 'warning'} className="text-xs"><Icon className="size-3.5" aria-hidden />{label}</Badge>
+        {canEditAuthorisation && <Button ref={trigger} size="sm" variant="secondary" icon={savedMandate ? Pencil : Landmark}
+          aria-label={savedMandate ? 'Edit authorisation' : 'Record bank authorisation'} onClick={beginEditing}>
+          {savedMandate ? 'Edit' : 'Record bank authorisation'}
+        </Button>}
+      </div>}
       {open ? form : authorisationHint && <p role="status" className="text-xs text-ink-subtle">{authorisationHint}</p>}
     </section> : <div className="space-y-1">
       {canEditAuthorisation ? <Button ref={trigger} size="sm" variant="quiet" className="h-auto gap-1.5 px-0 py-0" aria-label={studentName ? `Bank authorisation for ${studentName}` : 'Bank authorisation'} onClick={beginEditing}>{status}<Settings2 className="h-3 w-3 text-ink-subtle" aria-hidden="true" /></Button> : status}

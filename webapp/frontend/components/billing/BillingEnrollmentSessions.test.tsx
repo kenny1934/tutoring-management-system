@@ -54,7 +54,7 @@ describe('actual billing enrollment sessions', () => {
     expect(within(links[1]).getByTitle('Sick Leave - Make-up Booked')).toBeInTheDocument();
     expect(within(links[2]).getByTitle('Attended (Trial)')).toBeInTheDocument();
     expect(within(links[3]).getByTitle('Make-up Class')).toBeInTheDocument();
-    expect(within(links[3]).getByText('10:00 - 11:30 · MSA')).toBeInTheDocument();
+    expect(within(links[3]).getByText('10:00 - 11:30, MSA')).toBeInTheDocument();
     expect(screen.queryByTitle('Scheduled')).not.toBeInTheDocument();
     expect(records.map(record => record.id)).toEqual([4, 3, 2, 1]);
   });

@@ -140,6 +140,24 @@ describe('autopay collection review', () => {
     expect(mocks.bankRun).not.toHaveBeenCalled();
   });
 
+  it('keeps the bank file action out of the authorisation editor and restores it on cancel', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Details for Synthetic Student' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.click(await dialog.findByRole('button', { name: 'Edit authorisation' }));
+    await waitFor(() => expect(dialog.getByRole('checkbox')).toBeEnabled());
+    const save = dialog.getByRole('button', { name: 'Save authorisation' });
+    expect(save).toBeDisabled();
+    fireEvent.submit(save.closest('form')!);
+    expect(mocks.savePreferences).not.toHaveBeenCalled();
+    expect(dialog.queryByRole('button', { name: 'Bank file & results' })).toBeNull();
+    fireEvent.click(dialog.getByRole('checkbox'));
+    expect(save).toBeEnabled();
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(dialog.getByRole('button', { name: 'Bank file & results' })).toBeVisible();
+    expect(mocks.savePreferences).not.toHaveBeenCalled();
+  });
+
   it('updates authorisation from the attention row using the fresh preference version and refreshes the collection', async () => {
     const attention = row({ stage: 'attention', mandate_ready: false, reasons: [{ code: 'MANDATE_NOT_READY', label: 'Check bank authorisation' }] });
     mocks.autopay.mockImplementation(({ stage }: { stage: BillingAutopayStage }) => Promise.resolve(response(stage === 'attention' ? [attention] : [])));
@@ -246,7 +264,7 @@ describe('autopay collection review', () => {
     expect(mocks.autopay).toHaveBeenCalledWith({ collection_month: '2026-11', stage: 'ready', location: 'MSA', search: undefined, offset: 0, limit: 25 });
     fireEvent.click(within(card).getByRole('button', { name: 'Details for Synthetic Student' }));
     const dialog = await screen.findByRole('dialog', { name: 'Payment' });
-    expect(mocks.payment.mock.lastCall![0]).toEqual(expect.objectContaining({ studentId: 4, initialPaymentId: 'payment-one', canWrite: false, inline: true, presentation: 'renewal' }));
+    expect(mocks.payment.mock.lastCall![0]).toEqual(expect.objectContaining({ studentId: 4, initialPaymentId: 'payment-one', canWrite: false, inline: true, presentation: 'autopay' }));
     expect(within(dialog).queryByRole('link', { name: 'Open payment' })).not.toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: 'Synthetic Student' })).toHaveAttribute('href', '/students/4');
     expect(within(dialog).queryByText('Bank debit')).not.toBeInTheDocument();
@@ -381,13 +399,13 @@ describe('autopay collection review', () => {
     const view = show();
     fireEvent.click(await screen.findByRole('button', { name: 'Details for Synthetic Student' }));
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(within(dialog).getByText('Ready')).toBeVisible());
+    await waitFor(() => expect(within(dialog).getByText('Autopay ready')).toBeVisible());
     let finish!: (value: BillingAutopayResponse) => void;
     mocks.autopay.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     let refresh!: Promise<unknown>;
     act(() => { refresh = view.refresh(); });
     await within(dialog).findByText('Checking collection…');
-    expect(dialog).toBeInTheDocument(); expect(within(dialog).getByText('Ready')).not.toBeVisible();
+    expect(dialog).toBeInTheDocument(); expect(within(dialog).getByText('Autopay ready')).not.toBeVisible();
     await act(async () => { finish(response([], { ready_total: 0, counts: { ready: 0, attention: 0, prepare: 0, skipped: 1 }, total: 0 })); await refresh; });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Ready 0' })).toHaveFocus());
@@ -547,6 +565,16 @@ describe('actionable Autopay attention', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Details for Synthetic Student' }));
     const dialog=await screen.findByRole('dialog', { name: 'Autopay details' });
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Record bank authorisation' })).toBeVisible());
+    expect(within(dialog).getByText('Autopay blocked')).toBeVisible();
+    const record = within(dialog).getByRole('button', { name: 'Record bank authorisation' });
+    expect(record).toHaveTextContent('Record bank authorisation');
+    fireEvent.click(record);
+    await waitFor(() => expect(within(dialog).getByRole('checkbox')).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(within(dialog).getByText('Autopay blocked')).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: 'Record bank authorisation' })).toHaveFocus();
+    expect(mocks.savePreferences).not.toHaveBeenCalled();
     expect(within(dialog).queryByRole('region', { name: 'Enrollment checks' })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('link', { name: 'Review payment plan' })).not.toBeInTheDocument();
   });
