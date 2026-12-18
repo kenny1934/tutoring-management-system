@@ -63,7 +63,7 @@ describe('autopay collection review', () => {
   ])('keeps authorisation editing out of the row unless its bank-authorisation check is unresolved', async value => {
     mocks.autopay.mockResolvedValue(response([value]));show();
     const card=await screen.findByRole('article');
-    expect(within(card).queryByRole('button', { name: /Record bank authorisation for/ })).not.toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: /Record authorisation for/ })).not.toBeInTheDocument();
     expect(within(card).queryByText('Update authorisation')).not.toBeInTheDocument();
   });
 
@@ -72,13 +72,64 @@ describe('autopay collection review', () => {
     show();const card=await screen.findByRole('article');
     expect(within(card).getByText('File saved')).toBeVisible();
     expect(within(card).getByText('Check enrollment')).toBeVisible();
-    expect(within(card).getAllByRole('button',{name:'Record bank authorisation for Synthetic Student'})).toHaveLength(1);
+    expect(within(card).getAllByRole('button',{name:'Record authorisation for Synthetic Student'})).toHaveLength(1);
     expect(within(card).queryByText('+1 check')).not.toBeInTheDocument();
+  });
+
+  it('shows each separate check and keeps the bank file shortcut off rows with additional blockers', async () => {
+    mocks.autopay.mockResolvedValue(response([row({stage: 'attention', reasons: [
+      {code: 'OUTSTANDING_PAYMENT', label: 'Earlier Autopay fee unpaid'},
+      {code: 'ACCOUNT_INACTIVE', label: 'Inactive billing account'},
+    ]})]));
+    show();
+    const card = within(await screen.findByRole('article'));
+    expect(card.getByText('Earlier Autopay fee unpaid')).toBeVisible();
+    expect(card.getByText('Inactive billing account')).toBeVisible();
+    expect(card.queryByRole('button', {name: /Bank file/})).toBeNull();
+  });
+
+  it('opens the home branch file for an earlier unpaid fee without starting a debit', async () => {
+    mocks.location.mockReturnValue({selectedLocation: 'MSB', locations: ['MSA','MSB'], setSelectedLocation: mocks.setLocation});
+    mocks.autopay.mockResolvedValue(response([row({stage: 'attention', reasons: [
+      {code: 'OUTSTANDING_PAYMENT', label: 'An earlier Autopay payment is unpaid.'},
+    ]})]));
+    show();
+    const card = within(await screen.findByRole('article'));
+    expect(card.getByText('Earlier Autopay fee unpaid')).toBeVisible();
+    fireEvent.click(card.getByRole('button', {name: /Open bank file/}));
+    const dialog = await screen.findByRole('dialog', {name: 'Bank file & results'});
+    expect(within(dialog).getByLabelText('Home branch')).toHaveValue('MSA');
+    expect(mocks.bankRun).not.toHaveBeenCalled();
+  });
+
+  it('opens preparation once for the Ready collection without saving a file', async () => {
+    show();
+    const create = await screen.findByRole('button', { name: 'Create bank file' });
+    expect(screen.getByRole('region', { name: 'Collection summary' })).toContainElement(create);
+    expect(screen.getByText('Home branch: MSA')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Bank file' })).toBeNull();
+    expect(within(screen.getByRole('article')).getByText('Ready')).toBeVisible();
+    fireEvent.click(create);
+    const dialog = await screen.findByRole('dialog', { name: 'Bank file & results' });
+    expect(within(dialog).getByLabelText('Home branch')).toHaveValue('MSA');
+    expect(mocks.bankRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps branch file creation separate from student search totals', async () => {
+    show();
+    await screen.findByRole('button', { name: 'Create bank file' });
+    fireEvent.change(screen.getByLabelText('Find a student'), { target: { value: 'Synthetic' } });
+    await waitFor(() => expect(mocks.autopay).toHaveBeenCalledWith(expect.objectContaining({ search: 'Synthetic' })));
+    await screen.findByRole('article');
+    expect(screen.queryByRole('button', { name: 'Create bank file' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Bank file' })).toBeVisible();
   });
 
   it('opens a new Ready bank workflow for the student profile branch, not the teaching filter', async () => {
     mocks.location.mockReturnValue({ selectedLocation: 'MSB', locations: ['All Locations', 'MSA', 'MSB'], setSelectedLocation: mocks.setLocation });
     show();
+    const ready = within(await screen.findByRole('article'));
+    expect(ready.getAllByRole('button').map(button => button.textContent)).toEqual(['Details']);
     fireEvent.click(await screen.findByRole('button', { name: 'Details for Synthetic Student' }));
     const details = await screen.findByRole('dialog', { name: 'Payment' });
     fireEvent.click(within(details).getByRole('button', { name: 'Bank file & results' }));
@@ -94,8 +145,8 @@ describe('autopay collection review', () => {
     mocks.autopay.mockImplementation(({ stage }: { stage: BillingAutopayStage }) => Promise.resolve(response(stage === 'attention' ? [attention] : [])));
     show();fireEvent.click(await screen.findByRole('tab', { name: 'Needs attention 3' }));
     const card = await screen.findByRole('article');
-    expect(within(card).getByRole('button', { name: 'Record bank authorisation for Synthetic Student' })).toHaveTextContent('Record bank authorisation');
-    fireEvent.click(within(card).getByRole('button', { name: 'Record bank authorisation for Synthetic Student' }));
+    expect(within(card).getByRole('button', { name: 'Record authorisation for Synthetic Student' })).toHaveTextContent('Record authorisation');
+    fireEvent.click(within(card).getByRole('button', { name: 'Record authorisation for Synthetic Student' }));
     const dialog = await screen.findByRole('dialog', { name: 'Payment' });
     const checkbox = await within(dialog).findByRole('checkbox', { name: 'Bank authorisation is ready.' });
     await waitFor(() => expect(checkbox).toBeEnabled());fireEvent.click(checkbox);
@@ -112,7 +163,7 @@ describe('autopay collection review', () => {
     if (mode === 'options_error') mocks.options.mockRejectedValue(new Error('Options unavailable'));
     show();
     if (mode === 'options_error') { await screen.findByText('Options unavailable'); expect(screen.queryByRole('article')).not.toBeInTheDocument(); }
-    else { const card = await screen.findByRole('article');expect(within(card).queryByRole('button', { name: /Record bank authorisation for/ })).not.toBeInTheDocument(); }
+    else { const card = await screen.findByRole('article');expect(within(card).queryByRole('button', { name: /Record authorisation for/ })).not.toBeInTheDocument(); }
     expect(mocks.savePreferences).not.toHaveBeenCalled();
   });
 
@@ -131,10 +182,10 @@ describe('autopay collection review', () => {
     const panel = await screen.findByRole('region', { name: '4 bank runs to finish' });
     expect(panel.compareDocumentPosition(screen.getByLabelText('Collection month')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(panel).getAllByRole('listitem')).toHaveLength(4);
-    expect(within(panel).getByRole('button', { name: /Import bank results for MSB/ })).toBeVisible();
-    expect(within(panel).getByRole('button', { name: /Review and record payments/ })).toBeVisible();
-    expect(within(panel).getByRole('button', { name: /Check bank results/ })).toBeVisible();
-    fireEvent.click(within(panel).getByRole('button', { name: /Mark as uploaded for MSA.*Nov 2026/ }));
+    expect(within(panel).getByRole('button', { name: /Import results for MSB/ })).toBeVisible();
+    expect(within(panel).getByRole('button', { name: /Review payments/ })).toBeVisible();
+    expect(within(panel).getByRole('button', { name: /Check results/ })).toBeVisible();
+    fireEvent.click(within(panel).getByRole('button', { name: /Confirm upload for MSA.*Nov 2026/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Bank file & results' });
     await waitFor(() => expect(within(dialog).getByRole('heading', {name:'MSA November 2026'})).toBeVisible());
     await waitFor(() => expect(mocks.bankRun).toHaveBeenCalledWith('november', expect.any(AbortSignal)));
@@ -144,9 +195,9 @@ describe('autopay collection review', () => {
     mocks.location.mockReturnValue({ selectedLocation: 'MSB', locations: ['All Locations', 'MSA', 'MSB', 'Various'], setSelectedLocation: mocks.setLocation });
     mocks.autopay.mockResolvedValue(response([row({ stage: 'attention', bank_run: { id: 'earlier-run', branch: 'MSA', collection_month: '2026-11', follow_up: 'awaiting_results', reason: 'Awaiting bank results' } })], { collection_month: '2026-12', ready_total: 0 }));
     show('2026-12'); const card = await screen.findByRole('article', { name: 'Synthetic Student autopay' }); expect(within(card).getByText('Awaiting bank results')).toBeInTheDocument(); expect(within(card).getByRole('button', { name: 'Details for Synthetic Student' })).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Bank file & results for Synthetic Student' })).toHaveTextContent('Bank file & results');
+    expect(within(card).getByRole('button', { name: 'Open bank file for Synthetic Student' })).toHaveTextContent('Open bank file');
     expect(within(card).queryByText('Open run')).not.toBeInTheDocument();
-    fireEvent.click(within(card).getByRole('button', { name: 'Bank file & results for Synthetic Student' })); const dialog = await screen.findByRole('dialog', { name: 'Bank file & results' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Open bank file for Synthetic Student' })); const dialog = await screen.findByRole('dialog', { name: 'Bank file & results' });
     await within(dialog).findByText('Synthetic selected run.'); await waitFor(() => expect(within(dialog).getByRole('heading', {name:'MSA November 2026'})).toBeVisible());
     expect(mocks.bankRuns).toHaveBeenCalledWith({ collection_month: '2026-11', branch: 'MSA' }, expect.any(AbortSignal)); expect(mocks.bankRun).toHaveBeenCalledWith('earlier-run', expect.any(AbortSignal)); expect(mocks.autopay.mock.calls[0][0].location).toBe('MSB');
   });
@@ -165,7 +216,7 @@ describe('autopay collection review', () => {
     show();
     const card = await screen.findByRole('article', { name: 'Synthetic Student autopay' });
     expect(within(card).getByText(label)).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Bank file & results for Synthetic Student' })).toHaveTextContent('Bank file & results');
+    expect(within(card).getByRole('button', { name: 'Open bank file for Synthetic Student' })).toHaveTextContent('Open bank file');
     expect(within(card).getByRole('button', { name: 'Details for Synthetic Student' })).toBeInTheDocument();
     expect(within(card).queryByText('Open run')).not.toBeInTheDocument();
   });
@@ -184,7 +235,7 @@ describe('autopay collection review', () => {
     const card = await screen.findByRole('article', { name: 'Synthetic Student autopay' });
     const summary = screen.getByRole('region', { name: 'Collection summary' });
     expect(within(summary).getByText('MOP 6,000')).toBeInTheDocument();
-    expect(within(summary).getByText('Ready to collect (2 payments)')).toBeInTheDocument();
+    expect(within(summary).getByText('Ready (2 payments)')).toBeInTheDocument();
     expect(within(summary).getByText('Nov 20, 2026 to Nov 22, 2026')).toBeInTheDocument();
     expect(within(card).getByText('Dec 19, 2026 to Jan 31, 2027')).toBeInTheDocument();
     expect(within(card).getByText('6 sessions')).toBeInTheDocument();
@@ -211,7 +262,7 @@ describe('autopay collection review', () => {
     const card = await screen.findByRole('article');
     expect(within(card).getByText('Draft amount')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Collection summary' })).getByText('MOP 0')).toBeInTheDocument();
-    expect(screen.queryByText('Ready to collect (1 payment)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ready (1 payment)')).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Details for Synthetic Student' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Review draft' })).toBeVisible());
     expect(screen.queryByRole('link', { name: 'Review draft' })).not.toBeInTheDocument();
@@ -273,7 +324,8 @@ describe('autopay collection review', () => {
     mocks.location.mockReturnValue({ selectedLocation: 'Various', locations: ['All Locations', 'MSA', 'MSB', 'Various'], setSelectedLocation: mocks.setLocation });
     mocks.autopay.mockImplementation((params: { offset: number }) => Promise.resolve(response([row()], { total: 40, offset: params.offset })));
     const view = show(); await screen.findByRole('article');
-    expect(screen.getByLabelText('Branch')).toHaveValue('All Locations'); expect(screen.queryByRole('option', { name: 'Various' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Teaching branch')).toHaveValue('All Locations'); expect(screen.queryByRole('option', { name: 'Various' })).not.toBeInTheDocument();
+    expect(screen.getByText('Choose home branch')).toBeVisible();
     expect(mocks.autopay.mock.lastCall![0].location).toBeUndefined();
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(mocks.autopay.mock.lastCall![0].offset).toBe(25));
