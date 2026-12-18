@@ -276,25 +276,27 @@ describe('bank authorisation controls', () => {
     expect(screen.getByText('Authorisation ready')).toBeVisible();
   });
 
-  it('embeds the form in the existing dialog only after Update authorisation', async () => {
+  it('embeds the form in the existing dialog only after Edit authorisation', async () => {
     mocks.preferences.mockResolvedValue(autopay);
     render(<BillingPaymentSettings storageAvailable canWrite recordedMethod="autopay" mandateReady studentId={4} onSaved={vi.fn()} presentation="authorisation-inline" />, { wrapper: Wrapper });
     expect(screen.getByText('Authorisation ready')).toBeVisible();
     expect(mocks.preferences).not.toHaveBeenCalled();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Update authorisation' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save authorisation' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit authorisation' }));
+    await waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Save authorisation' })).toBeDisabled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Update authorisation' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Edit authorisation' })).toHaveFocus();
   });
 
   it('can open the inline authorisation form immediately from the row action', async () => {
     mocks.preferences.mockResolvedValue(autopay);
     render(<BillingPaymentSettings storageAvailable canWrite initialAuthorisationOpen recordedMethod="autopay" studentId={4} onSaved={vi.fn()} presentation="authorisation-inline" />, { wrapper: Wrapper });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save authorisation' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Save authorisation' })).toBeDisabled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Bank authorisation is ready.' })).not.toBeChecked();
   });
@@ -321,7 +323,8 @@ describe('bank authorisation controls', () => {
     mocks.preferences.mockResolvedValue(autopay);
     mocks.savePreferences.mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValueOnce({ ...autopay, mandate_ready: true, version: 3 });
     render(<BillingPaymentSettings storageAvailable canWrite initialAuthorisationOpen recordedMethod="autopay" studentId={4} onSaved={vi.fn()} presentation="authorisation-inline" />, { wrapper: Wrapper });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save authorisation' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('checkbox')).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Save authorisation' })).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: 'Save authorisation' }));
     await screen.findByText('Connection lost');

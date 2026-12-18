@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import useSWR, { useSWRConfig } from 'swr';
-import { ArrowLeft, Calendar, Check, CreditCard, Undo2, UserRound, XCircle } from 'lucide-react';
+import { ArrowLeft, Calendar, Check, Clock3, CreditCard, Undo2, UserRound, XCircle } from 'lucide-react';
 import { Badge, Button, IconButton, Field, Input, Select, Textarea } from '@/components/controls';
 import { FeeMessageContent } from '@/components/enrollments/FeeMessageContent';
 import { shareOrCopy, useCanShare } from '@/lib/share';
@@ -35,7 +35,7 @@ function localToday() {
   return billingToday();
 }
 
-export function BillingPayments({ action, onActionClose, presentation = 'default', initialDetail, studentId, refreshKey, initialPaymentId, onChanged, canWrite = false, inline = false, onOpenEnrollment, onBusyChange, sourceBlocked = false, mode = 'payment', receiptTask, receiptFooter, onReceiptSaved, onNextReceipt, nextReceiptDisabled = true, receiptQueueComplete = false }: { action?: BillingPaymentAction; onActionClose?: () => void; presentation?: 'default' | 'renewal'; initialDetail?: BillingPaymentDetail; receiptQueueComplete?: boolean; mode?: 'payment' | 'receipt'; receiptTask?: BillingReceiptTask; receiptFooter?: HTMLElement | null; onReceiptSaved?: (detail: BillingPaymentDetail) => void; onNextReceipt?: () => void; nextReceiptDisabled?: boolean; sourceBlocked?: boolean; onBusyChange?: (busy: boolean) => void; onOpenEnrollment?: (id: number) => void; inline?: boolean; canWrite?: boolean; studentId: number; refreshKey?: number; initialPaymentId?: string | null; onChanged: () => void }) {
+export function BillingPayments({ action, onActionClose, presentation = 'default', initialDetail, studentId, refreshKey, initialPaymentId, onChanged, canWrite = false, inline = false, onOpenEnrollment, onBusyChange, sourceBlocked = false, mode = 'payment', receiptTask, receiptFooter, onReceiptSaved, onNextReceipt, nextReceiptDisabled = true, receiptQueueComplete = false }: { action?: BillingPaymentAction; onActionClose?: () => void; presentation?: 'default' | 'renewal' | 'autopay'; initialDetail?: BillingPaymentDetail; receiptQueueComplete?: boolean; mode?: 'payment' | 'receipt'; receiptTask?: BillingReceiptTask; receiptFooter?: HTMLElement | null; onReceiptSaved?: (detail: BillingPaymentDetail) => void; onNextReceipt?: () => void; nextReceiptDisabled?: boolean; sourceBlocked?: boolean; onBusyChange?: (busy: boolean) => void; onOpenEnrollment?: (id: number) => void; inline?: boolean; canWrite?: boolean; studentId: number; refreshKey?: number; initialPaymentId?: string | null; onChanged: () => void }) {
   const auth = useAuth();
   const tutorId = billingDraftTutorId(auth);
   const { mutate: refreshCache } = useSWRConfig();
@@ -70,7 +70,7 @@ export function BillingPayments({ action, onActionClose, presentation = 'default
   </section>;
 }
 
-function PaymentContent({ action, onActionClose, presentation, detail, onUpdate, canWrite, onOpenEnrollment, onBusyChange, sourceBlocked, mode, receiptTask, receiptFooter, onReceiptSaved, onNextReceipt, nextReceiptDisabled, receiptQueueComplete }: { action?: BillingPaymentAction; onActionClose?: () => void; presentation: 'default' | 'renewal'; receiptQueueComplete: boolean; mode: 'payment' | 'receipt'; receiptTask?: BillingReceiptTask; receiptFooter?: HTMLElement | null; onReceiptSaved?: (detail: BillingPaymentDetail) => void; onNextReceipt?: () => void; nextReceiptDisabled: boolean; sourceBlocked: boolean; onBusyChange?: (busy: boolean) => void; onOpenEnrollment?: (id: number) => void; canWrite: boolean; detail: BillingPaymentDetail; onUpdate: (next: BillingPaymentDetail, changed?: boolean) => Promise<void> }) {
+function PaymentContent({ action, onActionClose, presentation, detail, onUpdate, canWrite, onOpenEnrollment, onBusyChange, sourceBlocked, mode, receiptTask, receiptFooter, onReceiptSaved, onNextReceipt, nextReceiptDisabled, receiptQueueComplete }: { action?: BillingPaymentAction; onActionClose?: () => void; presentation: 'default' | 'renewal' | 'autopay'; receiptQueueComplete: boolean; mode: 'payment' | 'receipt'; receiptTask?: BillingReceiptTask; receiptFooter?: HTMLElement | null; onReceiptSaved?: (detail: BillingPaymentDetail) => void; onNextReceipt?: () => void; nextReceiptDisabled: boolean; sourceBlocked: boolean; onBusyChange?: (busy: boolean) => void; onOpenEnrollment?: (id: number) => void; canWrite: boolean; detail: BillingPaymentDetail; onUpdate: (next: BillingPaymentDetail, changed?: boolean) => Promise<void> }) {
   const auth = useAuth();
   const tutorId = billingDraftTutorId(auth);
   const identity = JSON.stringify([detail.id, billingDraftAuthScope(auth)]);
@@ -386,12 +386,12 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
     </div>;
   }
   return <div className="space-y-4">
-    <PaymentSummary detail={detail} onOpenEnrollment={onOpenEnrollment} flat={presentation === 'default'} />
+    <PaymentSummary detail={detail} onOpenEnrollment={onOpenEnrollment} flat={presentation === 'default'} autopay={presentation === 'autopay'} />
     {detail.review_issues.length > 0 && <ul role="alert" className="list-inside list-disc text-sm text-amber-800 dark:text-amber-300">{detail.review_issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
     <BillingChecks issues={renewalWarnings} compact />
 
     {detail.message_needs_resend && <p role="status" className="text-sm text-amber-800 dark:text-amber-300">Charges changed after the fee message was sent. Send the revised message to the parent.</p>}
-    {detail.status === 'Pending Payment' && <div className="flex flex-wrap gap-2">
+    {detail.status === 'Pending Payment' && presentation !== 'autopay' && <div className="flex flex-wrap gap-2">
       {auth.isAdmin && canWrite && <Button size="sm" icon={CreditCard} variant="primary" disabled={!safe || busy || !!detail.batch_action_issue} onClick={() => { setCollecting(value => !value); setCancelling(false); setEditingCharges(false); }}>Record payment</Button>}
       {auth.isAdmin && canWrite && (canEditMaterials || hasDeduction) && <Button size="sm" variant="secondary" disabled={busy || !safe || !!detail.batch_action_issue} title={detail.batch_action_issue || undefined} aria-expanded={editingCharges} aria-controls={chargeRegionId} onClick={() => {
         setEditingCharges(value => !value); setChargeMaterials(existingMaterials > 0); setKeepDeduction(true);
@@ -403,7 +403,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
     {cancellationForm}
     {messagePanel}
     {collectionHold}{collectionForm}
-    {detail.status === 'Paid' && <section aria-label="Received payment" className="space-y-3 border-t border-line pt-3"><h3 className="text-sm font-semibold">Received payment</h3><dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm"><dt className="text-ink-subtle">Payment date</dt><dd>{formatShortDate(detail.payment_date)}</dd><dt className="text-ink-subtle">Received by</dt><dd>{detail.received_method === 'bank_transfer' ? 'Bank transfer' : detail.received_method === 'autopay' ? 'Autopay' : detail.received_method === 'cash' ? 'Cash' : 'Not recorded'}</dd>{detail.receipt_reference && <><dt className="text-ink-subtle">KMS receipt</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{detail.receipt_reference}</dd></>}{detail.note && <><dt className="text-ink-subtle">Payment note</dt><dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{detail.note}</dd></>}</dl></section>}
+    {presentation !== 'autopay' && detail.status === 'Paid' && <section aria-label="Received payment" className="space-y-3 border-t border-line pt-3"><h3 className="text-sm font-semibold">Received payment</h3><dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm"><dt className="text-ink-subtle">Payment date</dt><dd>{formatShortDate(detail.payment_date)}</dd><dt className="text-ink-subtle">Received by</dt><dd>{receivedMethod(detail)}</dd>{detail.receipt_reference && <><dt className="text-ink-subtle">KMS receipt</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{detail.receipt_reference}</dd></>}{detail.note && <><dt className="text-ink-subtle">Payment note</dt><dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{detail.note}</dd></>}</dl></section>}
     <BillingPaymentMessageStatus detail={detail} disabled={busy} expanded={messageOpen} controls={messageRegionId} onOpen={() => setMessageOpen(value => !value)} />
     {detail.status === 'Cancelled' && detail.note && <section className="space-y-1 border-t border-line pt-3"><h3 className="text-sm font-semibold">Reason for cancellation</h3><p className="min-w-0 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{detail.note}</p></section>}
     {auth.isAdmin && canWrite && detail.status === 'Paid' && detail.undo_payment_issue !== undefined && (
@@ -420,13 +420,14 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
 
     <BillingSupplementaryPayments detail={detail} canWrite={canWrite && auth.isAdmin && !sourceBlocked && !unverified} onUpdate={onUpdate} onBusyChange={onBusyChange} />
     <section aria-label="Enrollment sessions" className="space-y-3 border-t border-line pt-3">
-      {presentation === 'default' ? <section aria-label="Linked enrollments" className="space-y-4">
-        <p className="text-xs text-ink-subtle">Coverage: {formatShortDate(detail.review.period.first_lesson_date)} to {formatShortDate(detail.review.period.last_lesson_date)}</p>
+      {presentation !== 'renewal' ? <section aria-label="Linked enrollments" className="space-y-4">
+        {presentation === 'default' && <p className="text-xs text-ink-subtle">Coverage: {formatShortDate(detail.review.period.first_lesson_date)} to {formatShortDate(detail.review.period.last_lesson_date)}</p>}
         {detail.lines.map(line => <div key={line.enrollment_id} className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className={presentation === 'autopay' ? 'flex flex-wrap items-center justify-between gap-2 text-sm' : 'flex flex-wrap items-center justify-between gap-2 text-xs'}>
             {onOpenEnrollment ? <button type="button" className="font-medium text-accent-ink hover:underline" onClick={() => onOpenEnrollment(line.enrollment_id)}>Enrollment #{line.enrollment_id}</button> : <Link className="font-medium text-accent-ink hover:underline" href={`/enrollments/${line.enrollment_id}`}>Enrollment #{line.enrollment_id}</Link>}
             <span className="text-ink-subtle">{line.tutor_name}</span>
           </div>
+          {presentation === 'autopay' && <AutopaySchedule detail={detail} slotIndex={line.slot_index} count={line.lesson_count} />}
           <BillingEnrollmentSessions enrollmentId={line.enrollment_id} studentId={detail.student_id} />
         </div>)}
       </section> : detail.lines.map(line => <div key={line.enrollment_id} className="space-y-2">{detail.lines.length > 1 && <h4 className="text-sm font-medium">Enrollment #{line.enrollment_id}</h4>}<BillingEnrollmentSessions enrollmentId={line.enrollment_id} studentId={detail.student_id} /></div>)}
@@ -453,7 +454,20 @@ function paymentReviewChecks(detail: BillingPaymentDetail) {
     && !(issue.code === 'MANDATE_NOT_READY' && period.collection.method === 'manual'));
 }
 
-function PaymentSummary({ detail, onOpenEnrollment, flat = false }: { flat?: boolean; detail: BillingPaymentDetail; onOpenEnrollment?: (id: number) => void }) {
+function AutopaySchedule({ detail, slotIndex, count }: { detail: BillingPaymentDetail; slotIndex: number; count: number }) {
+  const slot = detail.review.scenario.slots[slotIndex];
+  const schedule = [slot?.weekday, slot?.time_slot, slot?.location].filter(Boolean).join(', ');
+  return <div className="flex flex-wrap justify-between gap-1 text-sm">
+    {schedule && <span>{schedule}</span>}
+    {detail.lines.length > 1 && <span className="text-ink-subtle">{count} billed</span>}
+  </div>;
+}
+
+function receivedMethod(detail: BillingPaymentDetail) {
+  return detail.received_method === 'bank_transfer' ? 'Bank transfer' : detail.received_method === 'autopay' ? 'Autopay' : detail.received_method === 'cash' ? 'Cash' : 'Not recorded';
+}
+
+function PaymentSummary({ detail, onOpenEnrollment, flat = false, autopay = false }: { flat?: boolean; autopay?: boolean; detail: BillingPaymentDetail; onOpenEnrollment?: (id: number) => void }) {
   const period = detail.review.period;
   const multiple = detail.lines.length > 1;
   const breakdown = period.deductions.length > 0 || period.materials_fee !== 0;
@@ -473,6 +487,46 @@ function PaymentSummary({ detail, onOpenEnrollment, flat = false }: { flat?: boo
       <dt className="text-ink-subtle">{period.collection.method === 'manual' ? 'Pay before' : 'Debit dates'}</dt><dd className="text-right">{period.collection.method === 'manual' ? formatShortDate(period.collection.due_before_lesson) : `${formatShortDate(period.collection.debit_from)} to ${formatShortDate(period.collection.debit_to)}`}</dd>
     </dl>}
   </section>;
+  const fees = breakdown && <dl aria-label="Fee breakdown" className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 border-t border-line pt-2 text-xs">
+    <dt>Tuition</dt><dd>{formatMOP(period.gross_tuition, 0)}</dd>
+    {period.deductions.map((deduction, index) => <div key={index} className="contents"><dt>{deduction.kind === 'trial' ? 'Trial deduction' : deduction.kind === 'staff' ? 'Staff voucher' : 'Coupon'}</dt><dd>−{formatMOP(deduction.amount, 0)}</dd></div>)}
+    {period.materials_fee !== 0 && <><dt>Materials</dt><dd>{period.materials_fee === null ? 'To confirm' : formatMOP(period.materials_fee, 0)}</dd></>}
+  </dl>;
+  if (autopay) {
+    const collection = period.collection;
+    const windowPassed = collection.method === 'autopay' && status === 'Overdue';
+    return <section aria-label="Enrollment fee" className="space-y-3">
+      <div className="space-y-3 rounded-lg border border-line bg-wash p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <strong className="text-lg font-semibold tabular-nums">{period.total_fee === null ? 'To confirm' : formatMOP(period.total_fee, 0)}</strong>
+          {windowPassed ? <Badge tone="warning">Unpaid</Badge> : <BillingPaymentStatus detail={detail} />}
+        </div>
+        <dl className="grid gap-2 text-sm sm:grid-cols-2">
+          <div><dt className="text-ink-subtle">Lessons ({period.lesson_count})</dt>
+            <dd>{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.last_lesson_date)}</dd></div>
+          {detail.status === 'Pending Payment' ? <div>
+            <dt className="flex flex-wrap items-center gap-2 text-ink-subtle">{collection.method === 'manual' ? 'Pay before' : 'Debit dates'}<PaymentMethodBadge method={collection.method} /></dt>
+            <dd>{collection.method === 'manual' ? formatShortDate(collection.due_before_lesson) : `${formatShortDate(collection.debit_from)} to ${formatShortDate(collection.debit_to)}`}</dd>
+            {windowPassed && <dd className="mt-1 flex items-center gap-1.5 text-sm font-medium text-amber-800 dark:text-amber-300">
+              <Clock3 className="size-4 shrink-0" aria-hidden />Debit window passed
+            </dd>}
+          </div> : <div className="flex items-center gap-2 sm:block"><dt className="text-ink-subtle">Payment plan</dt><dd><PaymentMethodBadge method={collection.method} /></dd></div>}
+        </dl>
+        {fees}
+      </div>
+      {detail.status === 'Paid' && <section aria-label="Received payment" className="space-y-3 text-sm">
+        <dl className="flex flex-wrap gap-x-8 gap-y-2">
+          <div><dt className="text-ink-subtle">Received by</dt><dd className="font-semibold">{receivedMethod(detail)}</dd></div>
+          <div><dt className="text-ink-subtle">Payment date</dt><dd>{formatShortDate(detail.payment_date)}</dd></div>
+          {detail.receipt_reference && <div className="min-w-0"><dt className="text-ink-subtle">KMS receipt</dt><dd className="[overflow-wrap:anywhere]">{detail.receipt_reference}</dd></div>}
+        </dl>
+        {detail.note && <div className="rounded-lg border border-line p-3">
+          <h3 className="mb-1 font-semibold">Payment note</h3>
+          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{detail.note}</p>
+        </div>}
+      </section>}
+    </section>;
+  }
   return <section aria-label="Enrollment fee" className="overflow-hidden rounded-lg border border-line">
     <section aria-label="Linked enrollments" className="divide-y divide-line px-3">
       {detail.lines.map((line, index) => {
@@ -494,11 +548,7 @@ function PaymentSummary({ detail, onOpenEnrollment, flat = false }: { flat?: boo
         {detail.status === 'Pending Payment' && <><dt className="text-ink-subtle">{period.collection.method === 'manual' ? 'Pay before' : 'Debit dates'}</dt><dd className="text-right">{period.collection.method === 'manual' ? formatShortDate(period.collection.due_before_lesson) : `${formatShortDate(period.collection.debit_from)} to ${formatShortDate(period.collection.debit_to)}`}</dd></>}
       </dl>
       <div className="flex flex-wrap items-end justify-between gap-2 border-t border-line pt-3"><div><strong className="text-lg">{period.total_fee === null ? 'To confirm' : formatMOP(period.total_fee, 0)}</strong><p className="mt-0.5 text-xs text-ink-subtle">{plural(period.lesson_count, 'session')}</p></div><PaymentMethodBadge method={period.collection.method} /></div>
-      {breakdown && <dl aria-label="Fee breakdown" className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 border-t border-line pt-2 text-xs">
-        <dt>Tuition</dt><dd>{formatMOP(period.gross_tuition, 0)}</dd>
-        {period.deductions.map((deduction, index) => <div key={index} className="contents"><dt>{deduction.kind === 'trial' ? 'Trial deduction' : deduction.kind === 'staff' ? 'Staff voucher' : 'Coupon'}</dt><dd>−{formatMOP(deduction.amount, 0)}</dd></div>)}
-        {period.materials_fee !== 0 && <><dt>Materials</dt><dd>{period.materials_fee === null ? 'To confirm' : formatMOP(period.materials_fee, 0)}</dd></>}
-      </dl>}
+      {fees}
     </div>
   </section>;
 }
