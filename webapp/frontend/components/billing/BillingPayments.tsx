@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import useSWR, { useSWRConfig } from 'swr';
-import { ArrowLeft, Calendar, Check, CreditCard, Undo2, UserRound, XCircle } from 'lucide-react';
+import { ArrowLeft, Calendar, Check, Clock3, CreditCard, Undo2, UserRound, XCircle } from 'lucide-react';
 import { Badge, Button, IconButton, Field, Input, Select, Textarea } from '@/components/controls';
 import { FeeMessageContent } from '@/components/enrollments/FeeMessageContent';
 import { shareOrCopy, useCanShare } from '@/lib/share';
@@ -494,11 +494,12 @@ function PaymentSummary({ detail, onOpenEnrollment, flat = false, autopay = fals
   </dl>;
   if (autopay) {
     const collection = period.collection;
+    const windowPassed = collection.method === 'autopay' && status === 'Overdue';
     return <section aria-label="Enrollment fee" className="space-y-3">
       <div className="space-y-3 rounded-lg border border-line bg-wash p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <strong className="text-lg font-semibold tabular-nums">{period.total_fee === null ? 'To confirm' : formatMOP(period.total_fee, 0)}</strong>
-          <BillingPaymentStatus detail={detail} />
+          {windowPassed ? <Badge tone="warning">Unpaid</Badge> : <BillingPaymentStatus detail={detail} />}
         </div>
         <dl className="grid gap-2 text-sm sm:grid-cols-2">
           <div><dt className="text-ink-subtle">Lessons ({period.lesson_count})</dt>
@@ -506,6 +507,9 @@ function PaymentSummary({ detail, onOpenEnrollment, flat = false, autopay = fals
           {detail.status === 'Pending Payment' ? <div>
             <dt className="flex flex-wrap items-center gap-2 text-ink-subtle">{collection.method === 'manual' ? 'Pay before' : 'Debit dates'}<PaymentMethodBadge method={collection.method} /></dt>
             <dd>{collection.method === 'manual' ? formatShortDate(collection.due_before_lesson) : `${formatShortDate(collection.debit_from)} to ${formatShortDate(collection.debit_to)}`}</dd>
+            {windowPassed && <dd className="mt-1 flex items-center gap-1.5 text-sm font-medium text-amber-800 dark:text-amber-300">
+              <Clock3 className="size-4 shrink-0" aria-hidden />Debit window passed
+            </dd>}
           </div> : <div className="flex items-center gap-2 sm:block"><dt className="text-ink-subtle">Payment plan</dt><dd><PaymentMethodBadge method={collection.method} /></dd></div>}
         </dl>
         {fees}
