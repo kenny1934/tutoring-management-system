@@ -36,8 +36,17 @@ describe('routine renewal coupon choice', () => {
   });
   it('never offers exhausted or reserved stock despite a positive KMS count', () => {
     const data = balance({ usable_count: 0 }); render(<BillingRenewalCoupon {...props()} balance={data} />);
-    expect(screen.getByText('No coupons available.')).toBeVisible();
-    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByText('No coupons available')).toBeVisible();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Check coupons' })).toHaveAttribute('href', '/students/4#student-coupons');
+  });
+  it('keeps an exhausted selection visible until staff clear it', () => {
+    const input = props();
+    render(<BillingRenewalCoupon {...input} balance={balance({ usable_count: 0 })} selection={selected()} />);
+    expect(screen.getByRole('combobox')).toHaveValue('__changed');
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '' } });
+    expect(input.onSelect).toHaveBeenCalledWith(null);
   });
   it.each([true, false])('withholds selection during checking/error (checking=%s)', checking => {
     const input = props(); render(<BillingRenewalCoupon {...input} checking={checking} failed={!checking} selection={selected()} />);

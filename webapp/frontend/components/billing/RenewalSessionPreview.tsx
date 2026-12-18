@@ -1,7 +1,7 @@
 'use client';
 
-import { AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { formatProposalDate, formatShortDate } from '@/lib/formatters';
+import { AlertTriangle, CircleMinus, Clock, MapPin } from 'lucide-react';
+import { formatProposalDate } from '@/lib/formatters';
 import { cn } from '@/lib/utils';
 import type { BillingDraftReview, BillingPeriod, BillingPreviewResponse, BillingWeekday } from '@/types/billing';
 
@@ -72,37 +72,47 @@ export function RenewalSessionPreview({ review, calculation }: {
     || new Set(review.period.lessons.map(lesson => `${lesson.time_slot.replace(/\s/g, '')}:${lesson.location}`)).size > 1;
   const conflicts = review.issues.some(issue => (issue.period === null || issue.period === review.period.number)
     && ['RENEWAL_SESSION_CONFLICT', 'EXISTING_ORIGINALS_OVERLAP'].includes(issue.code));
+  const months = new Map<string, PreviewRow[]>();
+  for (const row of rows) {
+    const month = row.date.slice(0, 7);
+    if (!months.has(month)) months.set(month, []);
+    months.get(month)!.push(row);
+  }
+  const single = !hasClasses && (review.period.lessons[0] ?? rows[0]);
   let count = 0;
-  return <section aria-label="Enrollment session dates" className="overflow-hidden rounded-lg border border-line">
-    <div className="flex items-center justify-between gap-3 border-b border-line bg-wash px-3 py-2">
-      <h4 className="text-sm font-medium">Session preview</h4>
-      <span className="text-xs text-ink-subtle">{review.period.lesson_count} {review.period.lesson_count === 1 ? 'session' : 'sessions'}</span>
+  return <section aria-label="Enrollment session dates" className="@container overflow-hidden rounded-lg border border-line text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-wash px-3 py-2.5">
+      <h4 className="font-semibold">Session preview</h4>
+      {single && <div className="flex flex-wrap items-center gap-3 text-xs">
+        <span className="inline-flex items-center gap-1"><Clock size={14} aria-hidden />{single.time_slot || 'To confirm'}</span>
+        {single.location && <span className="inline-flex items-center gap-1"><MapPin size={14} aria-hidden />{single.location}</span>}
+      </div>}
     </div>
-    {conflicts && <p role="status" className="flex items-center gap-1.5 border-b border-line px-3 py-2 text-xs text-amber-800 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />Check session conflicts.</p>}
-    <div className="max-h-[240px] overflow-auto">
-      <table className="w-full text-left text-xs">
-        <caption className="sr-only">Sessions included in this enrollment</caption>
-        <thead className="sticky top-0 z-10 bg-wash text-ink-subtle"><tr>
-          <th scope="col" className="px-3 py-1.5 font-medium">#</th>
-          <th scope="col" className="px-3 py-1.5 font-medium">Date</th>
-          {hasClasses && <th scope="col" className="px-3 py-1.5 font-medium">Class</th>}
-          <th scope="col" className="px-3 py-1.5 font-medium">Status</th>
-        </tr></thead>
-        <tbody className="divide-y divide-line">
-          {rows.map((row, index) => <tr key={`${row.date}:${row.slot}:${index}`} className={cn((row.skipped || row.holiday_exception) && 'bg-amber-50 dark:bg-amber-950/20')}>
-            <td className="px-3 py-1.5 align-top tabular-nums text-ink-subtle">{row.skipped ? '-' : ++count}</td>
-            <td className="whitespace-nowrap px-3 py-1.5 align-top font-medium">{formatProposalDate(row.date)}</td>
-            {hasClasses && <td className="px-3 py-1.5 align-top">{row.time_slot || 'To confirm'}{row.location && ` @ ${row.location}`}</td>}
-            <td className="px-3 py-1.5 align-top">
-              {row.skipped ? <span className="text-amber-800 dark:text-amber-300">{row.skipReason ? `Skipped: ${row.skipReason}` : 'Holiday skipped'}</span>
-                : row.holiday_exception ? <span className="text-amber-800 dark:text-amber-300">Holiday class{conflicts && <span className="block text-ink-subtle">Check schedule</span>}</span>
-                : conflicts ? <span className="text-ink-subtle">Check schedule</span>
-                : <span className="inline-flex items-center gap-1 text-green-700 dark:text-green-400"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />OK</span>}
-            </td>
-          </tr>)}
-        </tbody>
-      </table>
+    {conflicts && <p role="status" className="flex items-center gap-1.5 px-3 py-2 text-amber-800 dark:text-amber-300"><AlertTriangle size={16} aria-hidden />Check session conflicts.</p>}
+    <div className={cn('grid gap-px bg-line', months.size > 1 && !hasClasses && '@min-[25.5rem]:grid-cols-2')}>
+      {Array.from(months, ([month, dates]) => {
+        const total = dates.filter(row => !row.skipped).length;
+        const label = new Date(month + '-01T00:00:00Z').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+        return <div key={month} className={cn("min-w-0 bg-paper p-3", !hasClasses && months.size % 2 === 1 && "last:col-span-full")}>
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-1">
+            <h5 className="font-semibold">{label}</h5>
+            <span className="text-xs text-ink-subtle">{total} {total === 1 ? 'session' : 'sessions'}</span>
+          </div>
+          <ul aria-label={label} className="space-y-2">
+            {dates.map((row, index) => <li key={index} className="flex items-start gap-2">
+              {row.skipped ? <CircleMinus aria-label="Skipped" className="h-6 w-6 shrink-0 p-1 text-amber-700 dark:text-amber-300" />
+                : <span className="grid h-6 min-w-6 place-items-center rounded bg-wash px-1 text-xs font-semibold tabular-nums">{++count}</span>}
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-1 leading-6">
+                <time dateTime={row.date}>{formatProposalDate(row.date).replace(/, \d{4}$/, '')}</time>
+                {hasClasses && <span className="text-xs">{row.time_slot || 'To confirm'}{row.location && ` @ ${row.location}`}</span>}
+                {(row.skipped || row.holiday_exception) && <span className="rounded bg-amber-50 px-1.5 py-1 text-xs font-medium wrap-anywhere text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                  {row.skipReason ? `Skipped: ${row.skipReason}` : row.skipped ? 'Holiday' : 'Holiday class'}
+                </span>}
+              </div>
+            </li>)}
+          </ul>
+        </div>;
+      })}
     </div>
-    <p className="border-t border-line bg-wash px-3 py-2 text-xs text-ink-subtle">End date: <span className="font-medium text-foreground">{formatShortDate(review.period.last_lesson_date)}</span></p>
   </section>;
 }

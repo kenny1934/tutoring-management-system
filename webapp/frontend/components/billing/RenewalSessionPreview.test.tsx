@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { BillingDraftReview, BillingPeriod, BillingPreviewResponse, BillingWeekday } from '@/types/billing';
 import { RenewalSessionPreview } from './RenewalSessionPreview';
@@ -35,8 +35,10 @@ function calculation(value: BillingDraftReview, excluded_holidays: string[] = []
 }
 
 function rows() {
-  return within(screen.getByRole('table', { name: 'Sessions included in this enrollment' }))
-    .getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').map(cell => cell.textContent));
+  return screen.getAllByRole('listitem').map(item => [
+    item.querySelector('[aria-label="Skipped"]') ? '-' : item.firstElementChild?.textContent,
+    ...Array.from(item.lastElementChild!.children, cell => cell.textContent),
+  ]);
 }
 
 describe('renewal session preview', () => {
@@ -49,25 +51,24 @@ describe('renewal session preview', () => {
     ];
     render(<RenewalSessionPreview review={value} />);
     expect(rows()).toEqual([
-      ['1', 'Fri, Dec 4, 2026', 'OK'], ['-', 'Fri, Dec 11, 2026', 'Skipped: Christmas party'],
-      ['2', 'Fri, Dec 18, 2026', 'OK'], ['-', 'Fri, Dec 25, 2026', 'Skipped: Private event'],
+      ['1', 'Fri, Dec 4'], ['-', 'Fri, Dec 11', 'Skipped: Christmas party'],
+      ['2', 'Fri, Dec 18'], ['-', 'Fri, Dec 25', 'Skipped: Private event'],
     ]);
     expect(screen.getByText('2 sessions')).toBeInTheDocument();
     expect(screen.queryByText('Skipped: Later period')).not.toBeInTheDocument();
   });
 
-  it('keeps the old numbered date/status layout and shows skipped holidays without charging them', () => {
+  it('numbers sessions by month and shows skipped holidays without charging them', () => {
     const value = review();
     render(<RenewalSessionPreview review={value} calculation={calculation(value, ['2026-12-25', '2026-12-08', '2027-01-01', '2026-11-27'])} />);
-    expect(screen.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['#', 'Date', 'Status']);
     expect(rows()).toEqual([
-      ['1', 'Fri, Dec 4, 2026', 'OK'], ['2', 'Fri, Dec 11, 2026', 'OK'],
-      ['3', 'Fri, Dec 18, 2026', 'OK'], ['-', 'Fri, Dec 25, 2026', 'Holiday skipped'],
+      ['1', 'Fri, Dec 4'], ['2', 'Fri, Dec 11'],
+      ['3', 'Fri, Dec 18'], ['-', 'Fri, Dec 25', 'Holiday'],
     ]);
     expect(screen.getByText('3 sessions')).toBeInTheDocument();
-    expect(screen.getByText('Dec 18, 2026')).toBeInTheDocument();
-    expect(screen.queryByText('16:45 - 18:15')).not.toBeInTheDocument();
-    expect(screen.queryByText('MSA')).not.toBeInTheDocument();
+    expect(screen.getByText('December 2026')).toBeInTheDocument();
+    expect(screen.getByText('16:45 - 18:15')).toBeInTheDocument();
+    expect(screen.getByText('MSA')).toBeInTheDocument();
   });
 
   it('shows holidays before the first charged session when they follow the selected start', () => {
@@ -75,9 +76,12 @@ describe('renewal session preview', () => {
     value.scenario.first_lesson_date = '2026-12-25';
     value.period.coverage_through = '2027-01-31';
     render(<RenewalSessionPreview review={value} calculation={calculation(value, ['2026-12-25', '2027-01-01'])} />);
-    expect(rows().map(row => [row[0], row[1], row[2]])).toEqual([
-      ['-', 'Fri, Dec 25, 2026', 'Holiday skipped'], ['-', 'Fri, Jan 1, 2027', 'Holiday skipped'],
-      ['1', 'Fri, Jan 8, 2027', 'OK'], ['2', 'Fri, Jan 15, 2027', 'OK'],
+    expect(screen.getByRole('list', { name: 'December 2026' })).toBeVisible();
+    expect(screen.getByRole('list', { name: 'January 2027' })).toBeVisible();
+    expect(screen.getByText('0 sessions')).toBeVisible();
+    expect(rows()).toEqual([
+      ['-', 'Fri, Dec 25', 'Holiday'], ['-', 'Fri, Jan 1', 'Holiday'],
+      ['1', 'Fri, Jan 8'], ['2', 'Fri, Jan 15'],
     ]);
     expect(screen.getByText('2 sessions')).toBeInTheDocument();
   });
@@ -90,8 +94,8 @@ describe('renewal session preview', () => {
     if (mismatch === 'period') preview.periods[0].lessons.push(lesson('2026-12-25'));
     render(<RenewalSessionPreview review={value} calculation={mismatch === 'missing' ? undefined : preview} />);
     expect(rows()).toHaveLength(3);
-    expect(screen.queryByText('Holiday skipped')).not.toBeInTheDocument();
-    expect(screen.queryByText('Fri, Dec 25, 2026')).not.toBeInTheDocument();
+    expect(screen.queryByText('Holiday')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fri, Dec 25')).not.toBeInTheDocument();
   });
 
   it('keeps a running holiday class charged while another class on that date is skipped', () => {
@@ -102,10 +106,9 @@ describe('renewal session preview', () => {
     ];
     value.period.counts_by_slot = [1, 0];
     render(<RenewalSessionPreview review={value} calculation={calculation(value, ['2026-12-25', '2026-12-25'])} />);
-    expect(screen.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['#', 'Date', 'Class', 'Status']);
     expect(rows()).toEqual([
-      ['1', 'Fri, Dec 25, 2026', '16:45 - 18:15 @ MSA', 'Holiday class'],
-      ['-', 'Fri, Dec 25, 2026', '18:30 - 20:00 @ MSB', 'Holiday skipped'],
+      ['1', 'Fri, Dec 25', '16:45 - 18:15 @ MSA', 'Holiday class'],
+      ['-', 'Fri, Dec 25', '18:30 - 20:00 @ MSB', 'Holiday'],
     ]);
     expect(screen.getByText('1 session')).toBeInTheDocument();
   });
@@ -119,9 +122,9 @@ describe('renewal session preview', () => {
     const preview = calculation(value, ['2026-12-25', '2027-01-01']);
     preview.periods.unshift({ ...review().period, coverage_through: '2026-12-31' });
     render(<RenewalSessionPreview review={value} calculation={preview} />);
-    expect(screen.queryByText('Fri, Dec 25, 2026')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fri, Dec 25')).not.toBeInTheDocument();
     expect(rows()).toHaveLength(alreadyCovered ? 1 : 2);
-    expect(screen.queryByText('Holiday skipped') !== null).toBe(!alreadyCovered);
+    expect(screen.queryByText('Holiday') !== null).toBe(!alreadyCovered);
   });
 
   it('does not describe uncertain dates as OK or invent a specific conflicting date', () => {
@@ -129,9 +132,8 @@ describe('renewal session preview', () => {
     value.issues = [{ code: 'RENEWAL_SESSION_CONFLICT', message: 'The two classes overlap.', period: 1 }];
     render(<RenewalSessionPreview review={value} calculation={calculation(value, ['2026-12-25'])} />);
     expect(screen.getByRole('status')).toHaveTextContent('Check session conflicts.');
-    expect(screen.getAllByText('Check schedule')).toHaveLength(3);
     expect(screen.queryByText('OK')).not.toBeInTheDocument();
-    expect(screen.getByText('Holiday skipped')).toBeInTheDocument();
+    expect(screen.getByText('Holiday')).toBeInTheDocument();
   });
 
   it('keeps unrelated later-period checks out of the current session status', () => {
@@ -139,13 +141,12 @@ describe('renewal session preview', () => {
     value.issues = [{ code: 'RENEWAL_SESSION_CONFLICT', message: 'Later conflict.', period: 2 }];
     render(<RenewalSessionPreview review={value} />);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
-    expect(screen.getAllByText('OK')).toHaveLength(3);
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
   });
 
   it('shows actual timetable variations even within one weekly slot', () => {
     const value = review([lesson('2026-12-04'), lesson('2026-12-11', { time_slot: '17:00 - 18:30', location: 'MSB' })]);
     render(<RenewalSessionPreview review={value} />);
-    expect(screen.getByRole('columnheader', { name: 'Class' })).toBeInTheDocument();
     expect(screen.getByText('17:00 - 18:30 @ MSB')).toBeInTheDocument();
   });
 });

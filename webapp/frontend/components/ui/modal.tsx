@@ -21,6 +21,8 @@ export interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
   title: ReactNode;
+  headerStart?: ReactNode;
+  headerEnd?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   size?: keyof typeof sizeClasses;
@@ -48,6 +50,8 @@ export function Modal({
   isOpen,
   onClose,
   title,
+  headerStart,
+  headerEnd,
   children,
   footer,
   size = "md",
@@ -186,9 +190,11 @@ export function Modal({
         style={{ touchAction: canPull ? "none" : undefined }}
         onPointerDown={grab}
       >
+        {headerStart}
         <h2 id={titleId} className="text-base sm:text-lg font-semibold text-gray-900 dark:text-gray-100 truncate min-w-0">
           {title}
         </h2>
+        {headerEnd}
         <button
           onClick={onClose}
           className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-2.5 rounded-md hover:bg-wash transition-colors flex items-center justify-center"

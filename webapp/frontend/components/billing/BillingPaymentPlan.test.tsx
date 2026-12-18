@@ -9,7 +9,7 @@ import type { BillingCouponBalance, BillingDraftReview, BillingDraftReviewReques
 const mocks = vi.hoisted(() => ({ preview: vi.fn(), draftReview: vi.fn(), saveDraft: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn(), couponBalance: vi.fn() }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 }, effectiveRole: 'Admin', isAdmin: true, isLoading: false, isGuest: false }) }));
-vi.mock('@/lib/hooks', () => ({ usePageTitle: vi.fn() }));
+vi.mock('@/lib/hooks', async original => ({ ...await original<typeof import('@/lib/hooks')>(), usePageTitle: vi.fn() }));
 vi.mock('@/lib/api', () => ({ statsAPI: { getLocations: async () => ['MSA'] } }));
 vi.mock('@/lib/renewal-queue', () => ({ invalidateRenewalQueueCache: vi.fn() }));
 vi.mock('@/lib/billing-api', () => ({ billingAPI: { ...mocks, options: async () => ({

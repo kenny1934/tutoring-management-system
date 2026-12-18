@@ -14,6 +14,20 @@ export function weekdayForDate(value: string): BillingWeekday | undefined {
   return BILLING_DAYS[(day.getUTCDay() + 6) % 7];
 }
 
+/** The calculator accepts month ends and the final regular teaching day. */
+export function coverageEndDates(first: string, last?: string): string[] {
+  if (!last || !weekdayForDate(first) || !weekdayForDate(last) || first > last) return [];
+  const dates: string[] = [];
+  const cursor = new Date(`${first}T00:00:00Z`);
+  while (true) {
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1, 0);
+    const end = cursor.toISOString().slice(0, 10);
+    if (end >= last) return [...dates, last];
+    dates.push(end);
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+}
+
 export function suggestedStartAfterTrial(value: string): string {
   if (!weekdayForDate(value)) return '';
   const day = new Date(`${value}T00:00:00Z`);

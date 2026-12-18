@@ -18,7 +18,7 @@ vi.mock('swr', () => ({ default: (key: unknown, fetcher: unknown, config: unknow
   if (Array.isArray(key) && key[0] === 'student-trials') { mocks.trialQuery(key, fetcher, config); return { data: mocks.trials, error: mocks.trialError, isValidating: mocks.trialChecking, mutate: mocks.trialMutate }; }
   return { data: !key ? undefined : key === 'discounts' ? [] : Array.isArray(key) ? mocks.renewal() : options, isLoading: false, mutate: vi.fn() };
 } }));
-vi.mock('@/components/ui/modal', () => ({ Modal: ({ isOpen, children, footer, title }: { isOpen: boolean; children: React.ReactNode; footer: React.ReactNode; title?: React.ReactNode }) => isOpen ? <div role="dialog" aria-label={typeof title === 'string' ? title : undefined}>{children}{footer}</div> : null }));
+vi.mock('@/components/ui/modal', () => ({ Modal: ({ isOpen, children, footer, headerStart, title }: { isOpen: boolean; children: React.ReactNode; footer: React.ReactNode; headerStart?: React.ReactNode; title?: React.ReactNode }) => isOpen ? <div role="dialog" aria-label={typeof title === 'string' ? title : undefined}>{headerStart}{children}{footer}</div> : null }));
 vi.mock('@/components/ui/student-search', () => ({ StudentSearch: ({ value, onChange }: { value: Student | null; onChange: (value: Student) => void }) => {
   useLayoutEffect(() => { if (value) mocks.studentReady(); }, [value]);
   return <div><span>{value?.student_name}</span><button onClick={() => onChange({ id: 6, student_name: 'Student Six', home_location: 'MSB' } as Student)}>Choose MSB student</button></div>;
@@ -372,6 +372,22 @@ describe('existing enrollment form under the new fee scheme', () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
+  it('carries the preview start back without treating it as a new schedule', async () => {
+    render(<CreateEnrollmentModal isOpen onClose={vi.fn()} convertFromTrial={trial} />);
+    await screen.findByText('Student Four');
+    fireEvent.click(screen.getByRole('button', { name: 'Preview fees' }));
+    await screen.findByText('Reviewed intake');
+    const { startEditor } = mocks.intake.mock.lastCall![0];
+    startEditor.ref.current = { date: '2026-11-02', weekday: 'Mon' };
+    fireEvent.click(screen.getByRole('button', { name: 'Back to enrollment details' }));
+    expect(screen.getByLabelText(/First lesson date/)).toHaveValue('2026-11-02');
+    expect(document.getElementById('create-enrollment-day')).toHaveValue('Mon');
+    expect(mocks.intake.mock.lastCall![0].startEditor.revision).toBe(startEditor.revision);
+    fireEvent.change(screen.getByLabelText(/First lesson date/), { target: { value: '2026-11-09' } });
+    expect(mocks.intake.mock.lastCall![0].startEditor.revision).toBeGreaterThan(startEditor.revision);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
   it('keeps a failed preload on the form and lets the admin retry', async () => {
     mocks.intakeContext.mockRejectedValueOnce(new Error('Connection interrupted.'));
     render(<CreateEnrollmentModal isOpen onClose={vi.fn()} convertFromTrial={trial} />);
@@ -437,7 +453,7 @@ describe('existing enrollment form under the new fee scheme', () => {
     act(() => mocks.intake.mock.lastCall![0].onBusyChange(true));
     expect(onBusyChange).toHaveBeenLastCalledWith(true);
     expect(screen.getByRole('button', { name: 'Back to enrollment details' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
     act(() => mocks.intake.mock.lastCall![0].onBusyChange(false));
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
   });

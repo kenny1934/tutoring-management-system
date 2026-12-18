@@ -1,3 +1,4 @@
+import { EnrollmentFooter } from './EnrollmentFooter';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +12,7 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
 type Props = ComponentProps<typeof BillingRenewalCreate>;
 const review = {
   review_hash: 'review-1', message: { blocked_reasons: [] },
-  period: { total_fee: 1200, counts_by_slot: [6] },
+  period: { total_fee: 1200, lesson_count: 6, counts_by_slot: [6] },
 } as unknown as BillingDraftReview;
 const request = { scenario: { payment_method: 'manual' } } as BillingDraftReviewRequest;
 const payment = { id: 'payment-1' } as BillingPaymentDetail;
@@ -39,6 +40,26 @@ beforeEach(() => {
 });
 
 describe('direct renewal creation', () => {
+  it('moves creation into the footer and immediately blocks a changed review', () => {
+    const { props, create, rerender } = setup();
+    const footer = document.createElement('div');
+    const form = (value: Props['review']) => <EnrollmentFooter.Provider value={footer}>
+      <BillingRenewalCreate {...props} review={value} />
+    </EnrollmentFooter.Provider>;
+    rerender(form(review));
+    expect(footer).toHaveTextContent('6 sessions');
+    expect(footer).toHaveTextContent('MOP 1,200');
+    expect(footer.querySelector('button')).toBeEnabled();
+    rerender(form({ ...review, message: { ...review.message, blocked_reasons: ['Check the dates'] } }));
+    expect(footer).toHaveTextContent('Check the dates');
+    expect(footer.querySelector('button')).toBeDisabled();
+    fireEvent.click(footer.querySelector('button')!);
+    expect(create).not.toHaveBeenCalled();
+    rerender(form(null));
+    expect(footer).not.toHaveTextContent('MOP 1,200');
+    expect(footer.querySelector('button')).toBeDisabled();
+  });
+
   it('shows the exact conflicting session with an enrollment control beside the blocked action', () => {
     mocks.auth.mockReturnValue({ isAdmin: true, isReadOnly: false, user: { id: 1 }, isLoading: false, effectiveRole: 'Admin' });
     const reason = 'These new sessions are already recorded.';
