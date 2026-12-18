@@ -531,6 +531,7 @@ describe('enrollment fee preview', () => {
       payment_method: 'manual', slots: [{ weekday: 'Sun', time_slot: '11:45 - 13:15', location: 'MSA' }], materials_fee: 0, trial_deduction: false, mandate_ready: false };
     const normal = response();
     normal.periods[0].coverage_through = '2027-02-28';
+    normal.periods[0].adjustment_reason = 'Enrollment end date preview';
     mocks.preview.mockResolvedValue(normal);
     renderBase(<BillingPreview focused embedded initialRequest={initial}
       {...(mode === 'renewal' ? { renewalSource: { scenario: initial, enrollmentIds: [7], tutorNames: ['Fixture'] } }
@@ -555,6 +556,7 @@ describe('enrollment fee preview', () => {
     expect(summary).toHaveTextContent('MOP 2,250');
     await calculate();
     expect(mocks.review.mock.lastCall![0].reviewRequest.scenario.adjustment).toEqual({ through: '2027-03-31', reason: 'Prepaid tuition' });
+    expect(mocks.review.mock.lastCall![0].calculation.periods[0].adjustment_reason).toBe('Prepaid tuition');
     fireEvent.click(screen.getByRole('button', { name: 'Reset to automatic end date' }));
     expect(end).toHaveFocus();
     await calculate();
@@ -656,6 +658,21 @@ describe('enrollment fee preview', () => {
     await calculate();
     expect(screen.queryByLabelText('Reason for materials adjustment')).not.toBeInTheDocument();
     expect(mocks.review).toHaveBeenLastCalledWith(expect.objectContaining({ reviewRequest: expect.objectContaining({ scenario: expect.objectContaining({ materials_fee: 0 }), intake: { slots: [{ tutor_id: 9 }], materials_override_reason: null } }) }));
+  });
+
+  it('reports the edited date and weekday to the details step, including day picker changes', async () => {
+    mocks.auth.mockReturnValue({ user: { id: 1 }, isLoading: false, isAdmin: true, isGuest: false });
+    const intakeStartRef = { current: null };
+    renderBase(<BillingPreview focused embedded intakeStartRef={intakeStartRef}
+      initialRequest={{ first_lesson_date: '2026-11-10', mode: 'new_student', payment_method: 'manual',
+        slots: [{ weekday: 'Tue', time_slot: '16:45 - 18:15', location: 'MSA' }], materials_fee: 100, trial_deduction: false, mandate_ready: false }}
+      intake={{ slots: [{ tutor_id: 9 }] }}
+      draftContext={{ studentId: 4, basis: 'include_pending', selectedEnrollmentIds: [], sourceFingerprint: 'source' }} />);
+    await calculate();
+    fireEvent.change(screen.getByLabelText('First lesson date'), { target: { value: '2026-11-13' } });
+    expect(intakeStartRef.current).toEqual({ date: '2026-11-13', weekday: 'Fri' });
+    fireEvent.change(screen.getByLabelText('Day of week'), { target: { value: 'Mon' } });
+    expect(intakeStartRef.current).toEqual({ date: '2026-11-16', weekday: 'Mon' });
   });
 
   it('keeps fee choices when the staff member changes the schedule on the previous step', async () => {

@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { EnrollmentFooter } from './EnrollmentFooter';
+import { createPortal } from 'react-dom';
+import { formatMOP } from '@/lib/formatters';
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, CalendarPlus } from 'lucide-react';
 import { BillingIssueRecords } from './BillingIssueRecords';
 import { Button } from '@/components/controls';
@@ -64,22 +67,30 @@ export function BillingRenewalCreate({ creator, authScope, studentId, review, re
     }
   }
 
+  const footer = useContext(EnrollmentFooter);
   if (!auth.isAdmin || auth.isReadOnly) return null;
   const multiple = (review?.period.counts_by_slot.filter(count => count > 0).length ?? 0) > 1;
   const reasons = !canWrite || !storageAvailable ? ['Enrollment creation is not available right now.']
     : !review ? [reviewUnavailableReason || 'Checking enrollment details…']
     : [...new Set([...review.message.blocked_reasons.map(reason => creationReasonLabels[reason] || reason),
       ...(review.period.total_fee === null ? ['Confirm the materials charge to calculate the total fee.'] : [])])];
-  return <div className="min-w-0 space-y-2">
-    {!busy && reasons.length > 0 && <div id={reasonId} role="status" className="flex items-start gap-1.5 text-left text-xs text-amber-800 dark:text-amber-300">
+  const actions = <div className="min-w-0 space-y-2">
+    {!busy && reasons.length > 0 && <div id={reasonId} role="status" className="flex max-h-[18dvh] items-start gap-1.5 overflow-auto text-left text-xs text-amber-800 dark:text-amber-300">
       <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       {reasons.length === 1 ? <p>{reasons[0]}</p> : <ul className="list-disc space-y-1 pl-4">{reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
     </div>}
-    {!busy && review && <BillingIssueRecords studentId={review.student?.id} records={review.issues?.filter(issue => review.message.blocked_reasons.includes(issue.message)).flatMap(issue => issue.record_evidence ?? [])} />}
     <div className="flex flex-wrap items-center justify-between gap-2">
-      {secondaryActions}
+      {footer ? review && <div className="tabular-nums">
+        <p className="text-xs">{review.period.lesson_count} {review.period.lesson_count === 1 ? 'session' : 'sessions'}</p>
+        <p className="text-sm font-semibold">{review.period.total_fee === null ? 'To confirm' : formatMOP(review.period.total_fee, Number.isInteger(review.period.total_fee) ? 0 : 2)}</p>
+      </div> : secondaryActions}
       <div className="ml-auto shrink-0"><Button icon={CalendarPlus} variant="primary" loading={busy} disabled={!allowed || busy} aria-describedby={!busy && reasons.length ? reasonId : undefined} onClick={create}>Create {multiple ? 'enrollments' : 'enrollment'}</Button></div>
     </div>
     {failure?.key === key && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{failure.text}</p>}
   </div>;
+  return <>
+    {!busy && review && <BillingIssueRecords studentId={review.student?.id} records={review.issues?.filter(issue => review.message.blocked_reasons.includes(issue.message)).flatMap(issue => issue.record_evidence ?? [])} />}
+    {footer && <div className="flex flex-wrap items-center gap-2">{secondaryActions}</div>}
+    {footer ? createPortal(actions, footer) : actions}
+  </>;
 }

@@ -7,7 +7,7 @@ import { BillingRenewalWorkspace } from './BillingRenewalWorkspace';
 import type { BillingRenewalAction } from './BillingRenewalPanel';
 
 const mocks = vi.hoisted(() => ({ detail: vi.fn(), modal: vi.fn() }));
-vi.mock('@/components/ui/modal', () => ({ Modal: (props: { children: React.ReactNode; footer?: React.ReactNode; persistent?: boolean }) => { mocks.modal(props); return <div role="dialog">{props.children}{props.footer}</div>; } }));
+vi.mock('@/components/ui/modal', () => ({ Modal: (props: { children: React.ReactNode; headerEnd?: React.ReactNode; onClose: () => void; footer?: React.ReactNode; persistent?: boolean }) => { mocks.modal(props); return <div role="dialog">{props.headerEnd}<button onClick={props.onClose}>Close modal</button>{props.children}{props.footer}</div>; } }));
 vi.mock('@/hooks/useOverlayLayer', () => ({ useOverlayLayer: () => ({ isTopmost: true, zIndex: 50 }) }));
 vi.mock('./BillingDraftReview', () => ({ BillingDraftFocus: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('@/components/enrollments/EnrollmentDetailModal', () => ({ EnrollmentDetailModal: (props: { enrollmentId: number; onCreateBillingRenewal?: () => void; onOpenBillingPayment?: (id: string) => void }) => {
@@ -44,7 +44,7 @@ describe('familiar renewal workspace', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     expect(screen.getByText('Enrollment 99')).toBeInTheDocument();
     expect(screen.queryByText('Enrollment 22')).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Create renewal' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Renew enrollment' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Next student' }));
     expect(props.onNext).toHaveBeenCalledOnce();
   });
@@ -136,7 +136,7 @@ describe('familiar renewal workspace', () => {
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     expect(mocks.modal.mock.lastCall![0].title).toBe('New enrollment');
     expect(screen.getByRole('link', { name: 'Payment journey' })).toHaveAttribute('href', first.action_url);
-    fireEvent.click(screen.getByRole('button', { name: 'Close renewal panel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close modal' }));
     expect(close).toHaveBeenCalledTimes(1);
   });
 
@@ -181,8 +181,8 @@ describe('familiar renewal workspace', () => {
     expect(screen.getByLabelText('Renewal form')).toHaveTextContent('exact-payment');
     fireEvent.click(screen.getByRole('button', { name: 'Renew' }));
     expect(screen.getByLabelText('Renewal form')).toHaveTextContent('Next enrollment');
-    expect(screen.getByRole('heading', { name: 'Create renewal' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Close renewal panel' }));
+    expect(screen.getByRole('heading', { name: 'New enrollment' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Renew' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Open existing payment' }));
     expect(screen.getByLabelText('Renewal form')).toHaveTextContent('exact-payment');
     expect(mocks.detail).toHaveBeenLastCalledWith(expect.objectContaining({ showRenewalActions: origin === 'legacy' }));
@@ -206,24 +206,24 @@ describe('familiar renewal workspace', () => {
     show(row(), { kind: 'renew' });
     fireEvent.click(screen.getByRole('button', { name: 'Start saving' }));
     expect(mocks.modal).toHaveBeenLastCalledWith(expect.objectContaining({ persistent: true }));
-    expect(screen.getByRole('button', { name: 'Close renewal panel' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Close renewal panel' })).toBeNull();
     expect(screen.getByLabelText('Enrollment details')).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Open existing payment' }));
     expect(screen.getByLabelText('Renewal form')).toHaveTextContent('Next enrollment');
     fireEvent.click(screen.getByRole('button', { name: 'Finish saving' }));
-    expect(screen.getByRole('button', { name: 'Close renewal panel' })).toBeEnabled();
+    expect(screen.getByLabelText('Enrollment details')).toBeEnabled();
   });
 
-  it('uses Details and Create renewal tabs on a phone and preserves the other pane', () => {
+  it('uses Details and Renew enrollment tabs on a phone and preserves the other pane', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
     show(row(), { kind: 'renew' });
-    expect(screen.getByRole('tab', { name: 'Create renewal' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Renew enrollment' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText('Enrollment 7')).not.toBeVisible();
     fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
     expect(screen.getByText('Enrollment 7')).toBeVisible();
     expect(screen.getByLabelText('Renewal form')).not.toBeVisible();
     fireEvent.keyDown(screen.getByRole('tab', { name: 'Details' }), { key: 'End' });
-    expect(screen.getByRole('tab', { name: 'Create renewal' })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Renew enrollment' })).toHaveFocus();
     expect(within(screen.getByRole('tabpanel')).getByText('Next enrollment')).toBeVisible();
   });
 });

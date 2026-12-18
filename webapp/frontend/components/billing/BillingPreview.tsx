@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import useSWR from 'swr';
 import { Calculator, Calendar, Clock, Loader2, MapPin, RotateCcw, Settings2, type LucideIcon } from 'lucide-react';
@@ -72,7 +72,9 @@ function customTimeIndices(slots: BillingSlot[]) {
   }));
 }
 
-export function BillingPreview({ initialRequest, embedded = false, contextIssues = [], editorContent, couponSnapshot, sourceLoading = false, sourceKey, intakeScheduleKey, sourceError, onRetrySource, draftContext, revisionTarget, onDraftSaved, onCancelRevision, focused = false, focusedPeriodNumber = 1, onBusyChange, intake, intakeTutors = [], defaultMaterialsFee, standardMaterialsFee: sourceStandardMaterialsFee, renewalSource, renewalCreator, onEnrollmentCreated, draftSaveLabel }: {
+export type IntakeStart = { date: string; weekday?: BillingWeekday };
+
+export function BillingPreview({ initialRequest, intakeStartRef, embedded = false, contextIssues = [], editorContent, couponSnapshot, sourceLoading = false, sourceKey, intakeScheduleKey, sourceError, onRetrySource, draftContext, revisionTarget, onDraftSaved, onCancelRevision, focused = false, focusedPeriodNumber = 1, onBusyChange, intake, intakeTutors = [], defaultMaterialsFee, standardMaterialsFee: sourceStandardMaterialsFee, renewalSource, renewalCreator, onEnrollmentCreated, draftSaveLabel }: {
   renewalCreator?: BillingRenewalCreator;
   onEnrollmentCreated?: (payment: BillingPaymentDetail) => void;
   draftSaveLabel?: string;
@@ -89,6 +91,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
   sourceLoading?: boolean;
   sourceKey?: string;
   intakeScheduleKey?: string;
+  intakeStartRef?: React.Ref<IntakeStart>;
   sourceError?: string;
   onRetrySource?: () => void;
   draftContext?: { studentId: number; basis: BillingContextBasis; selectedEnrollmentIds: number[]; sourceFingerprint: string };
@@ -120,6 +123,8 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
     weekday: weekdayForDate(suggestedStartAfterTrial(params.get('trial_date') || '')) || 'Mon',
     time_slot: params.get('time_slot') || '', location: selectableBranch(params.get('location') || '') ? params.get('location') || '' : '',
   }]);
+  // Back reads the current edit without replacing the schedule that seeded the preview.
+  useImperativeHandle(intakeStartRef, () => ({ date: firstDate, weekday: slots[0]?.weekday }), [firstDate, slots]);
   const [customRenewalTimes, setCustomRenewalTimes] = useState(() => customTimeIndices(initialRequest?.slots ?? []));
   const presetTimes = useRef(new Map<number, string>());
   const [materials, setMaterials] = useState(initialRequest?.materials_fee == null ? '' : String(initialRequest.materials_fee));
@@ -711,6 +716,14 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
   </div>;
   if (routineCreation) {
     const period = focusedPeriod;
+    const calculated = preview?.[method];
+    // Typing the reason does not change the dates or fees. Match the review
+    // against the same calculation with only its preview reason replaced.
+    const reason = request?.adjustment?.reason;
+    const calculation = calculated && reason && reason !== previewReason
+      ? { ...calculated, periods: calculated.periods.map(item => item.adjustment_reason === previewReason
+        ? { ...item, adjustment_reason: reason } : item) }
+      : calculated;
     const hasReview = !!(period && draftContext && request && intakeReady && renewalReady);
     return <div className="space-y-4" aria-label={intake ? "First enrollment calculation" : "Renewal calculation"}>
       {revisionTarget && <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Revision {revisionTarget.current_revision + 1}</h3><Button size="sm" variant="quiet" onClick={onCancelRevision}>Cancel revision</Button></div>}
@@ -726,7 +739,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
       {renewalReady && !sourceBlocked && request && options && !preview && !error && <p role="status" className="flex items-center gap-2 text-sm text-ink-subtle"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />Updating sessions and fees…</p>}
       {renewalReady && preview && !period && <p className="text-sm text-ink-subtle">No payment is needed for this period.</p>}
       {hasReview && period && draftContext && request && <BillingDraftReview inline summaryPresentation="renewal" onBusyChange={reviewBusyChanged} key={`${currentKey}:${method}:${period.number}:${request.adjustment?.reason ?? ''}`}
-        studentId={draftContext.studentId} calculation={preview?.[method]}
+        studentId={draftContext.studentId} calculation={calculation}
         directCreation={renewalCreator && onEnrollmentCreated ? { creator: renewalCreator, canWrite: !!options?.workflow_writes_available, onCreated: onEnrollmentCreated } : undefined}
         saveLabel={draftSaveLabel} onStaleReview={onRetrySource}
         reviewRequest={{ scenario: { ...request, payment_method: method }, basis: draftContext.basis,

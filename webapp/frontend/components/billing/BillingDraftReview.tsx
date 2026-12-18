@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { EnrollmentFooter } from './EnrollmentFooter';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import useSWR from 'swr';
 import type { BillingRenewalCreator } from '@/lib/billing-renewal-create';
 import { BillingRenewalCreate } from './BillingRenewalCreate';
@@ -26,7 +27,7 @@ export function billingDraftTutorId(auth: ReturnType<typeof useAuth>): number | 
 }
 
 /** Focus stays inside the shared dialog and returns to its opening action. */
-export function BillingDraftFocus({ children, trigger, suspended = false }: { children: ReactNode; trigger: RefObject<HTMLButtonElement | null>; suspended?: boolean }) {
+export function BillingDraftFocus({ children, trigger, suspended = false, fill = false }: { fill?: boolean; children: ReactNode; trigger: RefObject<HTMLButtonElement | null>; suspended?: boolean }) {
   const body = useRef<HTMLDivElement>(null);
   const paused = useRef(suspended); paused.current = suspended;
   useEffect(() => {
@@ -38,7 +39,7 @@ export function BillingDraftFocus({ children, trigger, suspended = false }: { ch
         const closed = element.closest('details:not([open])');
         return !element.matches(':disabled') && !element.closest('[hidden]') && (!closed || (element.tagName === 'SUMMARY' && element.parentElement === closed));
       });
-    targets()[0]?.focus();
+    if (!dialog.contains(document.activeElement)) targets()[0]?.focus();
     const trap = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || paused.current) return;
       const options = targets();
@@ -52,7 +53,7 @@ export function BillingDraftFocus({ children, trigger, suspended = false }: { ch
     dialog.addEventListener('keydown', trap);
     return () => { dialog.removeEventListener('keydown', trap); if (original?.isConnected) original.focus({ preventScroll: true }); };
   }, [trigger]);
-  return <div ref={body} className="min-w-0">{children}</div>;
+  return <div ref={body} className={fill ? "flex h-full min-w-0 flex-col" : "min-w-0"}>{children}</div>;
 }
 
 const manualCollectionReasons: Record<string, string> = {
@@ -69,7 +70,7 @@ const confirmations: Record<BillingConfirmableCheck, string> = {
   HOLIDAY_OPENING_ASSUMED: 'These holiday classes will run.',
 };
 
-export function BillingDraftSummaryContent({ review, calculation, presentation = 'default', confirmationControls = false }: { review: Review; calculation?: BillingPreviewResponse; presentation?: 'default' | 'renewal'; confirmationControls?: boolean }) {
+export function BillingDraftSummaryContent({ review, calculation, presentation = 'default', confirmationControls = false, compact = false }: { compact?: boolean; review: Review; calculation?: BillingPreviewResponse; presentation?: 'default' | 'renewal'; confirmationControls?: boolean }) {
   const [firstRuleOpen, setFirstRuleOpen] = useState(false);
   const firstRuleId = useId();
   const period = review.period;
@@ -90,20 +91,23 @@ export function BillingDraftSummaryContent({ review, calculation, presentation =
     && !(issue.code === 'MANDATE_NOT_READY' && period.collection.method === 'manual')
     && !(presentation === 'renewal' && issue.code === 'CONTINUATION_UNCONFIRMED' && issue.blocks_creation === false));
   return <div className="space-y-3">
+    {compact && <p className="text-sm">{period.collection.method === 'manual'
+      ? `Payment before ${formatShortDate(period.collection.due_before_lesson)}`
+      : `Debit ${formatShortDate(period.collection.debit_from)} to ${formatShortDate(period.collection.debit_to)}`}</p>}
     {presentation === 'renewal' && period.kind === 'first' && <div className="space-y-2">
       <div className="flex items-center gap-1"><p className="text-sm font-medium">First payment: {period.lesson_count} lessons through {formatShortDate(period.coverage_through)}.</p><button type="button" aria-label="First payment rule" aria-expanded={firstRuleOpen} aria-controls={firstRuleId} onClick={() => setFirstRuleOpen(value => !value)} onKeyDown={event => {
         if (event.key === 'Escape' && firstRuleOpen) { event.preventDefault(); event.stopPropagation(); setFirstRuleOpen(false); }
       }} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-subtle hover:bg-wash focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Info className="h-3.5 w-3.5" aria-hidden="true" /></button></div>
       <p id={firstRuleId} hidden={!firstRuleOpen} className="rounded-md border border-line bg-wash px-3 py-2 text-xs text-ink-subtle">The first payment covers at least six lessons and ends at a month-end. The final teaching period may need an admin adjustment.</p>
     </div>}
-    <div><p className="font-semibold">{review.student.student_name}</p><p className="text-xs text-ink-subtle">{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.last_lesson_date)}</p></div>
-    <div className="space-y-2">
+    {!compact && <div><p className="font-semibold">{review.student.student_name}</p><p className="text-xs text-ink-subtle">{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.last_lesson_date)}</p></div>}
+    {(!compact || review.scenario.payment_method !== period.collection.method) && <div className="space-y-2">
       <dl className="flex flex-wrap gap-x-5 gap-y-2 text-xs"><div className="flex items-center gap-2"><dt>Payment plan</dt><dd><PaymentMethodBadge method={review.scenario.payment_method} /></dd></div><div className="flex items-center gap-2"><dt>This payment</dt><dd><PaymentMethodBadge method={period.collection.method} /></dd></div></dl>
       {manualReason && <p className="text-xs text-ink-subtle">{manualReason}</p>}
       {nextAutopay?.collection.debit_from && nextAutopay.collection.debit_to && <p className="text-xs text-ink-subtle">Next planned debit: {formatShortDate(nextAutopay.collection.debit_from)} to {formatShortDate(nextAutopay.collection.debit_to)}.</p>}
-    </div>
-    <div className="grid grid-cols-2 gap-3 rounded-md bg-wash p-3 text-sm sm:grid-cols-3"><div><p className="text-xs text-ink-subtle">Sessions</p><p className="mt-1 font-semibold">{period.lesson_count}</p></div><div><p className="text-xs text-ink-subtle">Total fee</p><p className="mt-1 font-semibold">{period.total_fee === null ? 'To confirm' : `$${period.total_fee.toLocaleString('en-US')}`}</p></div><div className="col-span-2 sm:col-span-1"><p className="text-xs text-ink-subtle">Payment</p><p className="mt-1 text-xs">{period.collection.method === 'manual' ? `Before ${formatShortDate(period.collection.due_before_lesson)}` : `${formatShortDate(period.collection.debit_from)} to ${formatShortDate(period.collection.debit_to)}`}</p></div></div>
-    <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-xs"><dt>Tuition ({period.lesson_count} sessions)</dt><dd>${period.gross_tuition.toLocaleString('en-US')}</dd>{period.deductions.map((deduction, index) => <div key={index} className="contents"><dt>{deduction.kind === 'trial' ? 'Trial deduction' : deduction.kind === 'staff' ? 'Staff coupon' : 'Coupon'}</dt><dd>−${deduction.amount.toLocaleString('en-US')}</dd></div>)}<dt>Materials</dt><dd>{period.materials_fee === null ? 'To confirm' : `$${period.materials_fee.toLocaleString('en-US')}`}</dd><dt className="border-t border-line pt-1 font-semibold">Total</dt><dd className="border-t border-line pt-1 font-semibold">{period.total_fee === null ? 'To confirm' : `$${period.total_fee.toLocaleString('en-US')}`}</dd></dl>
+    </div>}
+    {!compact && <div className="grid grid-cols-2 gap-3 rounded-md bg-wash p-3 text-sm sm:grid-cols-3"><div><p className="text-xs text-ink-subtle">Sessions</p><p className="mt-1 font-semibold">{period.lesson_count}</p></div><div><p className="text-xs text-ink-subtle">Total fee</p><p className="mt-1 font-semibold">{period.total_fee === null ? 'To confirm' : `$${period.total_fee.toLocaleString('en-US')}`}</p></div><div className="col-span-2 sm:col-span-1"><p className="text-xs text-ink-subtle">Payment</p><p className="mt-1 text-xs">{period.collection.method === 'manual' ? `Before ${formatShortDate(period.collection.due_before_lesson)}` : `${formatShortDate(period.collection.debit_from)} to ${formatShortDate(period.collection.debit_to)}`}</p></div></div>}
+    {(!compact || period.materials_fee !== 0 || period.deductions.length > 0) && <dl className={`grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 ${compact ? "text-sm" : "text-xs"}`}><dt>Tuition ({period.lesson_count} sessions)</dt><dd>${period.gross_tuition.toLocaleString('en-US')}</dd>{period.deductions.map((deduction, index) => <div key={index} className="contents"><dt>{deduction.kind === 'trial' ? 'Trial deduction' : deduction.kind === 'staff' ? 'Staff coupon' : 'Coupon'}</dt><dd>−${deduction.amount.toLocaleString('en-US')}</dd></div>)}{(!compact || period.materials_fee !== 0) && <><dt>Materials</dt><dd>{period.materials_fee === null ? 'To confirm' : `$${period.materials_fee.toLocaleString('en-US')}`}</dd></>}{!compact && <><dt className="border-t border-line pt-1 font-semibold">Total</dt><dd className="border-t border-line pt-1 font-semibold">{period.total_fee === null ? 'To confirm' : `$${period.total_fee.toLocaleString('en-US')}`}</dd></>}</dl>}
     {presentation === 'renewal' ? <RenewalSessionPreview review={review} calculation={calculation} /> : <>
     <div aria-label="Sessions by month" className="flex flex-wrap gap-2">{period.counts_by_month.map(value => <span key={value.month} className="rounded bg-tint px-2 py-1 text-xs"><span className="font-medium">{new Date(`${value.month}-01T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })}</span> · {value.lessons} {value.lessons === 1 ? 'session' : 'sessions'}</span>)}</div>
     {period.counts_by_slot.filter(count => count > 0).length > 1 && <div aria-label="Sessions by class" className="grid gap-2">{period.counts_by_slot.map((count, index) => {
@@ -305,6 +309,7 @@ export function BillingDraftReview({ studentId, reviewRequest, storageAvailable,
   const messageToggle = <Button size="sm" variant="secondary" disabled={busy || !review} aria-expanded={messageOpen} aria-controls={messageRegionId} onClick={() => setMessagePreview(messageOpen ? null : baseKey)}>{messageOpen ? 'Hide fee message' : 'Preview fee message'}</Button>;
   const reviewActions = <div className="flex flex-wrap items-center gap-2">{!note && <Button size="sm" variant="quiet" disabled={busy || !review} onClick={() => setNoteEditor(showNote ? null : baseKey)}>{showNote ? 'Hide note' : 'Add note'}</Button>}{messageToggle}</div>;
   const unsavedPlan = !!directCreation && !!preferences.data && preferences.data.payment_method !== reviewRequest.scenario.payment_method;
+  const footer = useContext(EnrollmentFooter);
   const createAction = directCreation && <BillingRenewalCreate creator={directCreation.creator} authScope={billingDraftAuthScope(auth)} studentId={studentId} review={preferences.error || unsavedPlan ? null : review} request={request} note={note} revisionTarget={revisionTarget}
     secondaryActions={summaryPresentation === 'renewal' ? reviewActions : undefined}
     reviewUnavailableReason={unsavedPlan ? 'Save the payment plan above before creating the enrollment.'
@@ -315,7 +320,8 @@ export function BillingDraftReview({ studentId, reviewRequest, storageAvailable,
     {!displayedReview && !currentFailure && <p role="status" className="text-sm text-ink-subtle">Checking payment details…</p>}
     {failure?.key === requestKey && !withheldCopyReview && <div role="alert" className="space-y-2 text-sm text-red-700 dark:text-red-300"><p>{failure.message}</p>{!review && <Button size="sm" onClick={() => { setFailure(null); setCopyFeedback(null); setRetry(value => value + 1); }}>Retry review</Button>}</div>}
     {preferencesAvailable && preferences.error && <div role="alert" className="space-y-2 text-sm"><p>Could not load bank authorisation.</p><Button size="sm" onClick={() => preferences.mutate()}>Retry payment settings</Button></div>}
-    {displayedReview && <><BillingDraftSummaryContent review={displayedReview} presentation={summaryPresentation} confirmationControls={auth.isAdmin} calculation={displayedReview.source_fingerprint === reviewRequest.expected_source_fingerprint ? calculation : undefined} />
+    {displayedReview && <><BillingDraftSummaryContent review={displayedReview} presentation={summaryPresentation}
+      compact={!!footer && !!directCreation && auth.isAdmin && !auth.isReadOnly && summaryPresentation === 'renewal'} confirmationControls={auth.isAdmin} calculation={displayedReview.source_fingerprint === reviewRequest.expected_source_fingerprint ? calculation : undefined} />
       {auth.isAdmin && Object.entries(confirmations).filter(([code]) => !displayedReview.issues.some(issue => issue.code === code && issue.blocks_creation === false) && (displayedReview.issues.some(issue => issue.code === code) || values.includes(code as BillingConfirmableCheck))).map(([code, label]) => <label key={code} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={values.includes(code as BillingConfirmableCheck)} disabled={busy || !review} onChange={event => setConfirmed({ key: baseKey, values: event.target.checked ? [...values, code as BillingConfirmableCheck] : values.filter(value => value !== code) })} />{label}</label>)}
       {summaryPresentation !== 'renewal' && <BillingDraftMessage review={displayedReview} canCopy={!!review && review.period.total_fee !== null} onCopy={copy} busy={busy || !review} feedback={activeCopyFeedback?.value} onLanguageChange={() => setCopyFeedback(null)} />}
       {auth.isAdmin && <div className="space-y-2">

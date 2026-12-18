@@ -105,7 +105,7 @@ export function BillingRenewalPanel({ row, initialAction, onChanged, onCreated, 
 
   if (intakeDraftId) return <BillingEnrollmentIntake studentId={studentId} initialDraftId={intakeDraftId}
     onBusyChange={setFormBusy} onCreated={changed} />;
-  return <div ref={body} tabIndex={-1} className="outline-none"><fieldset disabled={busy} className="min-w-0 space-y-4">
+  return <div ref={body} tabIndex={-1} className="outline-none!"><fieldset disabled={busy} className="min-w-0 space-y-4">
     {optionsRequest.error && <div role="alert" className="space-y-2 text-sm"><p>Could not load renewal settings.</p><Button size="sm" onClick={() => optionsRequest.mutate()}>Retry settings</Button></div>}
     {!options && !optionsRequest.error && <p role="status" className="text-sm text-ink-subtle">Loading renewal settings…</p>}
     {options && action.kind !== 'payment' && <BillingPaymentSettings studentId={studentId} presentation="inline" storageAvailable={!!options?.workflow_available} canWrite={!!options?.preferences_writes_available}

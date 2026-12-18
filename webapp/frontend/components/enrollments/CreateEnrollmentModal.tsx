@@ -1,5 +1,8 @@
 "use client";
 
+import type { IntakeStart } from "@/components/billing/BillingPreview";
+import { EnrollmentFooter } from "@/components/billing/EnrollmentFooter";
+import { ArrowLeft } from "lucide-react";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Modal } from "@/components/ui/modal";
 import Link from "next/link";
@@ -153,6 +156,17 @@ export function CreateEnrollmentModal({
   const [isSuccess, setIsSuccess] = useState(false);
   const [preparedIntake, setPreparedIntake] = useState<{ data: BillingIntakeContext; authScope: string } | undefined>();
   const intakeOperation = useRef<{ sourceKey: string; controller: AbortController } | null>(null);
+  const intakeStart = useRef<IntakeStart>(null);
+  // Only edits on the details step should reset the preview's weekly classes.
+  const [startRevision, setStartRevision] = useState(0);
+  function backToDetails() {
+    const start = intakeStart.current;
+    if (start) {
+      setFirstLessonDate(start.date);
+      if (start.weekday) setAssignedDay(start.weekday);
+    }
+    setIntakeOpen(false);
+  }
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [intakeBusy, setIntakeBusy] = useState(false);
   const [intakeCreated, setIntakeCreated] = useState(false);
@@ -577,6 +591,8 @@ export function CreateEnrollmentModal({
   const hasConflicts = preview?.conflicts && preview.conflicts.length > 0;
   const hasWarnings = preview?.warnings && preview.warnings.length > 0;
 
+  const [footer, setFooter] = useState<HTMLDivElement | null>(null);
+  const reviewing = intakeOpen && !billingHref && !intakeCreated;
   const titleText = externalConvertFromTrial
     ? "Convert Trial to Regular"
     : trialMode
@@ -599,14 +615,14 @@ export function CreateEnrollmentModal({
     <Modal
       isOpen={isOpen}
       onClose={intakeBusy ? () => {} : onClose}
-      title={title}
+      title={reviewing && !externalConvertFromTrial && !renewFromId ? "New enrollment" : title}
+      headerStart={reviewing && <Button size="sm" icon={ArrowLeft} aria-label="Back to enrollment details" disabled={intakeBusy} onClick={backToDetails}>Back</Button>}
       size="xl"
       standalone={standalone}
       footer={
-        billingHref ? <Button onClick={onClose}>Close</Button> : intakeOpen ? <div className="flex flex-wrap justify-end gap-2 sm:gap-3">
-          {!intakeCreated && <Button disabled={intakeBusy} onClick={() => setIntakeOpen(false)}>Back to enrollment details</Button>}
-          <Button variant={intakeCreated ? 'primary' : 'secondary'} disabled={intakeBusy} onClick={() => { if (intakeCreated) onSuccess?.(); onClose(); }}>{intakeCreated ? 'Done' : 'Close'}</Button>
-        </div> : isSuccess ? (
+        billingHref ? <Button onClick={onClose}>Close</Button> : reviewing ? <fieldset disabled={intakeBusy || previewLoading} className="min-w-0"><div ref={setFooter} /></fieldset> : intakeOpen ? (
+          <div className="flex justify-end"><Button variant="primary" disabled={intakeBusy} onClick={() => { onSuccess?.(); onClose(); }}>Done</Button></div>
+        ) : isSuccess ? (
           <div className="flex justify-end">
             <Button variant="primary" onClick={() => { onSuccess?.(); onClose(); }}>
               Done
@@ -643,11 +659,11 @@ export function CreateEnrollmentModal({
       }
     >
       <fieldset disabled={previewLoading} aria-busy={previewLoading} className="min-w-0">
-      {preparedIntake && student && tutorId && <div hidden={!intakeOpen} inert={!intakeOpen}><BillingEnrollmentIntake
+      {preparedIntake && student && tutorId && <div hidden={!intakeOpen} inert={!intakeOpen}><EnrollmentFooter.Provider value={reviewing && !previewLoading ? footer : null}><BillingEnrollmentIntake
         studentId={student.id} initialContext={preparedIntake} trialEnrollmentId={convertFromTrial?.enrollment_id} trialSessionId={convertFromTrial?.session_id}
-        initialFirstLessonDate={firstLessonDate} initialSlots={[{ weekday: assignedDay as import('@/types/billing').BillingWeekday, time_slot: effectiveTimeSlot, location }]}
+        startEditor={{ ref: intakeStart, revision: startRevision }} initialFirstLessonDate={firstLessonDate} initialSlots={[{ weekday: assignedDay as import('@/types/billing').BillingWeekday, time_slot: effectiveTimeSlot, location }]}
         initialIntakeSlots={[{ tutor_id: tutorId, renewed_from_enrollment_id: effectiveRenewalLinkId ?? null }]}
-        onBusyChange={setIntakeBusy} onCreated={() => { setIntakeCreated(true); invalidateAfterEnrollmentCreate({ studentId: student.id, location }); }} /></div>}
+        onBusyChange={setIntakeBusy} onCreated={() => { setIntakeCreated(true); invalidateAfterEnrollmentCreate({ studentId: student.id, location }); }} /></EnrollmentFooter.Provider></div>}
       {billingHref ? <div className="space-y-3 py-4"><p className="text-sm">Review this student’s next enrollment in Billing.</p><Link className="text-sm font-medium text-accent-ink hover:underline" href={billingHref} onClick={onClose}>Open payment journey</Link></div> : intakeOpen ? null : isSuccess ? (
         /* Success Screen */
         <div className="flex flex-col items-center justify-center py-8 sm:py-12 gap-3 sm:gap-4">
@@ -783,6 +799,7 @@ export function CreateEnrollmentModal({
                 onChange={(e) => {
                   scheduleEdited.current = true;
                   const day = e.target.value;
+                  setStartRevision(value => value + 1);
                   setAssignedDay(day);
                   const times: readonly string[] = day === 'Sat' || day === 'Sun' ? WEEKEND_TIME_SLOTS : WEEKDAY_TIME_SLOTS;
                   if (!useCustomTime && !times.includes(assignedTime)) setAssignedTime(times[0]);
@@ -872,7 +889,7 @@ export function CreateEnrollmentModal({
               id="create-enrollment-first-date"
               type="date"
               value={firstLessonDate}
-              onChange={(e) => { scheduleEdited.current = true; setFirstLessonDate(e.target.value); }}
+              onChange={(e) => { scheduleEdited.current = true; setStartRevision(value => value + 1); setFirstLessonDate(e.target.value); }}
               required
               aria-required="true"
               aria-describedby={dayMismatchWarning ? "first-lesson-date-warning" : undefined}

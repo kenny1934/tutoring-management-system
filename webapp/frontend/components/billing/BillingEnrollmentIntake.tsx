@@ -17,7 +17,7 @@ import { billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview
 import { BillingChecks } from './BillingChecks';
 import { BillingPaymentSettings } from './BillingPaymentSettings';
 import { BillingPayments } from './BillingPayments';
-import { BillingPreview } from './BillingPreview';
+import { BillingPreview, type IntakeStart } from './BillingPreview';
 import { BillingSavedDrafts } from './BillingSavedDrafts';
 
 export interface BillingEnrollmentIntakeProps {
@@ -25,6 +25,7 @@ export interface BillingEnrollmentIntakeProps {
   trialEnrollmentId?: number;
   trialSessionId?: number;
   initialFirstLessonDate?: string;
+  startEditor?: { ref: React.Ref<IntakeStart>; revision: number };
   initialSlots?: BillingSlot[];
   initialIntakeSlots?: BillingIntakeRequest['slots'];
   initialDraftId?: string;
@@ -41,7 +42,7 @@ export function BillingEnrollmentIntake(props: BillingEnrollmentIntakeProps) {
   return <IntakeContent key={scope} {...props} scope={scope} />;
 }
 
-function IntakeContent({ studentId, trialEnrollmentId, trialSessionId, initialFirstLessonDate, initialSlots, initialIntakeSlots, initialDraftId, initialContext, onCreated, onBusyChange, scope }: BillingEnrollmentIntakeProps & { scope: string }) {
+function IntakeContent({ studentId, trialEnrollmentId, trialSessionId, startEditor, initialFirstLessonDate, initialSlots, initialIntakeSlots, initialDraftId, initialContext, onCreated, onBusyChange, scope }: BillingEnrollmentIntakeProps & { scope: string }) {
   const auth = useAuth();
   const tutorId = billingDraftTutorId(auth);
   const enabled = !!auth.user && !auth.isGuest;
@@ -137,7 +138,10 @@ function IntakeContent({ studentId, trialEnrollmentId, trialSessionId, initialFi
       {action.kind === 'preview' && <>
         {!canPreview ? <><p className="text-sm">Choose the actual first lesson and weekly classes in the enrollment form.</p><BillingChecks issues={context.issues} /></> : <BillingPreview key={generation} embedded focused initialRequest={scenario}
           renewalCreator={creator.current} onEnrollmentCreated={created}
-          sourceKey={context.source_fingerprint} intakeScheduleKey={JSON.stringify([initialFirstLessonDate, initialSlots, initialIntakeSlots])} contextIssues={context.issues} couponSnapshot={context.coupon_snapshot}
+          sourceKey={context.source_fingerprint} intakeStartRef={startEditor?.ref}
+          intakeScheduleKey={JSON.stringify(startEditor
+            ? [startEditor.revision, initialSlots?.map(slot => [slot.time_slot, slot.location]), initialIntakeSlots]
+            : [initialFirstLessonDate, initialSlots, initialIntakeSlots])} contextIssues={context.issues} couponSnapshot={context.coupon_snapshot}
           sourceLoading={loading || (contextPending && !failure)} sourceError={failure ?? undefined} onRetrySource={() => setRetry(value => value + 1)}
           intake={intake} intakeTutors={tutors} defaultMaterialsFee={context.materials_fee} standardMaterialsFee={context.standard_materials_fee} materialsBasis={context.materials_basis}
           draftContext={{ studentId, basis: 'include_pending', selectedEnrollmentIds: [], sourceFingerprint: context.source_fingerprint }}

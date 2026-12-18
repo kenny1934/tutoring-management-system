@@ -54,14 +54,14 @@ describe('payment draft review', () => {
     let finish!: (value: Review) => void;
     mocks.review.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const view = render(<BillingDraftReview inline summaryPresentation="renewal" studentId={4} reviewRequest={req} storageAvailable />);
-    const table = await screen.findByRole('table');
+    const table = await screen.findByRole('region', { name: 'Enrollment session dates' });
     fireEvent.click(screen.getByRole('button', { name: 'Preview fee message' }));
     const message = screen.getByRole('textbox', { name: 'Chinese fee message' });
     const checkbox = screen.getByRole('checkbox', { name: 'The past session dates are correct.' });
     checkbox.focus();
     fireEvent.click(checkbox);
     await waitFor(() => expect(mocks.review).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('table')).toBe(table);
+    expect(screen.getByRole('region', { name: 'Enrollment session dates' })).toBe(table);
     expect(screen.getByRole('textbox', { name: 'Chinese fee message' })).toBe(message);
     expect(checkbox).toBeInTheDocument();
     expect(checkbox).toBeChecked();
@@ -71,13 +71,13 @@ describe('payment draft review', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(mocks.save).not.toHaveBeenCalled();
     await act(async () => finish({ ...data, review_hash: 'updated-review', confirmed_checks: ['UNPAID_PAST_DATES'] }));
-    expect(screen.getByRole('table')).toBe(table);
+    expect(screen.getByRole('region', { name: 'Enrollment session dates' })).toBe(table);
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Copy message' })).toBeEnabled();
     // A different source/scenario must not inherit the displayed snapshot.
     mocks.review.mockImplementationOnce(() => new Promise(() => {}));
     view.rerender(<BillingDraftReview inline summaryPresentation="renewal" studentId={4} reviewRequest={{ ...req, expected_source_fingerprint: 'changed-source' }} storageAvailable />);
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Enrollment session dates' })).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Chinese fee message' })).not.toBeInTheDocument();
   });
 
@@ -210,11 +210,12 @@ describe('payment draft review', () => {
       { ...lesson, date: '2026-11-10', weekday: 'Tue', slot: 1, time_slot: '18:00 - 19:30', location: 'MSB' },
     ] };
     const view = render(<BillingDraftSummaryContent review={data} presentation="renewal" />);
-    const table = screen.getByRole('table', { name: 'Sessions included in this enrollment' });
-    expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['#', 'Date', 'Class', 'Status']);
-    const rows = [...table.querySelectorAll<HTMLTableRowElement>('tbody tr')];
-    expect(rows.map(row => row.cells[0].textContent)).toEqual(['1', '2', '3', '4', '5']);
-    expect(rows.map(row => row.cells[1].textContent)).toEqual(['Tue, Nov 10, 2026', 'Fri, Nov 13, 2026', 'Fri, Dec 4, 2026', 'Tue, Dec 8, 2026', 'Fri, Dec 18, 2026']);
+    const table = screen.getByRole('region', { name: 'Enrollment session dates' });
+    expect(within(table).getByRole('list', { name: 'November 2026' })).toBeVisible();
+    expect(within(table).getByRole('list', { name: 'December 2026' })).toBeVisible();
+    const rows = within(table).getAllByRole('listitem');
+    expect(rows.map(row => row.firstElementChild?.textContent)).toEqual(['1', '2', '3', '4', '5']);
+    expect(rows.map(row => row.querySelector('time')?.dateTime)).toEqual(['2026-11-10', '2026-11-13', '2026-12-04', '2026-12-08', '2026-12-18']);
     expect(within(table).getByText('Holiday class')).toBeVisible();
     expect(within(table).getAllByText('18:00 - 19:30 @ MSB')).toHaveLength(2);
     expect(screen.queryByLabelText('Sessions by month')).not.toBeInTheDocument();
@@ -222,7 +223,7 @@ describe('payment draft review', () => {
     expect(screen.queryByText('5 session dates')).not.toBeInTheDocument();
     view.rerender(<BillingDraftSummaryContent review={data} />);
     expect(screen.getByLabelText('Sessions by month')).toBeVisible();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Enrollment session dates' })).not.toBeInTheDocument();
     expect(screen.getByText('5 session dates')).toBeVisible();
   });
 
@@ -230,7 +231,7 @@ describe('payment draft review', () => {
     const data = review(); data.issues = [{ code: 'CONTINUATION_UNCONFIRMED', message: 'Confirm the continuing timetable.', period: null }, { code: 'UNPAID_PAST_DATES', message: 'Confirm the dates being charged.', period: 1 }, { code: 'RENEWAL_START_GAP', message: 'November 6 is omitted from this renewal.', period: 1 }];
     mocks.review.mockImplementation(async (_id, body) => ({ ...data, confirmed_checks: body.confirmed_checks }));
     render(<BillingDraftReview inline summaryPresentation="renewal" studentId={4} reviewRequest={request()} storageAvailable />);
-    await screen.findByRole('table', { name: 'Sessions included in this enrollment' });
+    await screen.findByRole('region', { name: 'Enrollment session dates' });
     expect(screen.queryByText('Confirm the student is continuing.')).not.toBeInTheDocument();
     expect(screen.queryByText('Check the past lesson dates.')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: 'The student is continuing lessons.' }));
