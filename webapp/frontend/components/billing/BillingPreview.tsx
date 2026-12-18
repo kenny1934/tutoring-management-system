@@ -3,16 +3,16 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import useSWR from 'swr';
-import { Calculator, Calendar, Clock, Loader2, MapPin, Settings2, type LucideIcon } from 'lucide-react';
+import { Calculator, Calendar, Clock, Loader2, MapPin, RotateCcw, Settings2, type LucideIcon } from 'lucide-react';
 import { TimeRangeInput } from '@/components/controls/TimeRangeInput';
 import { parseTimeRange } from '@/lib/time-slots';
 import { cn } from '@/lib/utils';
-import { formatMOP } from '@/lib/formatters';
+import { formatMOP, formatShortDate } from '@/lib/formatters';
 import { useAuth } from '@/contexts/AuthContext';
-import { usePageTitle } from '@/lib/hooks';
+import { useDebouncedValue, usePageTitle } from '@/lib/hooks';
 import { statsAPI, tutorsAPI } from '@/lib/api';
 import { billingAPI } from '@/lib/billing-api';
-import { BILLING_DAYS, isEnrollmentIntakeMode, suggestedStartAfterTrial, weekdayForDate } from '@/lib/billing-preview';
+import { BILLING_DAYS, coverageEndDates, isEnrollmentIntakeMode, suggestedStartAfterTrial, weekdayForDate } from '@/lib/billing-preview';
 import type { Tutor } from '@/types';
 import type { BillingRenewalCreator } from '@/lib/billing-renewal-create';
 import type { BillingRenewalSource } from '@/lib/billing-renewal';
@@ -20,7 +20,7 @@ import { pickableTutors, isHomeBranch } from '@/lib/employment';
 import { getTutorSortName } from '@/components/zen/utils/sessionSorting';
 import { DAY_NAMES, WEEKDAY_TIME_SLOTS, WEEKEND_TIME_SLOTS } from '@/lib/constants';
 import type { BillingContextBasis, BillingDraftDetail, BillingIntakeRequest, BillingMethod, BillingPaymentDetail, BillingMode, BillingPreviewRequest, BillingPreviewResponse, BillingSlot, BillingWeekday, StudentBillingContext } from '@/types/billing';
-import { Badge, Button, Field, Input, PageHeader, Select, Textarea } from '@/components/controls';
+import { Badge, Button, Field, IconButton, Input, Label, PageHeader, Select, Textarea } from '@/components/controls';
 import { PageSurface } from '@/components/layout/PageSurface';
 import { BillingCouponPanel } from './BillingCouponPanel';
 import { SkippedLessonsEditor } from './SkippedLessonsEditor';
@@ -32,7 +32,7 @@ import { BillingEditorDialog } from './BillingEditorDialog';
 import { BillingDraftReview, billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview';
 
 function RenewalScheduleSelect({ icon: Icon, ...props }: ComponentProps<typeof Select> & { icon: LucideIcon }) {
-  return <div className="relative"><Icon className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-ink-subtle" aria-hidden="true" /><Select {...props} className="pl-10" /></div>;
+  return <div className="@container relative"><Icon className="pointer-events-none absolute left-3 hidden @min-[11rem]:block top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-ink-subtle" aria-hidden="true" /><Select {...props} className="@min-[11rem]:pl-10" /></div>;
 }
 
 /** Reserve the last reviewed height while new dates and fees are checked. */
@@ -236,10 +236,20 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
     setVerifiedCouponVersion(couponVersion);
   }, [couponEvidenceChanged, couponVersion]);
 
-  const request = useMemo<BillingPreviewRequest | null>(() => {
+  const endSelect = useRef<HTMLSelectElement>(null);
+  const showCoverage = focused && isAdmin && focusedPeriodNumber === 1;
+  const endDates = showCoverage ? coverageEndDates(firstDate, options?.regular_end) : [];
+  const invalidEnd = showCoverage && adjust && !endDates.includes(adjustThrough);
+  const settledReason = useDebouncedValue(adjustReason.trim(), 300);
+  const needsAdjustmentReason = showCoverage && adjust && (!adjustReason.trim() || settledReason !== adjustReason.trim());
+
+  // The read-only calculator requires a reason too. Only the staff-entered
+  // reason can reach draft review or creation.
+  const previewReason = (showCoverage && adjust && !compareSchedules) || needsAdjustmentReason ? 'Enrollment end date preview' : adjustReason.trim();
+  const previewRequest = useMemo<BillingPreviewRequest | null>(() => {
     if (routineCreation && renewalCoupon && !selectedRenewalCoupon) return null;
     if (routineCreation && slots.some((slot, index) => customRenewalTimes.has(index) && !parseTimeRange(slot.time_slot || ''))) return null;
-    if (!firstDate || !weekdayForDate(firstDate) || (adjust && isAdmin && (!adjustThrough || !adjustReason.trim()))) return null;
+    if (invalidEnd || !firstDate || !weekdayForDate(firstDate) || (adjust && isAdmin && (!adjustThrough || !previewReason))) return null;
     if (materials !== '' && !materialsValid) return null;
     if (!routineCreation && couponSelected && deduction !== 'staff' && (!Number.isInteger(Number(couponValue)) || Number(couponValue) <= 0)) return null;
     if (!routineCreation && couponSelected && couponCount !== '' && (!Number.isInteger(Number(couponCount)) || Number(couponCount) < 0)) return null;
@@ -249,7 +259,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
       first_lesson_date: firstDate, slots: isEnrollmentIntakeMode(mode) ? slots.map(slot => ({ ...slot, covered_through: null })) : slots, mode, payment_method: method,
       materials_fee: isEnrollmentIntakeMode(mode) ? (materials === '' ? null : Number(materials)) : 0,
       trial_deduction: isEnrollmentIntakeMode(mode) && deduction === 'trial' && (!routineCreation || !selectedRenewalCoupon), mandate_ready: effectiveMandateReady,
-      adjustment: adjust && isAdmin ? { through: adjustThrough, reason: adjustReason.trim() } : null,
+      adjustment: adjust && isAdmin ? { through: adjustThrough, reason: previewReason } : null,
       coupon: routineCreation ? (selectedRenewalCoupon ? {
         kind: selectedRenewalCoupon.kind, value: selectedRenewalCoupon.value, expires_on: selectedRenewalCoupon.expires_on,
         available_count: selectedRenewalCoupon.usable_count, verified: true, combine_next_month: combineCoupon, ...(combineCoupon && transitionCombination ? { allow_transition_combination: true } : {}),
@@ -259,7 +269,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
         verified: couponVerified && !couponEvidenceChanged, combine_next_month: combineCoupon, ...(combineCoupon && transitionCombination ? { allow_transition_combination: true } : {}),
       } : null,
     };
-  }, [firstDate, slots, mode, method, materials, materialsValid, deduction, effectiveMandateReady, adjust, adjustThrough, adjustReason,
+  }, [invalidEnd, firstDate, slots, mode, method, materials, materialsValid, deduction, effectiveMandateReady, adjust, adjustThrough, previewReason,
     isAdmin, routineCreation, customRenewalTimes, renewalCoupon, selectedRenewalCoupon, couponSelected, couponValue, couponExpiry, couponCount, couponVerified, couponEvidenceChanged, combineCoupon, transitionCombination]);
   const renewalTutorsChanged = !!renewalSource?.tutorIds && JSON.stringify(renewalTutorIds) !== JSON.stringify(renewalSource.tutorIds);
   const renewalTutorsReady = !renewalTutorsChanged || (renewalTutorIds.length === slots.length && renewalTutorIds.every(id => id > 0));
@@ -279,9 +289,9 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
     signal,
   ), [earlyRenewalStart]);
   const renewalDetailsBlocked = sourceBlocked || reviewBusy || (routineRenewal && !!draftContext && !renewalSource);
-  const currentKey = JSON.stringify({ request, sourceVersion, intake: intakeRequest, intakeReady, renewal: renewalChange, earlyRenewalStart });
-  const couponOffersKey = request && renewalCouponBalance ? JSON.stringify({
-    scenario: { ...request, coupon: null }, sourceVersion, earlyRenewalStart, studentId: draftContext?.studentId,
+  const currentKey = JSON.stringify({ previewRequest, sourceVersion, intake: intakeRequest, intakeReady, renewal: renewalChange, earlyRenewalStart });
+  const couponOffersKey = previewRequest && renewalCouponBalance ? JSON.stringify({
+    scenario: { ...previewRequest, coupon: null }, sourceVersion, earlyRenewalStart, studentId: draftContext?.studentId,
     auth: billingDraftAuthScope(auth), version: renewalCouponBalance.version, snapshot: currentCouponSnapshot,
     period: focusedPeriodNumber,
   }) : null;
@@ -293,7 +303,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
   const error = !sourceBlocked && !needsRebase && failure?.key === currentKey ? failure.message : null;
 
   useEffect(() => {
-    if (!enabled || !options || !request || sourceBlocked || needsRebase) return;
+    if (!enabled || !options || !previewRequest || sourceBlocked || needsRebase) return;
     if (!renewalCouponSuggested && (renewalCouponChecking || renewalCouponFailed)) return;
     const key = currentKey;
     const controller = new AbortController();
@@ -301,7 +311,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
     setFailure(null);
     const timer = setTimeout(() => {
       if (!renewalCouponSuggested && renewalCouponBalance && availableRenewalCoupons(renewalCouponBalance).length) {
-        inspectRenewalCoupons(renewalCouponBalance, request, focusedPeriodNumber,
+        inspectRenewalCoupons(renewalCouponBalance, previewRequest, focusedPeriodNumber,
           previewPayment, controller.signal).then(offers => {
           if (controller.signal.aborted) return;
           if (couponOffersKey) setCouponOffers({ key: couponOffersKey, data: offers });
@@ -314,9 +324,9 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
         });
         return;
       }
-      const methods: BillingMethod[] = focused && !compareSchedules ? [request.payment_method] : request.payment_method === 'autopay' ? ['autopay', 'manual'] : ['manual', 'autopay'];
+      const methods: BillingMethod[] = focused && !compareSchedules ? [previewRequest.payment_method] : previewRequest.payment_method === 'autopay' ? ['autopay', 'manual'] : ['manual', 'autopay'];
       Promise.all(methods.map(async payment_method => [payment_method,
-        await previewPayment({ ...request, payment_method }, controller.signal)] as const)).then(entries => {
+        await previewPayment({ ...previewRequest, payment_method }, controller.signal)] as const)).then(entries => {
         const data = Object.fromEntries(entries) as Record<BillingMethod, BillingPreviewResponse>;
         if (!controller.signal.aborted) {
           setResult({ key, data });
@@ -327,27 +337,32 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
       });
     }, 300);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [enabled, options, request, attempt, sourceBlocked, needsRebase, currentKey, focused, compareSchedules, renewalCouponSuggested, renewalCouponBalance, renewalCouponChecking, renewalCouponFailed, focusedPeriodNumber, currentCouponSnapshot, couponOffersKey, previewPayment]);
+  }, [enabled, options, previewRequest, attempt, sourceBlocked, needsRebase, currentKey, focused, compareSchedules, renewalCouponSuggested, renewalCouponBalance, renewalCouponChecking, renewalCouponFailed, focusedPeriodNumber, currentCouponSnapshot, couponOffersKey, previewPayment]);
 
   // An explicit No coupon choice stays unchanged while dates or ledger stock refresh.
   // We still check whether an optional extra month can make a coupon usable.
   useEffect(() => {
-    if (!enabled || !routineRenewal || !renewalCouponSuggested || selectedRenewalCoupon || !request
+    if (!enabled || !routineRenewal || !renewalCouponSuggested || selectedRenewalCoupon || !previewRequest
         || !couponOffersKey || !renewalCouponBalance || renewalCouponChecking || renewalCouponFailed
         || sourceBlocked || needsRebase || !availableRenewalCoupons(renewalCouponBalance).length
         || couponOffers?.key === couponOffersKey) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      inspectRenewalCoupons(renewalCouponBalance, request, focusedPeriodNumber,
+      inspectRenewalCoupons(renewalCouponBalance, previewRequest, focusedPeriodNumber,
         previewPayment, controller.signal).then(data => {
         if (!controller.signal.aborted) { setCouponOffers({ key: couponOffersKey, data }); setCouponOffersFailure(null); }
       }).catch(() => { if (!controller.signal.aborted) setCouponOffersFailure(couponOffersKey); });
     }, 300);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [enabled, routineRenewal, renewalCouponSuggested, selectedRenewalCoupon, request, couponOffersKey,
+  }, [enabled, routineRenewal, renewalCouponSuggested, selectedRenewalCoupon, previewRequest, couponOffersKey,
     renewalCouponBalance, renewalCouponChecking, renewalCouponFailed, sourceBlocked, needsRebase,
     couponOffers?.key, focusedPeriodNumber, attempt, previewPayment]);
 
+  // Changing only the reason has no effect on tuition. Keep the preview
+  // stable while typing and validate the actual reason in the full review.
+  const request = needsAdjustmentReason ? null : previewRequest?.adjustment
+    ? { ...previewRequest, adjustment: { ...previewRequest.adjustment, reason: adjustReason.trim() } }
+    : previewRequest;
   function updateSlot(index: number, change: Partial<BillingSlot>) {
     if (change.location && !selectableBranch(change.location)) change = { ...change, location: '' };
     setSlots(current => current.map((slot, i) => i === index ? { ...slot, ...(routineRenewal && change.weekday && change.weekday !== slot.weekday ? { holiday_exceptions: [] } : {}), ...(change.weekday && change.weekday !== slot.weekday ? { skipped_lessons: [] } : {}), ...change } : slot));
@@ -374,13 +389,13 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
     event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-editor-tab="${next}"]`)?.focus();
   }
 
-  const couponPeriod = preview?.[method]?.periods.find(period => period.number === focusedPeriodNumber);
+  const focusedPeriod = preview?.[method]?.periods.find(period => period.number === focusedPeriodNumber);
   const selectedCouponOption = preview?.[method]?.coupon_options?.find(option => option.period_number === focusedPeriodNumber);
   const couponOption = selectedRenewalCoupon ? selectedCouponOption : currentCouponOffers?.option;
   const combinationOption = selectedRenewalCoupon ? selectedCouponOption : currentCouponOffers?.extensionOption ?? couponOption;
   const extensionSelection = selectedRenewalCoupon ? renewalSelection : currentCouponOffers?.extension;
-  const canCombineRenewalCoupon = !!couponPeriod && !!extensionSelection && !!combinationOption?.can_include_next_month;
-  const couponFeedback = couponPeriod ? renewalCouponFeedback(couponOption, !!selectedRenewalCoupon, couponPeriod.lesson_count) : undefined;
+  const canCombineRenewalCoupon = !!focusedPeriod && !!extensionSelection && !!combinationOption?.can_include_next_month;
+  const couponFeedback = focusedPeriod ? renewalCouponFeedback(couponOption, !!selectedRenewalCoupon, focusedPeriod.lesson_count) : undefined;
   const combineLabel = renewalCouponMonthLabel(combinationOption ?? currentCouponOffers?.extensionOption ?? currentCouponOffers?.option);
   const combineReason = couponOptionsFailed ? 'Could not check coupon options. Retry coupons.' : renewalCouponCombineReason(combinationOption);
   function retryRenewalCoupons() { setCouponOffersFailure(null); setAttempt(value => value + 1); void renewalCouponState.mutate(); }
@@ -388,7 +403,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
     if (value) {
       if (!canCombineRenewalCoupon || !extensionSelection || renewalCouponChecking || renewalCouponFailed
           || !matchingRenewalCoupon(renewalCouponBalance, extensionSelection, false)) return;
-      setTransitionCombination(couponPeriod?.kind === 'transition');
+      setTransitionCombination(focusedPeriod?.kind === 'transition');
       setRenewalCoupon(extensionSelection);
       setRenewalCouponSnapshot(currentCouponSnapshot);
       setRenewalCouponSuggested(true);
@@ -421,7 +436,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
           <Field label="Remaining coupon count" id="billing-coupon-count"><Input type="number" min="0" step="1" value={couponCount} onChange={e => { setCouponCount(e.target.value); setCouponVerified(false); }} /></Field>
         </div>
         <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={couponVerified} onChange={e => setCouponVerified(e.target.checked)} />Checked in KMS</label>
-        <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={combineCoupon} onChange={e => { setCombineCoupon(e.target.checked); setTransitionCombination(e.target.checked && couponPeriod?.kind === 'transition'); }} />Include the next month if needed for this coupon</label>
+        <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={combineCoupon} onChange={e => { setCombineCoupon(e.target.checked); setTransitionCombination(e.target.checked && focusedPeriod?.kind === 'transition'); }} />Include the next month if needed for this coupon</label>
       </fieldset>}
     </section>;
 
@@ -528,7 +543,40 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
       if (nextSlots.some(slot => slot.weekday === weekdayForDate(next))) { setFirstDate(next); break; }
     }
   }
-  const renewalEditor = <section aria-label={intake ? "New enrollment details" : "Renewal enrollment details"} className="space-y-4">
+  const automaticEnd = adjust ? undefined : focusedPeriod?.coverage_through;
+  const shortPayment = preview?.[method]?.issues.some(issue => issue.code === 'FIRST_PAYMENT_BELOW_MINIMUM');
+  // A short first payment still needs explicit approval of the suggested date.
+  const defaultChoice = automaticEnd && !shortPayment && endDates.includes(automaticEnd) ? automaticEnd : '';
+  function changeEndDate(through: string) {
+    setAdjust(!!through);
+    setAdjustThrough(through);
+    if (!through) setAdjustReason('');
+    // A fixed end and a coupon extension cannot both determine the period.
+    if (through) combineRenewalCoupon(false);
+  }
+  const coverageField = showCoverage && <div className="min-w-0">
+    <div className="mb-1 flex min-h-7 items-center justify-between gap-1">
+      <Label htmlFor="renewal-through" className="mb-0 tracking-normal">Enrollment end date</Label>
+      {adjust ? <IconButton size="sm" label="Reset to automatic end date" icon={RotateCcw}
+        className="border border-line bg-field-fill text-accent-ink" disabled={renewalDetailsBlocked}
+        onClick={() => { changeEndDate(''); endSelect.current?.focus(); }} />
+        : <Badge tone="info">Auto</Badge>}
+    </div>
+    <div className="relative">
+      <Calendar aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-4 -translate-y-1/2 text-ink-subtle" />
+      <Select id="renewal-through" ref={endSelect} className="pl-9" value={adjust ? adjustThrough : ''}
+        disabled={renewalDetailsBlocked || !endDates.length} onChange={event => changeEndDate(event.target.value)}
+        aria-invalid={invalidEnd || undefined} aria-describedby={invalidEnd ? 'renewal-through-error' : undefined}>
+        {!defaultChoice && <option value="">{automaticEnd ? formatShortDate(automaticEnd) : 'Automatic'}</option>}
+        {invalidEnd && <option disabled value={adjustThrough}>{formatShortDate(adjustThrough)}</option>}
+        {endDates.map(day => <option key={day} value={day === defaultChoice ? '' : day}>
+          {formatShortDate(day)}{shortPayment && day === automaticEnd ? ' (approve)' : ''}
+        </option>)}
+      </Select>
+    </div>
+    {invalidEnd && <p id="renewal-through-error" className="mt-1 text-sm text-red-700 dark:text-red-400">Choose a new end date.</p>}
+  </div>;
+  const renewalEditor = <section aria-label={intake ? "New enrollment details" : "Renewal enrollment details"} className="@container space-y-4">
 
     {slots.map((slot, index) => {
       const times: readonly string[] = ['Sat', 'Sun'].includes(slot.weekday) ? WEEKEND_TIME_SLOTS : WEEKDAY_TIME_SLOTS;
@@ -539,7 +587,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
       const chosen = (Array.isArray(tutorRoster.data) ? tutorRoster.data : []).find(tutor => tutor.id === chosenId);
       return <fieldset key={index} className="space-y-2" disabled={renewalDetailsBlocked}>
         {slots.length > 1 && <legend className="mb-2 text-xs font-medium text-ink-subtle">Class {index + 1}</legend>}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-3 @min-[20rem]:grid-cols-2">
           <Field label="Tutor" id={`renewal-tutor-${index}`}><Select id={`renewal-tutor-${index}`} disabled={!intake && !renewalSource?.tutorIds?.every(id => id > 0)} value={chosenId} onChange={event => intake ? setIntakeSlots(current => current.map((slot, i) => i === index ? { ...slot, tutor_id: Number(event.target.value) } : slot)) : setRenewalTutorIds(current => current.map((id, i) => i === index ? Number(event.target.value) : id))}>
             <option value="">{!chosenId && renewalSource?.tutorNames[index] ? renewalSource.tutorNames[index] : 'Select tutor...'}</option>
             {chosenId && !offered.some(tutor => tutor.id === chosenId) && <option value={chosenId}>{chosen?.tutor_name || renewalSource?.tutorNames[index] || 'Current tutor'}</option>}
@@ -548,7 +596,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
           </Select></Field>
           <Field label="Location" id={`renewal-branch-${index}`}><RenewalScheduleSelect icon={MapPin} id={`renewal-branch-${index}`} value={slot.location || ''} onChange={event => updateSlot(index, { location: event.target.value })}><option value="">Choose branch</option>{branches.map(branch => <option key={branch}>{branch}</option>)}</RenewalScheduleSelect></Field>
           <Field label="Day of week" id={`renewal-weekday-${index}`}><RenewalScheduleSelect icon={Calendar} id={`renewal-weekday-${index}`} value={slot.weekday} onChange={event => changeRenewalDay(index, event.target.value as BillingWeekday)}>{DAY_NAMES.map(day => <option key={day}>{day}</option>)}</RenewalScheduleSelect></Field>
-          <div className={cn("space-y-1", customRenewalTimes.has(index) && "col-span-2")}>
+          <div className={cn("space-y-1", customRenewalTimes.has(index) && "col-span-full")}>
             <Field label="Time slot" id={`renewal-time-${index}`}>
               {customRenewalTimes.has(index)
                 ? <TimeRangeInput id={`renewal-time-${index}`} value={slot.time_slot || ''} onChange={value => updateSlot(index, { time_slot: value })} />
@@ -568,13 +616,46 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
         </div>
       </fieldset>;
     })}
-    <div className="grid grid-cols-2 gap-3"><Field label="First lesson date" id="renewal-first-lesson"><Input id="renewal-first-lesson" type="date" disabled={renewalDetailsBlocked} value={firstDate} min={intake ? options?.first_payment_from : options?.academic_start} max={options?.regular_end} onChange={event => {
-      setFirstDate(event.target.value);
-      const day = weekdayForDate(event.target.value);
-      if (day && slots.length === 1) updateSlot(0, { weekday: day });
-    }} /></Field>{!intake && draftContext ? <BillingRenewalCoupon studentId={draftContext.studentId} balance={renewalCouponBalance} checking={renewalCouponChecking} failed={renewalCouponFailed || couponOptionsFailed}
+    <div className="space-y-2">
+      <div className="grid gap-x-3 gap-y-1 @min-[23.5rem]:grid-cols-[1fr_minmax(12.75rem,1fr)]">
+        <div className="min-w-0">
+          <Label className="flex min-h-7 items-center" htmlFor="renewal-first-lesson">First lesson date</Label>
+          <div className="relative">
+            <Input id="renewal-first-lesson" type="date" className="peer cursor-pointer"
+              onClick={event => {
+                // Native keyboard entry still works when picker access is unavailable.
+                try { event.currentTarget.showPicker?.(); } catch { event.currentTarget.focus(); }
+              }}
+              disabled={renewalDetailsBlocked} value={firstDate} min={intake ? options?.first_payment_from : options?.academic_start}
+              max={options?.regular_end} onChange={event => {
+                setFirstDate(event.target.value);
+                const day = weekdayForDate(event.target.value);
+                if (day && slots.length === 1) updateSlot(0, { weekday: day });
+              }} />
+            {firstDate && <span aria-hidden className="pointer-events-none absolute inset-px flex items-center gap-2.5 rounded bg-field-fill px-2.5 text-sm text-foreground peer-focus:hidden peer-disabled:text-ink-subtle">
+              <Calendar className="size-4 text-ink-subtle" />{formatShortDate(firstDate)}
+            </span>}
+          </div>
+        </div>
+        {coverageField}
+      </div>
+      {showCoverage && adjust && <>
+        {!invalidEnd && !error && previewRequest && <div role="status" aria-label="Adjusted tuition"
+          className="flex min-h-10 flex-wrap items-center justify-between gap-x-3 rounded-md bg-wash px-3 py-2 text-sm tabular-nums">
+          {focusedPeriod ? <>
+            <span>{focusedPeriod.lesson_count} {focusedPeriod.lesson_count === 1 ? 'session' : 'sessions'}</span>
+            <span>Tuition <strong className="whitespace-nowrap">{formatMOP(focusedPeriod.tuition_after_deductions, 0)}</strong></span>
+          </> : <span>Calculating tuition…</span>}
+        </div>}
+        <Field label="Reason for adjustment" id="renewal-adjustment-reason">
+          <Input required value={adjustReason} maxLength={500} disabled={renewalDetailsBlocked}
+            placeholder="Required" onChange={event => setAdjustReason(event.target.value)} />
+        </Field>
+      </>}
+    </div>
+    {!intake && draftContext ? <BillingRenewalCoupon studentId={draftContext.studentId} balance={renewalCouponBalance} checking={renewalCouponChecking} failed={renewalCouponFailed || couponOptionsFailed}
       selection={renewalSelection} suggesting={awaitingRenewalCoupon} disabled={renewalDetailsBlocked} onSelect={value => { setRenewalCouponSuggested(true); setRenewalCoupon(value); setRenewalCouponSnapshot(JSON.stringify(couponSnapshot ?? null)); setCombineCoupon(false); setTransitionCombination(false); }} onRetry={retryRenewalCoupons}
-      combine={couponCombinedHere} canCombine={canCombineRenewalCoupon} feedback={couponFeedback} combineLabel={combineLabel} combineReason={combineReason} onCombine={combineRenewalCoupon} /> : null}</div>
+      combine={couponCombinedHere} canCombine={canCombineRenewalCoupon} feedback={couponFeedback} combineLabel={combineLabel} combineReason={combineReason} onCombine={combineRenewalCoupon} /> : null}
     {intake && <Button size="sm" variant="quiet" disabled={renewalDetailsBlocked} onClick={() => {
       setSlots(current => current.length === 1 ? [...current, { weekday: BILLING_DAYS[(BILLING_DAYS.indexOf(current[0].weekday) + 2) % 7], location: current[0].location }] : current.slice(0, 1));
       setIntakeSlots(current => current.length === 1 ? [...current, { tutor_id: 0 }] : current.slice(0, 1));
@@ -596,10 +677,6 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
         setDeduction(event.target.value); setRenewalCoupon(null); setCombineCoupon(false);
       }}><option value="none">No discount</option>{!!intake.trial_enrollment_id && <option value="trial">$150 trial deduction</option>}<option value="coupon">Coupon</option></Select></Field>
     </div>
-    {isAdmin && (adjust || preview?.[method]?.issues.some(issue => issue.code === 'FIRST_PAYMENT_BELOW_MINIMUM')) && <div className="space-y-3">
-      <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={adjust} disabled={sourceBlocked || reviewBusy} onChange={event => setAdjust(event.target.checked)} />Adjust first payment end date</label>
-      {adjust && <div className="grid grid-cols-2 gap-3"><Field label="Cover through" id="intake-through"><Input id="intake-through" type="date" min={firstDate} max={options?.regular_end} value={adjustThrough} disabled={sourceBlocked || reviewBusy} onChange={event => setAdjustThrough(event.target.value)} /></Field><Field label="Reason for adjustment" id="intake-adjustment-reason"><Textarea id="intake-adjustment-reason" rows={2} value={adjustReason} disabled={sourceBlocked || reviewBusy} maxLength={500} onChange={event => setAdjustReason(event.target.value)} /></Field></div>}
-    </div>}
     {(deduction === 'coupon' || !!renewalCoupon) && draftContext && <BillingRenewalCoupon studentId={draftContext.studentId} balance={renewalCouponBalance} checking={renewalCouponChecking} failed={renewalCouponFailed || couponOptionsFailed}
       selection={renewalSelection} disabled={sourceBlocked || reviewBusy} onSelect={value => { setRenewalCouponSuggested(true); setRenewalCoupon(value); setDeduction(value ? 'coupon' : 'none'); setRenewalCouponSnapshot(JSON.stringify(couponSnapshot ?? null)); setCombineCoupon(false); setTransitionCombination(false); }} onRetry={retryRenewalCoupons}
       combine={couponCombinedHere} canCombine={mode === 'returning_student' && canCombineRenewalCoupon} feedback={couponFeedback} combineLabel={combineLabel} combineReason={mode === 'returning_student' ? combineReason : "The first enrollment follows the first-payment rules."} onCombine={mode === 'returning_student' ? combineRenewalCoupon : setCombineCoupon} />}
@@ -633,7 +710,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
         preferencesAvailable={!!options?.workflow_available} storageAvailable={!!options?.draft_storage_available} revisionTarget={revisionTarget} onSaved={onDraftSaved} /> : undefined} />}
   </div>;
   if (routineCreation) {
-    const period = preview?.[method]?.periods.find(value => value.number === focusedPeriodNumber);
+    const period = focusedPeriod;
     const hasReview = !!(period && draftContext && request && intakeReady && renewalReady);
     return <div className="space-y-4" aria-label={intake ? "First enrollment calculation" : "Renewal calculation"}>
       {revisionTarget && <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Revision {revisionTarget.current_revision + 1}</h3><Button size="sm" variant="quiet" onClick={onCancelRevision}>Cancel revision</Button></div>}
@@ -642,13 +719,13 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
       <div className={intake ? "min-w-0 flex-[1_1_19rem] space-y-4" : "space-y-4"}>{renewalEditor}{intakeFees}</div>
       <CalculationPanel intake={!!intake} preserveHeight={renewalReady && intakeReady && !!request}>
       {!hasReview && <BillingChecks issues={renewalContextIssues} presentation="renewal" />}
-      {!request && <p className="text-sm text-ink-subtle">{renewalCoupon && !selectedRenewalCoupon ? 'Check coupons or select No coupon to continue.' : 'Complete the enrollment details to calculate its fee.'}</p>}
+      {!request && !needsAdjustmentReason && !invalidEnd && <p className="text-sm text-ink-subtle">{renewalCoupon && !selectedRenewalCoupon ? 'Check coupons or select No coupon to continue.' : 'Complete the enrollment details to calculate its fee.'}</p>}
       {intake && !intakeReady && materialsValid && <p role="status" className="text-sm text-ink-subtle">Choose a tutor for each class.</p>}
       {!renewalTutorsReady && <p role="status" className="text-xs text-ink-subtle">Select a tutor for each class.</p>}
       {sourceLoading && <p role="status" className="text-sm text-ink-subtle">Refreshing enrollment records…</p>}
       {renewalReady && !sourceBlocked && request && options && !preview && !error && <p role="status" className="flex items-center gap-2 text-sm text-ink-subtle"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />Updating sessions and fees…</p>}
       {renewalReady && preview && !period && <p className="text-sm text-ink-subtle">No payment is needed for this period.</p>}
-      {hasReview && period && draftContext && request && <BillingDraftReview inline summaryPresentation="renewal" onBusyChange={reviewBusyChanged} key={`${currentKey}:${method}:${period.number}`}
+      {hasReview && period && draftContext && request && <BillingDraftReview inline summaryPresentation="renewal" onBusyChange={reviewBusyChanged} key={`${currentKey}:${method}:${period.number}:${request.adjustment?.reason ?? ''}`}
         studentId={draftContext.studentId} calculation={preview?.[method]}
         directCreation={renewalCreator && onEnrollmentCreated ? { creator: renewalCreator, canWrite: !!options?.workflow_writes_available, onCreated: onEnrollmentCreated } : undefined}
         saveLabel={draftSaveLabel} onStaleReview={onRetrySource}
@@ -657,7 +734,7 @@ export function BillingPreview({ initialRequest, embedded = false, contextIssues
           period_number: period.number, confirmed_checks: [], ...(renewalChange ? { renewal: renewalChange } : {}), ...(intakeRequest ? { intake: intakeRequest } : {}) }}
         preferencesAvailable={!!options?.workflow_available} storageAvailable={!!options?.draft_storage_available} revisionTarget={revisionTarget} onSaved={onDraftSaved} />}
       </CalculationPanel></div>
-      {intake && <div className="space-y-3 border-t border-line pt-3"><Button size="sm" variant="quiet" disabled={reviewBusy} aria-expanded={compareSchedules} onClick={() => setCompareSchedules(value => !value)}>{compareSchedules ? 'Hide payment schedules' : 'Compare payment schedules'}</Button>{compareSchedules && (preview?.manual && preview?.autopay
+      {intake && <div className="space-y-3 border-t border-line pt-3"><Button size="sm" variant="quiet" disabled={reviewBusy || needsAdjustmentReason} aria-expanded={compareSchedules && !needsAdjustmentReason} onClick={() => setCompareSchedules(value => !value)}>{compareSchedules ? 'Hide payment schedules' : 'Compare payment schedules'}</Button>{compareSchedules && request && (preview?.manual && preview?.autopay
         ? <PaymentJourney journeys={preview} slots={slots} unitFee={options!.unit_fee} initialMethod={method} />
         : renewalReady && !sourceBlocked && request && options && !error && <PaymentJourneySkeleton />)}</div>}
     </div>;

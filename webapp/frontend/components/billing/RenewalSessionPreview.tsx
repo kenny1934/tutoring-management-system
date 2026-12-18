@@ -103,6 +103,6 @@ export function RenewalSessionPreview({ review, calculation }: {
         </tbody>
       </table>
     </div>
-    <p className="border-t border-line bg-wash px-3 py-2 text-xs text-ink-subtle">End date: <span className="font-medium text-foreground">{formatShortDate(review.period.last_lesson_date)}</span></p>
+    <p className="border-t border-line bg-wash px-3 py-2 text-xs text-ink-subtle">Last lesson <span className="font-medium text-foreground">{formatShortDate(review.period.last_lesson_date)}</span></p>
   </section>;
 }

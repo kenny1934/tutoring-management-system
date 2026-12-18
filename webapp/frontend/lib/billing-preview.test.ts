@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { suggestedStartAfterTrial, trialBillingPreviewHref, weekdayForDate } from './billing-preview';
+import { coverageEndDates, suggestedStartAfterTrial, trialBillingPreviewHref, weekdayForDate } from './billing-preview';
 
 describe('billing preview dates', () => {
+  it('offers month ends and the final teaching day once, including leap years', () => {
+    expect(coverageEndDates('2027-12-31', '2028-03-05')).toEqual(['2027-12-31', '2028-01-31', '2028-02-29', '2028-03-05']);
+    expect(coverageEndDates('2027-03-31', '2027-03-31')).toEqual(['2027-03-31']);
+    expect(coverageEndDates('2027-04-01', '2027-03-31')).toEqual([]);
+    expect(coverageEndDates('', '2027-03-31')).toEqual([]);
+  });
+
   it('keeps the proposed trial follow-up date stable across year boundaries', () => {
     expect(suggestedStartAfterTrial('2026-12-29')).toBe('2027-01-05');
     expect(weekdayForDate('2027-01-05')).toBe('Tue');

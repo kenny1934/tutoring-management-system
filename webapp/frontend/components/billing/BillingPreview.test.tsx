@@ -11,7 +11,7 @@ const options = {
 vi.mock('./BillingCouponPanel', () => ({ BillingCouponPanel: () => null }));
 vi.mock('next/navigation', () => ({ useSearchParams: mocks.params }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
-vi.mock('@/lib/hooks', () => ({ usePageTitle: vi.fn() }));
+vi.mock('@/lib/hooks', async original => ({ ...await original<typeof import('@/lib/hooks')>(), usePageTitle: vi.fn() }));
 vi.mock('@/lib/billing-api', () => ({ billingAPI: { options: vi.fn(), preview: mocks.preview } }));
 vi.mock('swr', () => ({ default: (key: string | unknown[] | null) => Array.isArray(key) && key[0] === 'billing-coupons' ? { data: mocks.coupons, isValidating: mocks.checkingCoupons, error: mocks.couponError, mutate: vi.fn() } : ({ data: key === 'tutors' ? mocks.tutors : key === 'locations' ? ['MSA', 'Various', 'MSB', 'All Locations'] : options, mutate: vi.fn() }) }));
 vi.mock('@/components/layout/PageSurface', () => ({ PageSurface: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
@@ -394,7 +394,7 @@ describe('enrollment fee preview', () => {
     expect(screen.getByRole('combobox', { name: 'Time slot' })).toHaveValue('16:45 - 18:15');
   });
 
-  it('uses the old renewal field order and reviews a changed tutor with source lineage', async () => {
+  it('pairs the renewal dates before coupons and reviews a changed tutor with source lineage', async () => {
     mocks.tutors[0].is_active_tutor = false;
     mocks.auth.mockReturnValue({ user: { id: 1 }, isLoading: false, isAdmin: true, isGuest: false });
     const initial = { first_lesson_date: '2026-11-10', mode: 'transition' as const, payment_method: 'manual' as const, slots: [{ weekday: 'Tue' as const, time_slot: '16:45 - 18:15', location: 'MSA', covered_through: '2026-11-03' }], materials_fee: 0, trial_deduction: false, mandate_ready: false };
@@ -403,7 +403,8 @@ describe('enrollment fee preview', () => {
     await calculate();
     const section = screen.getByRole('region', { name: 'Renewal enrollment details' });
     const labels = [...section.querySelectorAll('label')].map(label => label.textContent);
-    expect(labels.slice(0, 6)).toEqual(['Tutor', 'Location', 'Day of week', 'Time slot', 'First lesson date', 'Coupon']);
+    expect(labels.slice(0, 6)).toEqual(['Tutor', 'Location', 'Day of week', 'Time slot', 'First lesson date', 'Enrollment end date']);
+    expect(within(section).getByText('No coupons available')).toBeVisible();
     const tutor = screen.getByLabelText('Tutor');
     expect(tutor).toHaveValue('9');
     expect(within(tutor).queryByRole('option', { name: 'Tutor Other' })).not.toBeInTheDocument();
@@ -524,15 +525,57 @@ describe('enrollment fee preview', () => {
     expect(screen.getByRole('button', { name: 'Hide payment schedules' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('shows the end-date override only for a short first payment and requires its reason', async () => {
+  it.each(['renewal', 'intake'] as const)('reviews three months and restores automatic coverage for %s', async mode => {
+    mocks.auth.mockReturnValue({ user: { id: 1 }, isLoading: false, isAdmin: true, isGuest: false });
+    const initial: BillingPreviewRequest = { first_lesson_date: '2027-01-03', mode: mode === 'intake' ? 'new_student' : 'transition',
+      payment_method: 'manual', slots: [{ weekday: 'Sun', time_slot: '11:45 - 13:15', location: 'MSA' }], materials_fee: 0, trial_deduction: false, mandate_ready: false };
+    const normal = response();
+    normal.periods[0].coverage_through = '2027-02-28';
+    mocks.preview.mockResolvedValue(normal);
+    renderBase(<BillingPreview focused embedded initialRequest={initial}
+      {...(mode === 'renewal' ? { renewalSource: { scenario: initial, enrollmentIds: [7], tutorNames: ['Fixture'] } }
+        : { intake: { slots: [{ tutor_id: 9 }] } })}
+      draftContext={{ studentId: 4, basis: 'include_pending', selectedEnrollmentIds: mode === 'renewal' ? [7] : [], sourceFingerprint: 'source' }} />);
+    await calculate();
+    const end = screen.getByLabelText('Enrollment end date');
+    expect(end).toHaveDisplayValue('Feb 28, 2027');
+    expect(screen.getByText('Auto')).toBeVisible();
+    expect(screen.getByText('Jan 3, 2027')).toBeVisible();
+    expect(mocks.review.mock.lastCall![0].reviewRequest.scenario.adjustment).toBeNull();
+    fireEvent.change(end, { target: { value: '2027-03-31' } });
+    fireEvent.change(screen.getByLabelText('Reason for adjustment'), { target: { value: '  ' } });
+    await calculate();
+    expect(screen.queryByText('Review period 1')).not.toBeInTheDocument();
+    const summary = screen.getByRole('status', { name: 'Adjusted tuition' });
+    expect(summary).toHaveTextContent('6 sessions');
+    expect(summary).toHaveTextContent('MOP 2,250');
+    expect(screen.queryByText('Auto')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Reason for adjustment'), { target: { value: ' Prepaid tuition ' } });
+    expect(screen.queryByText('Review period 1')).not.toBeInTheDocument();
+    expect(summary).toHaveTextContent('MOP 2,250');
+    await calculate();
+    expect(mocks.review.mock.lastCall![0].reviewRequest.scenario.adjustment).toEqual({ through: '2027-03-31', reason: 'Prepaid tuition' });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to automatic end date' }));
+    expect(end).toHaveFocus();
+    await calculate();
+    expect(end).toHaveDisplayValue('Feb 28, 2027');
+    expect(screen.queryByLabelText('Reason for adjustment')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Adjusted tuition' })).not.toBeInTheDocument();
+    expect(mocks.review.mock.lastCall![0].reviewRequest.scenario.adjustment).toBeNull();
+    fireEvent.change(end, { target: { value: '2027-03-31' } });
+    fireEvent.change(screen.getByLabelText('First lesson date'), { target: { value: '2027-04-11' } });
+    expect(end).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByText('Review period 1')).not.toBeInTheDocument();
+  });
+
+  it('allows the final teaching day for a short first payment and requires its reason', async () => {
     mocks.auth.mockReturnValue({ user: { id: 1 }, isLoading: false, isAdmin: true, isGuest: false });
     const short = response(); short.issues = [{ code: 'FIRST_PAYMENT_BELOW_MINIMUM', message: 'Approve a short first payment.', period: 1 }];
     mocks.preview.mockResolvedValue(short);
     renderBase(<BillingPreview focused embedded initialRequest={{ first_lesson_date: '2027-06-22', mode: 'new_student', payment_method: 'manual', slots: [{ weekday: 'Tue' }], materials_fee: 100, trial_deduction: false, mandate_ready: false }} intake={{ slots: [{ tutor_id: 9 }] }} defaultMaterialsFee={100}
       draftContext={{ studentId: 4, basis: 'include_pending', selectedEnrollmentIds: [], sourceFingerprint: 'source' }} />);
     await calculate();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Adjust first payment end date' }));
-    fireEvent.change(screen.getByLabelText('Cover through'), { target: { value: '2027-07-04' } });
+    fireEvent.change(screen.getByLabelText('Enrollment end date'), { target: { value: '2027-07-04' } });
     await calculate();
     expect(screen.queryByText('Review period 1')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Reason for adjustment'), { target: { value: 'Final teaching period.' } });
