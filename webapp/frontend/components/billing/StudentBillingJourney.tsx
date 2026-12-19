@@ -4,7 +4,7 @@ import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import useSWR from 'swr';
-import { CalendarRange, CreditCard, FileClock, History, RefreshCw, Route, Settings2 } from 'lucide-react';
+import { ArrowLeft, CalendarRange, CreditCard, FileClock, History, RefreshCw, Route, Settings2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { invalidateCaches, usePageTitle } from '@/lib/hooks';
 import { billingAPI } from '@/lib/billing-api';
@@ -22,6 +22,8 @@ import { billingDraftAuthScope } from './BillingDraftReview';
 import { BillingPaymentSettings } from './BillingPaymentSettings';
 import { BillingPayments } from './BillingPayments';
 import { BillingEnrollmentIntake } from './BillingEnrollmentIntake';
+import { useJourneyReturn } from './journey-navigation';
+import { JourneyOverview, GapReview } from './JourneyOverview';
 import { cn } from '@/lib/utils';
 
 function dateOrUnknown(value: string | null) {
@@ -40,7 +42,7 @@ function SourceBlock({ block }: { block: BillingSourceBlock }) {
       <div className="flex flex-wrap gap-1.5"><PaymentStatus value={block.payment_status} />{block.fee_message_marked_sent && <Badge tone="info">Message sent</Badge>}</div>
     </div>
     <p className="mt-2 text-sm">{block.weekday || 'Day to confirm'} {block.time_slot || 'Time to confirm'} @ {block.location || 'Branch to confirm'}</p>
-    <p className="mt-1 text-xs text-ink-subtle">{block.tutor_name} · {dateOrUnknown(block.first_lesson_date)} → {dateOrUnknown(block.last_original_date)} · {block.lessons_recorded == null ? 'Session count to confirm' : plural(block.lessons_recorded, 'session')}</p>
+    <p className="mt-1 text-xs text-ink-subtle">{block.tutor_name} / {dateOrUnknown(block.first_lesson_date)} → {dateOrUnknown(block.last_original_date)} / {block.lessons_recorded == null ? 'Session count to confirm' : plural(block.lessons_recorded, 'session')}</p>
     <details className="mt-3 text-xs"><summary className="cursor-pointer font-medium">Session dates and payment details</summary>
       <dl className="mt-3 grid gap-2 sm:grid-cols-2">
         <div><dt className="text-ink-subtle">Payment date</dt><dd>{dateOrUnknown(block.payment_date)}</dd></div>
@@ -59,6 +61,7 @@ function SourceBlock({ block }: { block: BillingSourceBlock }) {
 function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId: number; tutorId?: number; scope: string; initialBasis: BillingContextBasis }) {
   const auth = useAuth();
   const params = useSearchParams();
+  const backLabel = useJourneyReturn();
   const [basis, setBasis] = useState<BillingContextBasis>(initialBasis);
   const [selection, setSelection] = useState<number[] | null>(null);
   const [view, setView] = useState<'journey' | 'enrollments' | 'drafts' | 'payments'>(() => {
@@ -120,7 +123,7 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
     const tabs: (typeof view)[] = ['journey', ...(workflowAvailable ? ['payments' as const] : []), 'enrollments', ...(storageAvailable ? ['drafts' as const] : [])];
     const position = tabs.indexOf(activeView);
     const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length - 1] : tabs[(position + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
-    setView(next);
+    showTab(next);
     document.getElementById(`${tabId}-${next}-tab`)?.focus();
   }
 
@@ -154,13 +157,13 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
     </Select></Field>
     <fieldset className="space-y-2"><legend className="mb-2 text-sm font-semibold">Continuing timetable</legend>
       <p className="text-xs text-ink-subtle">Choose up to two weekly sessions for this preview. This does not change the student’s enrollments.</p>
-      {context.slot_candidates.length === 0 && <p className="text-sm">No continuing timetable was found. Check the Existing enrollments tab.</p>}
+      {context.slot_candidates.length === 0 && <p className="text-sm">No continuing timetable was found. Check the Enrollments tab.</p>}
       {context.slot_candidates.map(slot => {
         const checked = selected.includes(slot.enrollment_id);
         return <label key={slot.enrollment_id} className="flex cursor-pointer items-start gap-3 rounded border border-line p-3 text-sm has-[:checked]:border-primary/50">
           <input aria-label={`Use ${slot.weekday || 'unknown day'} ${slot.time_slot || ''} at ${slot.location || 'unknown branch'}, enrollment ${slot.enrollment_id}`} type="checkbox" checked={checked} disabled={checked ? selected.length <= 1 : selected.length >= 2} onChange={event => chooseSlot(slot.enrollment_id, event.target.checked)} className="mt-0.5 h-4 w-4 rounded border-field accent-primary" />
-          <span className="min-w-0 space-y-1"><span className="block font-medium">{slot.weekday || 'Day to confirm'} {slot.time_slot || 'Time to confirm'} @ {slot.location || 'Branch to confirm'} <span className="text-xs font-normal text-ink-subtle">· {slot.tutor_name} · #{slot.enrollment_id}</span></span>
-            <span className="block text-xs text-ink-subtle">Last paid session: {dateOrUnknown(slot.last_paid_original_date)} · First session to charge {dateOrUnknown(slot.first_uncovered_date)}</span>
+          <span className="min-w-0 space-y-1"><span className="block font-medium">{slot.weekday || 'Day to confirm'} {slot.time_slot || 'Time to confirm'} @ {slot.location || 'Branch to confirm'} <span className="text-xs font-normal text-ink-subtle">{slot.tutor_name} / #{slot.enrollment_id}</span></span>
+            <span className="block text-xs text-ink-subtle">Last paid session: {dateOrUnknown(slot.last_paid_original_date)} / First session to charge {dateOrUnknown(slot.first_uncovered_date)}</span>
             {basis === 'include_pending' && <span className="block text-xs text-ink-subtle">Last session in existing enrollments: {dateOrUnknown(slot.last_retained_original_date)}</span>}</span>
         </label>;
       })}
@@ -168,40 +171,50 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
     </fieldset>
   </section>;
 
+  const settings = {
+    storageAvailable: workflowAvailable, canWrite: preferenceWritesAvailable, studentId,
+    recordedMethod: context?.recorded_payment_method, mandateReady: context?.mandate_ready,
+    onSaved: () => { void mutate(); },
+  };
+  const blocked = context?.recorded_payment_method === 'autopay' && !context.mandate_ready;
+  function showTab(next: typeof view) {
+    setView(next);
+    if (next !== 'payments') setPaymentId(null);
+  }
+  function inspectEnrollments() {
+    showTab('enrollments');
+    document.getElementById(`${tabId}-enrollments-tab`)?.focus();
+  }
+
   if (intakeRevision) return <IntakeDraftJourney studentId={studentId} draftId={intakeRevision} onBack={() => setIntakeRevision(null)} />;
   return <PageSurface><div className="w-full min-w-0 space-y-4 p-4 sm:p-6 xl:p-8">
-    <PageHeader title="Payment journey" icon={CalendarRange} titleExtra={!workflowAvailable ? <Badge>Preview</Badge> : undefined} backHref="/billing" backLabel="Back to payment plans" actions={
-      <Button size="sm" aria-label="Refresh records" disabled={isValidating} onClick={() => { void mutate(); if (storageAvailable) void refreshDrafts(); }}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /><span className="hidden sm:inline">Refresh records</span></Button>
+    {backLabel && <Button size="sm" variant="quiet" icon={ArrowLeft} onClick={() => window.history.back()}>{backLabel}</Button>}
+    <PageHeader className="max-[360px]:[&>div:first-child>svg]:hidden" title="Payment journey" icon={CalendarRange} titleExtra={!workflowAvailable ? <Badge>Preview</Badge> : undefined} backHref={backLabel ? undefined : "/billing"} backLabel="Back to payment plans" actions={
+      <Button size="sm" aria-label="Refresh records" disabled={isValidating} onClick={() => { void mutate(); setSavedRefresh(value => value + 1); if (storageAvailable) void refreshDrafts(); }}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /><span className="hidden sm:inline">Refresh records</span></Button>
     } />
     {(isLoading || isValidating) && <p role="status" className="py-6 text-sm text-ink-subtle">Loading student records…</p>}
     {error && <div role="alert" className="rounded border border-red-300 p-4 text-sm"><p>{sourceError}</p><Button className="mt-2" size="sm" onClick={() => mutate()}>Retry</Button></div>}
     {context && <>
-      <section className="space-y-3" aria-label="Student and enrollment summary">
+      <section className="flex flex-wrap items-center justify-between gap-3" aria-label="Student and enrollment summary">
         <StudentInfoBadges student={{ ...context.student, student_id: context.student.id, lang_stream: context.student.lang_stream ?? undefined, school: context.student.school ?? undefined, grade: context.student.grade ?? undefined, school_student_id: context.student.school_student_id ?? undefined, home_location: context.student.home_location ?? undefined }} nameHref={`/students/${studentId}`} showLocationPrefix />
-        <div className="flex flex-wrap items-center gap-1.5">
-          {context.pending_bill_count > 0 && <Badge tone="warning">{plural(context.pending_bill_count, 'unpaid enrollment')}</Badge>}
-          {context.sent_pending_bill_count > 0 && <Badge tone="info">{plural(context.sent_pending_bill_count, 'message')} sent</Badge>}
+        <div className="flex flex-wrap items-center gap-2 text-sm">
           {context.pending_makeup_count > 0 && <Badge>{plural(context.pending_makeup_count, 'pending makeup')}</Badge>}
-          <Badge>{selected.length === 2 ? 'Twice weekly' : selected.length === 1 ? 'Weekly' : 'Check timetable'}</Badge>
+          {workflowAvailable && <span className="text-ink-subtle">Payment plan</span>}
+          <BillingPaymentSettings {...settings} presentation="badge" />
+          {workflowAvailable && settings.recordedMethod === 'autopay' && !blocked && <BillingPaymentSettings {...settings} presentation="authorisation" />}
         </div>
-        <div className="space-y-1" aria-label="Continuing timetable">
-          {context.slot_candidates.filter(slot => selected.includes(slot.enrollment_id)).map(slot => <div key={slot.enrollment_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
-            <p><span className="font-medium">{slot.weekday || 'Day to confirm'} {slot.time_slot || 'Time to confirm'} @ {slot.location || 'Branch to confirm'}</span><span className="ml-2 text-xs text-ink-subtle">{slot.tutor_name}</span></p>
-            <p className="text-xs text-ink-subtle">Last paid session: {dateOrUnknown(slot.last_paid_original_date)}</p>
-          </div>)}
-          {selected.length === 0 && <p className="text-sm text-ink-subtle">Choose a continuing timetable in Edit preview.</p>}
-        </div>
-        <BillingPaymentSettings storageAvailable={workflowAvailable} canWrite={preferenceWritesAvailable} studentId={studentId} recordedMethod={context.recorded_payment_method} mandateReady={context.mandate_ready} onSaved={() => { void mutate(); }} />
-        {basis === 'include_pending' && <p className="text-xs text-amber-800 dark:text-amber-300">Existing unpaid enrollments still need payment.</p>}
       </section>
-      <div role="tablist" aria-label="Student payment views" className="flex gap-4 overflow-x-auto border-b border-line">
-        {([{ value: 'journey', label: 'Payment journey', icon: Route }, ...(workflowAvailable ? [{ value: 'payments' as const, label: 'Payments', icon: CreditCard }] : []), { value: 'enrollments', label: 'Existing enrollments', icon: History }, ...(storageAvailable ? [{ value: 'drafts' as const, label: 'Saved drafts', icon: FileClock }] : [])] as const).map(tab => <button key={tab.value} type="button" role="tab" id={`${tabId}-${tab.value}-tab`} aria-controls={`${tabId}-${tab.value}-panel`} aria-selected={activeView === tab.value} tabIndex={activeView === tab.value ? 0 : -1} onKeyDown={changeTab} onClick={() => setView(tab.value)} className={cn('flex shrink-0 items-center gap-1.5 border-b-2 px-1 pb-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', activeView === tab.value ? 'border-primary text-accent-ink' : 'border-transparent text-ink-subtle hover:text-foreground')}>
-          <tab.icon className="h-4 w-4" aria-hidden="true" />{tab.label}{' '}{tab.value === 'enrollments' && <Badge>{context.source_blocks.length}</Badge>}{tab.value === 'drafts' && draftCount !== undefined && <Badge>{draftCount}</Badge>}
+      <div role="tablist" aria-label="Student payment views" className="grid grid-cols-2 gap-x-2 gap-y-2 border-b border-line min-[360px]:flex min-[360px]:justify-between sm:justify-start sm:gap-4">
+        {([{ value: 'journey', label: 'Overview', icon: Route }, ...(workflowAvailable ? [{ value: 'payments' as const, label: 'Payments', icon: CreditCard }] : []), { value: 'enrollments', label: 'Enrollments', icon: History }, ...(storageAvailable ? [{ value: 'drafts' as const, label: 'Drafts', icon: FileClock }] : [])] as const).map(tab => <button key={tab.value} type="button" role="tab" id={`${tabId}-${tab.value}-tab`} aria-controls={`${tabId}-${tab.value}-panel`} aria-selected={activeView === tab.value} tabIndex={activeView === tab.value ? 0 : -1} onKeyDown={changeTab} onClick={() => showTab(tab.value)} className={cn('flex shrink-0 items-center gap-1.5 border-b-2 px-0 pb-2 text-[13px] sm:px-1 sm:text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', activeView === tab.value ? 'border-primary text-accent-ink' : 'border-transparent text-ink-subtle hover:text-foreground')}>
+          <tab.icon className="hidden h-4 w-4 sm:block" aria-hidden="true" />{tab.label}{' '}{tab.value === 'enrollments' && <span className="hidden sm:inline"><Badge>{context.source_blocks.length}</Badge></span>}{tab.value === 'drafts' && draftCount !== undefined && <span className="hidden sm:inline"><Badge>{draftCount}</Badge></span>}
         </button>)}
       </div>
       {savedDraft && !draftToOpen && <div role="status" className="flex flex-wrap items-center gap-2 text-sm"><span>Draft saved. Revision {savedDraft.revision}.</span><Button size="sm" variant="quiet" onClick={() => { setDraftToOpen(savedDraft.id); setView('drafts'); }}>Open draft</Button></div>}
       <section role="tabpanel" id={`${tabId}-journey-panel`} aria-labelledby={`${tabId}-journey-tab`} hidden={activeView !== 'journey'} className="space-y-3">
-        {context.suggested_request ? <BillingPreview key={previewGeneration} sourceLoading={isValidating || !!error} sourceError={sourceError} onRetrySource={() => { void mutate(); }} sourceKey={restoredReview?.renewal ? `${context.source_fingerprint}:${basis}:${selected.join(',')}` : context.source_fingerprint} focused={!!restoredReview?.renewal} focusedPeriodNumber={restoredReview?.period.number ?? 1} renewalSource={restoredReview?.renewal ? renewalSourceFor(context, restoredReview) : undefined} initialRequest={restoredScenario ?? context.suggested_request} contextIssues={context.issues} editorContent={sourceControls} couponSnapshot={context.coupon_snapshot}
+        {workflowAvailable && blocked && <BillingPaymentSettings {...settings} presentation="authorisation-inline" authorisationBlocked />}
+        {activeView === 'journey' && <JourneyOverview context={context} selected={selected} refreshKey={savedRefresh} enabled={workflowAvailable}
+          blocked={blocked} inspect={inspectEnrollments} open={id => { setPaymentId(id); setView('payments'); }} />}
+        {context.suggested_request ? <BillingPreview timeline key={previewGeneration} sourceLoading={isValidating || !!error} sourceError={sourceError} onRetrySource={() => { void mutate(); }} sourceKey={restoredReview?.renewal ? `${context.source_fingerprint}:${basis}:${selected.join(',')}` : context.source_fingerprint} focused={!!restoredReview?.renewal} focusedPeriodNumber={restoredReview?.period.number ?? 1} renewalSource={restoredReview?.renewal ? renewalSourceFor(context, restoredReview) : undefined} initialRequest={restoredScenario ?? context.suggested_request} contextIssues={context.issues} editorContent={sourceControls} couponSnapshot={context.coupon_snapshot}
           draftContext={{ studentId, basis, selectedEnrollmentIds: selected, sourceFingerprint: context.source_fingerprint }} revisionTarget={revisionTarget} onCancelRevision={cancelRevision}
           onDraftSaved={draft => { setRestoredReview(null); setRestoredScenario(null); setSavedRefresh(value => value + 1); setSavedDraft({ id: draft.id, revision: draft.revision }); setDraftToOpen(draft.id); setRevisionTarget(undefined); setView('drafts'); }} embedded />
           : <><div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-line p-4"><div className="space-y-3"><p className="text-sm">Check the timetable and records to prepare the next payment.</p><BillingChecks issues={context.issues} /></div><Button ref={sourceEditorTrigger} size="sm" icon={Settings2} onClick={() => setSourceEditorOpen(true)}>Edit preview</Button></div>
@@ -220,11 +233,12 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
           onDiscarded={id => { if (revisionTarget?.id === id) cancelRevision(); if (savedDraft?.id === id) setSavedDraft(null); void refreshDrafts(items => items?.filter(draft => draft.id !== id), false); }} onRevise={reviseDraft} workflowAvailable={workflowAvailable} workflowWritesAvailable={workflowWritesAvailable} onConfirmed={payment => { setRestoredReview(null); setRestoredScenario(null); setRevisionTarget(undefined); setPaymentId(payment.id); setSavedDraft(null); setSavedRefresh(value => value + 1); setView('payments'); invalidateCaches('enrollments', { studentId }); void mutate(); }} />}
       </section>}
       {workflowAvailable && <section role="tabpanel" id={`${tabId}-payments-panel`} aria-labelledby={`${tabId}-payments-tab`} hidden={activeView !== 'payments'} className="space-y-3">
-        {activeView === 'payments' && <BillingPayments canWrite={workflowWritesAvailable} key={paymentId ?? 'payments'} studentId={studentId} initialPaymentId={paymentId} refreshKey={savedRefresh} onChanged={() => { invalidateCaches('enrollments', { studentId }); void mutate(); }} />}
+        {activeView === 'payments' && <BillingPayments canWrite={workflowWritesAvailable} key={paymentId ?? 'payments'} studentId={studentId} initialPaymentId={paymentId} refreshKey={savedRefresh} onChanged={() => { setSavedRefresh(value => value + 1); invalidateCaches('enrollments', { studentId }); void mutate(); }} />}
       </section>}
       <section role="tabpanel" id={`${tabId}-enrollments-panel`} aria-labelledby={`${tabId}-enrollments-tab`} hidden={activeView !== 'enrollments'} className="space-y-3">
+        {activeView === 'enrollments' && <GapReview context={context} />}
         {context.source_blocks.length ? context.source_blocks.map(block => <SourceBlock key={block.enrollment_id} block={block} />) : <p className="text-sm">No regular enrollments were found for this teaching year.</p>}
-        <p className="text-xs text-ink-subtle">Records checked {formatShortDate(context.as_of)} · {plural(context.upcoming_original_count, 'upcoming original session')}</p>
+        <p className="text-xs text-ink-subtle">Records checked {formatShortDate(context.as_of)} / {plural(context.upcoming_original_count, 'upcoming original session')}</p>
       </section>
     </>}
   </div></PageSurface>;

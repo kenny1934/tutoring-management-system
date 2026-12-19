@@ -2,8 +2,9 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
+import { useJourneySource } from './journey-navigation';
 import useSWR, { useSWRConfig } from 'swr';
-import { Calculator, CalendarRange, RefreshCw, Settings2, ShieldCheck, X } from 'lucide-react';
+import { Calculator, ChevronRight, Route, CalendarRange, RefreshCw, Settings2, ShieldCheck, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLocation } from '@/contexts/LocationContext';
@@ -59,12 +60,13 @@ export function BillingRoster() {
   const { user, isLoading: authLoading, isGuest, effectiveRole, isImpersonating, impersonatedTutor } = auth;
   const { selectedLocation } = useLocation();
   const { mutate: refreshCache } = useSWRConfig();
-  const [search, setSearch] = useState('');
+  const journey = useJourneySource('plans', JSON.stringify([billingDraftAuthScope(auth), selectedLocation]));
+  const [search, setSearch] = useState(journey.saved?.search ?? '');
   const debouncedSearch = useDebouncedValue(search, 250).trim();
   const searchPending = search.trim() !== debouncedSearch;
-  const [basis, setBasis] = useState<BillingContextBasis>('include_pending');
-  const [filter, setFilter] = useState<BillingPreferenceFilter>('all');
-  const [page, setPage] = useState({ scope: '', offset: 0 });
+  const [basis, setBasis] = useState<BillingContextBasis>(journey.saved?.basis ?? 'include_pending');
+  const [filter, setFilter] = useState<BillingPreferenceFilter>(journey.saved?.filter ?? 'all');
+  const [page, setPage] = useState(journey.saved?.page ?? { scope: '', offset: 0 });
   const limit = 25;
   const tutorId = effectiveRole === 'Tutor' ? (isImpersonating && impersonatedTutor?.id ? impersonatedTutor.id : user?.id) : undefined;
   const location = selectedLocation === 'All Locations' ? undefined : selectedLocation;
@@ -152,7 +154,7 @@ export function BillingRoster() {
 
   if (authLoading) return <p className="p-6">Loading staff access…</p>;
   if (!enabled) return <p className="p-6">Staff access is required to review payment plans.</p>;
-  return <PageSurface><div className={cn('w-full min-w-0 space-y-4 p-4 sm:p-6 xl:p-8', selected.length > 0 && 'pb-28 sm:pb-28 xl:pb-28')}>
+  return <PageSurface><div onClickCapture={journey.capture({ search, basis, filter, page })} className={cn('w-full min-w-0 space-y-4 p-4 sm:p-6 xl:p-8', selected.length > 0 && 'pb-28 sm:pb-28 xl:pb-28')}>
     <PageHeader title="Payment plans" icon={CalendarRange} actions={<div className="flex flex-wrap items-center gap-2">
       <Link href="/admin/renewals" className={buttonClasses({ size: 'sm', variant: 'secondary' })}>Renewals</Link>
       <Link href="/billing/preview" className={buttonClasses({ size: 'sm', variant: 'primary' })}><Calculator className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />Preview enrollment fees</Link>
@@ -169,18 +171,18 @@ export function BillingRoster() {
     {(isLoading || searchPending) && <p role="status" className="py-6 text-sm text-ink-subtle">Loading students…</p>}
     {error && !searchPending && <div role="alert" className="rounded border border-red-300 p-4 text-sm"><p>{error instanceof Error ? error.message : 'Could not load payment plans.'}</p><Button className="mt-2" size="sm" onClick={() => mutate()}>Retry</Button></div>}
     {current && <section id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${filter}`} className="space-y-4">
-      {current.rows.length === 0 ? <p className="rounded border border-line p-5 text-sm">No students match these filters.</p> : <div ref={list} className="space-y-3" aria-label="Student payment plans">{current.rows.map(row => {
+      {current.rows.length === 0 ? <p className="rounded border border-line p-5 text-sm">No students match these filters.</p> : <div ref={list} className="space-y-3 [&_article_button]:relative [&_article_button]:z-10 [&_article_summary]:relative [&_article_summary]:z-10" aria-label="Student payment plans"><h2 className="flex items-center gap-2 text-sm font-semibold"><Route size={16} />Payment journey</h2>{current.rows.map(row => {
         const method = row.recorded_payment_method ?? null;
         const href = `/billing/students/${row.student.id}?basis=${basis}`;
-        return <article key={row.student.id} className={cn('group rounded-lg border border-line bg-paper p-3 sm:p-4', selectedIds.has(row.student.id) && 'ring-2 ring-primary ring-offset-2')} aria-label={`${row.student.student_name} payment comparison`}>
+        return <article key={row.student.id} className={cn('group relative rounded-lg border border-line bg-paper p-3 pr-9 hover:border-line-strong sm:p-4 sm:pr-10', selectedIds.has(row.student.id) && 'ring-2 ring-primary ring-offset-2')} aria-label={`${row.student.student_name} payment comparison`}>
           <div className="flex items-start gap-3">
-            {canSelect && <label className={cn('flex shrink-0 cursor-pointer items-center justify-center -m-2 p-2 pt-2.5 transition-opacity [@media(pointer:coarse)]:-m-3 [@media(pointer:coarse)]:p-3', !selected.length && '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100')}><input type="checkbox" className="h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-primary" aria-label={`Select ${row.student.student_name}`} checked={selectedIds.has(row.student.id)} onChange={() => toggle(row)} /></label>}
+            {canSelect && <label className={cn('relative z-10 flex shrink-0 cursor-pointer items-center justify-center -m-2 p-2 pt-2.5 transition-opacity [@media(pointer:coarse)]:-m-3 [@media(pointer:coarse)]:p-3', !selected.length && '[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-within:opacity-100')}><input type="checkbox" className="h-4 w-4 rounded border-gray-300 text-accent-ink focus:ring-primary" aria-label={`Select ${row.student.student_name}`} checked={selectedIds.has(row.student.id)} onChange={() => toggle(row)} /></label>}
             <div className="grid min-w-0 flex-1 items-start gap-3 md:grid-cols-[minmax(0,1fr)_minmax(160px,0.8fr)] lg:grid-cols-[minmax(180px,1fr)_minmax(160px,0.8fr)_minmax(0,1.8fr)]">
-              <div className="min-w-0 space-y-2"><Link href={href} className="inline-flex max-w-full items-start gap-1.5 rounded hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" title="Open journey" aria-label={`${row.student.student_name}: open payment journey`}><StudentInfoBadges student={{ ...row.student, lang_stream: row.student.lang_stream ?? undefined, school: row.student.school ?? undefined, grade: row.student.grade ?? undefined, school_student_id: row.student.school_student_id ?? undefined, home_location: row.student.home_location ?? undefined }} showLocationPrefix /></Link>
+              <div className="min-w-0 space-y-2"><Link href={href} className="after:absolute after:inset-0 after:rounded-lg inline-flex max-w-full items-start gap-1.5 rounded hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" title="Open journey" aria-label={`${row.student.student_name}: open payment journey`}><StudentInfoBadges student={{ ...row.student, lang_stream: row.student.lang_stream ?? undefined, school: row.student.school ?? undefined, grade: row.student.grade ?? undefined, school_student_id: row.student.school_student_id ?? undefined, home_location: row.student.home_location ?? undefined }} showLocationPrefix /><ChevronRight aria-hidden className="absolute right-3 top-1/2 size-4 -translate-y-1/2 text-accent-ink" /></Link>
                 <p className="text-xs text-ink-subtle">Last paid session: {row.last_paid_original_date ? formatShortDate(row.last_paid_original_date) : 'date to confirm'}</p>
                 <div className="flex flex-wrap gap-1.5">{row.pending_bill_count > 0 && <Badge tone="warning">{row.pending_bill_count} unpaid</Badge>}{row.sent_pending_bill_count > 0 && <Badge tone="info">{plural(row.sent_pending_bill_count, 'message')} sent</Badge>}{row.pending_makeup_count > 0 && <Badge>{plural(row.pending_makeup_count, 'makeup')}</Badge>}{row.selected_slot_count > 1 && <Badge>{row.selected_slot_count} sessions/week</Badge>}</div>
                 <BillingChecks issues={row.source_issues ?? row.issues} compact maxVisible={2} /></div>
-              <div className="min-w-0 space-y-1"><BillingPlanControl key={`${selectionScope}:${row.student.id}:${canSelect}:${Number.isSafeInteger(row.preference_version)}`} row={row} showAuthorisation={false} canWrite={canSelect && Number.isSafeInteger(row.preference_version)} tutorId={tutorId} onSaved={acceptPreference} onReload={() => mutate()} />{method === 'autopay' && <BillingPaymentSettings studentId={row.student.id} studentName={row.student.student_name} presentation="authorisation" recordedMethod={method} mandateReady={row.mandate_ready} storageAvailable={!!current.preferences_available} canWrite={canSelect && Number.isSafeInteger(row.preference_version)} onSaved={acceptPreference} />}</div>
+              <div className="relative z-10 min-w-0 space-y-1"><BillingPlanControl key={`${selectionScope}:${row.student.id}:${canSelect}:${Number.isSafeInteger(row.preference_version)}`} row={row} showAuthorisation={false} canWrite={canSelect && Number.isSafeInteger(row.preference_version)} tutorId={tutorId} onSaved={acceptPreference} onReload={() => mutate()} />{method === 'autopay' && <BillingPaymentSettings studentId={row.student.id} studentName={row.student.student_name} presentation="authorisation" recordedMethod={method} mandateReady={row.mandate_ready} storageAvailable={!!current.preferences_available} canWrite={canSelect && Number.isSafeInteger(row.preference_version)} onSaved={acceptPreference} />}</div>
               <div className={cn('grid min-w-0 gap-2 md:col-span-2 lg:col-span-1', !method && 'sm:grid-cols-2')}>
                 {(!method || method === 'manual') && <Scenario period={row.next_manual} method="manual" issues={row.method_issues?.manual} saved={!!method} />}
                 {(!method || method === 'autopay') && <Scenario period={row.next_autopay} method="autopay" issues={row.method_issues?.autopay} saved={!!method} />}

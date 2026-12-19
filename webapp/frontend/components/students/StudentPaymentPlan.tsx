@@ -10,7 +10,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { billingAPI } from '@/lib/billing-api';
 import { cn } from '@/lib/utils';
 
-export function StudentPaymentPlan({ studentId, isMobile }: { studentId: number; isMobile: boolean }) {
+export function StudentPaymentPlan({ studentId, isMobile, hideJourney }: { hideJourney?: boolean; studentId: number; isMobile: boolean }) {
   const auth = useAuth();
   const enabled = !!auth.user && !auth.isGuest;
   const options = useSWR(enabled ? 'billing-preview-options' : null, billingAPI.options);
@@ -25,7 +25,7 @@ export function StudentPaymentPlan({ studentId, isMobile }: { studentId: number;
   return <section aria-label="Student payment plan" className={cn('rounded-lg border border-line bg-raised p-4 md:col-span-2', !isMobile && 'paper-texture')}>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-gray-600 dark:text-gray-400"><CreditCard className="h-4 w-4" aria-hidden="true" />Payment plan</h3>
-      <Link href={`/billing/students/${studentId}`} className={buttonClasses({ size: 'sm', variant: 'secondary' })}>Payment journey</Link>
+      {!hideJourney && <Link href={`/billing/students/${studentId}`} className={buttonClasses({ size: 'sm', variant: 'secondary' })}>Payment journey</Link>}
     </div>
     {error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-ink-subtle"><span>Could not load payment plan.</span><Button size="sm" variant="quiet" onClick={() => { if (options.error) void options.mutate(); else void preferences.mutate(); }}>Retry</Button></div>
       : loading ? <p role="status" className="text-sm text-ink-subtle">Loading payment plan…</p>

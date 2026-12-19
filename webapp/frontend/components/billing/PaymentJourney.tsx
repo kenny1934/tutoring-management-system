@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ArrowDownToLine, CalendarDays, HandCoins, Landmark, Route } from 'lucide-react';
+import styles from './JourneyTimeline.module.css';
+import { Mail, AlertCircle, ChevronRight, Clock3, ArrowDownToLine, CalendarDays, HandCoins, Landmark, Route } from 'lucide-react';
 import { Segmented, SegmentedSkeleton, Select, type SegmentedOption } from '@/components/controls';
 import { Modal } from '@/components/ui/modal';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
@@ -15,6 +16,7 @@ import { followingMonth, journeyCycles, journeyEvents, journeySelectionKey, paym
 import type { BillingMethod, BillingPeriod, BillingSlot } from '@/types/billing';
 
 interface PaymentJourneyProps {
+  timeline?: boolean;
   journeys: BillingJourneys;
   slots: BillingSlot[];
   unitFee: number;
@@ -91,9 +93,9 @@ function SheetFocus({ children, trigger }: { children: ReactNode; trigger: React
   return <div ref={content} className="min-w-0">{children}</div>;
 }
 
-export function PaymentJourney({ journeys, slots, unitFee, initialMethod, actions, renderPaymentActions }: PaymentJourneyProps) {
+export function PaymentJourney({ timeline = false, journeys, slots, unitFee, initialMethod, actions, renderPaymentActions }: PaymentJourneyProps) {
   const available = (['manual', 'autopay'] as const).filter(method => journeys[method]);
-  const [view, setView] = useState<BillingMethod | 'compare'>(() => available.length === 2 ? 'compare' : initialMethod ?? available[0] ?? 'manual');
+  const [requestedView, setView] = useState<BillingMethod | 'compare'>(() => !timeline && available.length === 2 ? 'compare' : initialMethod ?? available[0] ?? 'manual');
   const [expanded, setExpanded] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -101,10 +103,12 @@ export function PaymentJourney({ journeys, slots, unitFee, initialMethod, action
   const [detailBusy, setDetailBusy] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const rangeId = useId();
-  const asSheet = useAsSheet();
+  const smallScreen = useAsSheet();
+  const asSheet = timeline || smallScreen;
+  const view = available.length === 1 ? available[0] : requestedView;
   const methods = view === 'compare' ? available : available.includes(view) ? [view] : available;
   const cycles = journeyCycles(journeys);
-  const shownCycles = expanded ? cycles : cycles.slice(0, 4);
+  const shownCycles = timeline || expanded ? cycles : cycles.slice(0, 4);
   const events = methods.flatMap(method => shownCycles.flatMap(cycle => journeyEvents(journeys, method, cycle)));
   const selected = events.find(event => journeySelectionKey(event) === selectedKey) ?? events.find(event => !event.skipMonth) ?? events[0];
   const end = Object.values(journeys).map(journey => journey.regular_end_date).sort().at(-1);
@@ -136,7 +140,7 @@ export function PaymentJourney({ journeys, slots, unitFee, initialMethod, action
       </> : <>
         <div className="flex flex-wrap items-center justify-between gap-1.5"><PaymentMethodBadge method={period.collection.method} size="sm" /><span className="text-xs text-ink-subtle">Payment {period.number}</span></div>
         <span className="mt-2 block text-xl font-semibold tabular-nums">{period.total_fee === null ? 'Total to confirm' : money(period.total_fee)}</span>
-        <span className="block text-xs text-ink-subtle">{period.lesson_count} sessions{period.total_fee === null ? ` · ${money(period.tuition_after_deductions)} tuition` : ''}</span>
+        <span className="block text-xs text-ink-subtle">{period.lesson_count} sessions{period.total_fee === null ? `, ${money(period.tuition_after_deductions)} tuition` : ''}</span>
         <div className="my-2 flex flex-wrap gap-1">{period.counts_by_month.map(count => <span key={count.month} className="rounded bg-tint px-1.5 py-0.5 text-xs">{month(count.month, true)} <span className="text-ink-subtle">· {count.lessons}</span></span>)}</div>
         <span className="block text-xs font-medium">{timing(period)}</span>
         {paymentGap(period) && <span className="mt-1 block text-xs text-ink-subtle">{paymentGap(period)}</span>}
@@ -155,19 +159,190 @@ export function PaymentJourney({ journeys, slots, unitFee, initialMethod, action
     const isFinalPeriod = !!journey && period.coverage_through >= journey.regular_end_date;
     return <JourneyDetailContext.Provider value={{ inDialog: asSheet, active: !asSheet || sheetOpen, setReviewing, setBusy: setDetailBusy, closeDetails: closeSheet }}><div className="space-y-4"><div hidden={asSheet && reviewing}><div className="grid min-w-0 gap-5 md:grid-cols-[minmax(0,1fr)_240px]">
       <div className="min-w-0 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-xs text-ink-subtle">{name(method)} preview · Payment {period.number}</p><h3 className="mt-1 font-semibold">{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.last_lesson_date)}</h3></div><PaymentMethodBadge method={period.collection.method} /></div>
+        <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-xs text-ink-subtle">{name(method)} preview / Payment {period.number}</p><h3 className="mt-1 font-semibold">{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.last_lesson_date)}</h3></div><PaymentMethodBadge method={period.collection.method} /></div>
         {skipMonth && <p className="rounded bg-tint p-2 text-sm">{month(followingMonth(skipMonth))} sessions are included in this proposed payment.</p>}
-        <div className="flex flex-wrap gap-2">{slots.map((slot, i) => <span key={i} className="inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-xs"><CalendarDays aria-hidden="true" className="h-3 w-3" />{slot.weekday} {slot.time_slot}{slot.location ? ` · ${slot.location}` : ''}</span>)}</div>
-        <dl className="grid grid-cols-2 gap-3 text-xs"><div><dt className="text-ink-subtle">Fee message</dt><dd className="mt-1">{period.collection.notice_from ? `${formatShortDate(period.collection.notice_from)} to ${formatShortDate(period.collection.notice_to)}` : 'Manual arrangement'}</dd></div><div><dt className="text-ink-subtle">{period.collection.method === 'manual' ? 'Payment deadline' : 'Bank debit window'}</dt><dd className="mt-1">{timing(period)}</dd></div><div><dt className="text-ink-subtle">Tuition through</dt><dd className="mt-1">{formatShortDate(period.coverage_through)}</dd></div><div><dt className="text-ink-subtle">Sessions</dt><dd className="mt-1">{period.counts_by_month.map(count => `${month(count.month, true)}: ${count.lessons}`).join(' · ')}</dd></div></dl>
+        <div className="flex flex-wrap gap-2">{slots.map((slot, i) => <span key={i} className="inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-xs"><CalendarDays aria-hidden="true" className="h-3 w-3" />{slot.weekday} {slot.time_slot}{slot.location ? `, ${slot.location}` : ''}</span>)}</div>
+        <dl className="grid grid-cols-2 gap-3 text-xs"><div><dt className="text-ink-subtle">Fee message</dt><dd className="mt-1">{period.collection.notice_from ? `${formatShortDate(period.collection.notice_from)} to ${formatShortDate(period.collection.notice_to)}` : 'Manual arrangement'}</dd></div><div><dt className="text-ink-subtle">{period.collection.method === 'manual' ? 'Payment deadline' : 'Bank debit window'}</dt><dd className="mt-1">{timing(period)}</dd></div><div><dt className="text-ink-subtle">Tuition through</dt><dd className="mt-1">{formatShortDate(period.coverage_through)}</dd></div><div><dt className="text-ink-subtle">Sessions</dt><dd className="mt-1">{period.counts_by_month.map(count => `${month(count.month, true)}: ${count.lessons}`).join(', ')}</dd></div></dl>
         <BillingChecks issues={issues} />
-        <details className="rounded border border-line p-3"><summary className="cursor-pointer text-sm font-medium">Show {period.lesson_count} session dates</summary><ul className="mt-3 grid gap-1.5 text-xs sm:grid-cols-2">{period.lessons.map(lesson => <li key={`${lesson.date}:${lesson.slot}`}><span className="font-medium">{formatShortDate(lesson.date)} ({lesson.weekday})</span><span className="block text-ink-subtle">{lesson.time_slot}{lesson.location ? ` · ${lesson.location}` : ''}{lesson.holiday_exception ? ' · Holiday lesson' : ''}</span></li>)}</ul>
-          {holidays.length > 0 && <p className="mt-3 border-t border-line pt-3 text-xs text-ink-subtle">Holidays excluded: {holidays.map(formatShortDate).join(' · ')}</p>}
+        <details className="rounded border border-line p-3"><summary className="cursor-pointer text-sm font-medium">Show {period.lesson_count} session dates</summary><ul className="mt-3 grid gap-1.5 text-xs sm:grid-cols-2">{period.lessons.map(lesson => <li key={`${lesson.date}:${lesson.slot}`}><span className="font-medium">{formatShortDate(lesson.date)} ({lesson.weekday})</span><span className="block text-ink-subtle">{lesson.time_slot}{lesson.location ? `, ${lesson.location}` : ''}{lesson.holiday_exception ? ', Holiday lesson' : ''}</span></li>)}</ul>
+          {holidays.length > 0 && <p className="mt-3 border-t border-line pt-3 text-xs text-ink-subtle">Holidays excluded: {holidays.map(formatShortDate).join(', ')}</p>}
           {isFinalPeriod && <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-line pt-3 text-xs"><div><dt className="text-ink-subtle">Teaching year ends</dt><dd className="mt-1">{formatShortDate(journey.regular_end_date)}</dd></div><div><dt className="text-ink-subtle">Makeup deadline</dt><dd className="mt-1">{formatShortDate(journey.makeup_end_date)}</dd></div></dl>}
         </details>
         <details className="rounded border border-line p-3"><summary className="cursor-pointer text-sm font-medium">Why these sessions?</summary><p className="mt-2 text-sm text-ink-subtle">{period.explanation}</p>{period.adjustment_reason && <p className="mt-2 text-sm">Adjustment: {period.adjustment_reason}</p>}</details>
       </div>
       <div className="rounded-lg bg-wash p-4"><h4 className="mb-3 text-sm font-semibold">Fee breakdown</h4><dl className="space-y-2 text-sm"><div className="flex justify-between gap-3"><dt>{period.lesson_count} sessions × {money(unitFee)}</dt><dd>{money(period.gross_tuition)}</dd></div>{period.deductions.map((deduction, i) => <div key={i} className="flex justify-between gap-3"><dt>{deduction.kind === 'trial' ? 'Trial deduction' : deduction.kind === 'staff' ? 'Staff coupon' : 'Coupon'}</dt><dd>−{money(deduction.amount)}</dd></div>)}<div className="flex justify-between gap-3"><dt>Materials</dt><dd>{period.materials_fee === null ? 'To confirm' : money(period.materials_fee)}</dd></div><div className="flex justify-between gap-3 border-t border-line pt-2 font-semibold"><dt>Total</dt><dd>{period.total_fee === null ? 'To confirm' : money(period.total_fee)}</dd></div></dl></div>
     </div></div>{renderPaymentActions && <div key={journeySelectionKey(event)}>{renderPaymentActions(event)}</div>}</div></JourneyDetailContext.Provider>;
+  }
+
+  if (timeline && available.length) {
+    const short = (s: string, year = false) =>
+      new Date(s + 'T12:00:00').toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: year ? 'numeric' : undefined,
+      });
+    const range = (a: string | null, b: string | null) =>
+      a && b
+        ? a === b
+          ? short(a)
+          : short(a, a.slice(0, 4) !== b.slice(0, 4)) +
+            ' – ' +
+            (a.slice(0, 7) === b.slice(0, 7) ? Number(b.slice(-2)) : short(b, a.slice(0, 4) !== b.slice(0, 4)))
+        : 'To confirm';
+    const row = (event: JourneyEvent) => {
+      const { period: p, method: m, skipMonth } = event,
+        c = p.collection;
+      const issues = journeys[m]!.issues.filter((x) => x.period === p.number && billingCheck(x.code).severity !== 'info');
+      const dates = range(p.first_lesson_date, p.last_lesson_date);
+      const fee = p.total_fee === null ? 'Fee to confirm' : 'MOP ' + p.total_fee.toLocaleString('en-US');
+      return (
+        <button
+          disabled={detailBusy}
+          type="button"
+          className={cn(styles.row, skipMonth && styles.included)}
+          key={journeySelectionKey(event)}
+          onClick={(e) => select(event, e.currentTarget)}
+        >
+          {skipMonth ? (
+            <>
+              <span className={styles.cover}>
+                {view === 'compare' && <PaymentMethodBadge method={m} size="sm" />}
+                <ArrowDownToLine size={16} />
+                <span>No additional fee</span>
+              </span>
+              <span className={styles.reason}>
+                {month(followingMonth(skipMonth), true)} sessions included in payment {p.number}
+                {p.total_fee !== null ? ' (' + fee + ')' : ''}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className={styles.main}>
+                <strong className={styles.amount}>
+                  {p.total_fee === null ? (
+                    fee
+                  ) : (
+                    <>
+                      <small>MOP</small> {p.total_fee.toLocaleString('en-US')}
+                    </>
+                  )}
+                </strong>
+                <PaymentMethodBadge method={c.method} size="sm" />
+                {m !== c.method && <span className="text-xs text-ink-subtle">{name(m)} plan</span>}
+              </span>
+              <span className={styles.lessons}>
+                <CalendarDays size={15} />
+                <span>{dates}</span>
+                <span className={styles.count}>
+                  {p.lesson_count} {p.lesson_count === 1 ? 'session' : 'sessions'}
+                </span>
+              </span>
+              <span className={styles.pay}>
+                {c.method === 'manual' ? <Clock3 size={15} /> : <Landmark size={15} />}
+                <span>
+                  {c.method === 'manual'
+                    ? c.due_before_lesson
+                      ? 'Pay before ' +
+                        short(c.due_before_lesson, c.notice_from?.slice(0, 4) !== c.due_before_lesson.slice(0, 4))
+                      : 'Deadline to confirm'
+                    : c.debit_from && c.debit_to
+                      ? 'Debit ' + range(c.debit_from, c.debit_to)
+                      : 'Debit window to confirm'}
+                </span>
+              </span>
+              <span className={styles.months}>
+                {p.counts_by_month.map((x) => (
+                  <span key={x.month}>
+                    {month(x.month, true)} <strong>× {x.lessons}</strong>
+                  </span>
+                ))}
+              </span>
+              <span className={styles.notice}>
+                <Mail size={14} />
+                Fee message {c.notice_from ? range(c.notice_from, c.notice_to) : 'by arrangement'}
+              </span>
+              {issues.length > 0 && (
+                <span className={styles.alert}>
+                  <AlertCircle size={14} />
+                  Check payment
+                </span>
+              )}
+            </>
+          )}
+          <ChevronRight aria-hidden size={16} className={styles.chev} />
+        </button>
+      );
+    };
+    return (
+      <section className={styles.future} aria-label="Future payments">
+        <div className={styles.head}>
+          <h2 className="flex items-center gap-2 font-semibold">
+            <Route size={17} />
+            Future payments <span className="text-xs font-medium text-ink-subtle">Preview</span>
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented
+              label="Payment journey view"
+              appearance="expressive"
+              value={view}
+              onChange={(next) => {
+                setView(next);
+                closeSheet();
+              }}
+              options={[...available, ...(available.length === 2 ? ['compare' as const] : [])].map(
+                (key) => JOURNEY_VIEW_OPTIONS[key],
+              )}
+            />
+            {actions}
+          </div>
+        </div>
+        {methods.map((m) => (
+          <BillingChecks key={m} issues={journeys[m]!.issues.filter((x) => x.period === null)} />
+        ))}
+        {methods.every((m) => !journeys[m]?.periods.length) && (
+          <p className="text-sm text-ink-subtle">No further payments in this preview.</p>
+        )}
+        <div className={cn(styles.table, view !== 'compare' && styles.plan)}>
+          {cycles.map((cycle) => {
+            const rows = methods.flatMap((m) => journeyEvents(journeys, m, cycle));
+            if (!rows.length) return null;
+            const extra = cycle === 'intro';
+            return (
+              <section key={cycle} className={cn(styles.group, rows.every((r) => r.skipMonth) && styles.skip)}>
+                <h3>
+                  <span className={styles.node} />
+                  <b>{extra ? 'First' : month(cycle, true)}</b>
+                  <span>{extra ? 'payment' : cycle.slice(0, 4)}</span>
+                </h3>
+                <div className={styles.cards}>
+                  {methods.map((m) => {
+                    const items = rows.filter((r) => r.method === m);
+                    return (
+                      <div key={m} className={cn(styles.column, !items.length && styles.empty)}>
+                        {view === 'compare' && <span className="sr-only">{name(m)} plan</span>}
+                        {items.map(row)}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+        <Modal
+          isOpen={sheetOpen && !!selected}
+          onClose={() => {
+            if (!detailBusy) closeSheet();
+          }}
+          persistent={detailBusy}
+          title="Payment details"
+          size="xl"
+          className="min-w-0"
+        >
+          {sheetOpen && selected && <SheetFocus trigger={trigger}>{detail(selected)}</SheetFocus>}
+        </Modal>
+      </section>
+    );
   }
 
   if (!available.length) return null;

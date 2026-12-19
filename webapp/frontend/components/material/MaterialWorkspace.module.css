@@ -107,3 +107,76 @@
 .materialDocumentsGrid { overflow-anchor: none; }
 .materialReaderSheet { position: fixed; inset: 0; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); background: var(--color-paper); }
 .materialReaderSheet [data-material-preview] { animation: none; transition: none; }
+.materialRecordHeader[data-journey] .materialRecordIdentity {
+  flex: 1 1 240px;
+}
+.materialRecordHeader[data-journey] .materialRecordActions {
+  margin-left: auto;
+}
+.materialRecordHeader[data-journey] .materialRecordActions span {
+  display: inline;
+}
+@media (max-width: 650px) {
+  .materialRecordHeader[data-journey] .materialRecordActions {
+    flex: 1 0 100%;
+  }
+  .materialRecordHeader[data-journey] .materialRecordIdentity {
+    flex: 1 1 0;
+  }
+  .materialRecordHeader[data-journey] {
+    gap: 6px;
+  }
+}
+.materialRecordHeader[data-journey] .materialRecordActions {
+  gap: 8px;
+}
+.materialRecordHeader[data-journey] .materialRecordActions > :is(a, button) {
+  display: inline-flex;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  min-height: 36px;
+  white-space: nowrap;
+  padding: 0 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: var(--color-raised);
+  color: var(--color-accent-ink);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 20px;
+}
+.materialRecordHeader[data-journey] .materialRecordActions > :is(a, button):hover {
+  background: var(--color-wash);
+}
+.materialRecordHeader[data-journey] .materialRecordActions > :is(a, button) svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+@media (max-width: 650px) {
+  .materialRecordHeader[data-journey] .materialRecordActions {
+    display: grid;
+    grid-template-columns: 1.22fr 1fr;
+  }
+  .materialRecordHeader[data-journey] .materialRecordActions > :is(a, button) {
+    height: 40px;
+    padding: 0 6px;
+  }
+}
+@media (max-width: 350px) {
+  .materialRecordHeader[data-journey] .materialRecordActions > :is(a, button) svg:first-child {
+    display: none;
+  }
+  .materialRecordHeader[data-journey] .materialRecordActions {
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+  .materialRecordHeader[data-journey] .materialRecordActions > :is(a, button) {
+    gap: 4px;
+    padding: 0 7px;
+  }
+}
