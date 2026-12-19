@@ -15,6 +15,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { billingToday } from '@/lib/billing-clock';
 import { paymentBatchDateValid } from '@/lib/billing-payment-batch';
 import { BillingPaymentStatus, BillingPaymentMessageStatus, billingPaymentStatus } from './BillingPaymentStatus';
+import { JourneyPaymentList, receivedMethod } from './JourneyPaymentList';
 import { BillingChecks } from './BillingChecks';
 import { BillingEnrollmentSessions } from './BillingEnrollmentSessions';
 import { BillingSupplementaryPayments } from './BillingSupplementaryPayments';
@@ -52,19 +53,10 @@ export function BillingPayments({ action, onActionClose, presentation = 'default
   const content = <>{details.error ? <div role="alert" className="space-y-2 text-sm"><p>Could not load this payment.</p><Button onClick={() => details.mutate()}>Retry payment</Button></div> : !detail ? <p role="status" className="text-sm text-ink-subtle">Loading payment…</p> : <PaymentContent action={action} onActionClose={onActionClose} presentation={presentation} key={`${scope}:${detail.id}:${canWrite}:${action ?? 'summary'}`} detail={detail} receiptTask={receiptTask} mode={mode} receiptFooter={receiptFooter} onReceiptSaved={onReceiptSaved} onNextReceipt={onNextReceipt} nextReceiptDisabled={nextReceiptDisabled} receiptQueueComplete={receiptQueueComplete} sourceBlocked={sourceBlocked} canWrite={canWrite} onBusyChange={onBusyChange} onOpenEnrollment={onOpenEnrollment} onUpdate={async (next, changed) => { await details.mutate(next, false); if (changed) { void list.mutate().catch(() => {}); void refreshCache(key => Array.isArray(key) && ['billing-receipts', 'billing-receipts-count', 'billing-coupons'].includes(key[0])).catch(() => {}); onChanged(); } else { await list.mutate(); } }} />}</>;
 
   return <section className="space-y-3" aria-label="Student payments">
-    {!inline && <><h2 className="flex items-center gap-2 font-semibold"><CreditCard className="h-4 w-4 text-ink-subtle" aria-hidden="true" />Payments</h2>
-    {list.error && <div role="alert" className="flex flex-wrap gap-2 text-sm"><p>Could not load payments.</p><Button size="sm" onClick={() => list.mutate()}>Retry</Button></div>}
+    {!inline && <>{list.error && <div role="alert" className="flex flex-wrap gap-2 text-sm"><p>Could not load payments.</p><Button size="sm" onClick={() => list.mutate()}>Retry</Button></div>}
     {!list.data && !list.error && <p role="status" className="text-sm text-ink-subtle">Loading payments…</p>}
-    {list.data?.length === 0 && <p className="text-sm text-ink-subtle">Create an enrollment from a saved draft to start collecting payment.</p>}
-    <div className="grid gap-2 sm:grid-cols-2">{list.data?.filter(item => item.student_id === studentId).map(item => {
-      const period = item.review.period;
-      const overdue = billingPaymentStatus(item) === 'Overdue';
-      return <button key={item.id} type="button" onClick={event => { trigger.current = event.currentTarget; setSelection({ scope, id: item.id }); }} className="space-y-2 rounded-md border border-line bg-paper p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm font-medium">{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.last_lesson_date)}</span><PaymentMethodBadge method={period.collection.method} /></div>
-        <p className="text-sm">{plural(period.lesson_count, 'session')} <strong className="ml-2">${period.total_fee?.toLocaleString('en-US')}</strong></p>
-        <div className="flex flex-wrap gap-1.5"><Badge tone={item.status === 'Cancelled' ? 'neutral' : item.status === 'Paid' ? 'success' : overdue ? 'danger' : 'warning'}>{billingPaymentStatus(item)}</Badge>{item.sent_at && <Badge tone="info">Message sent</Badge>}{item.review_issues.length > 0 && <Badge tone="warning">Check enrollment</Badge>}</div>
-      </button>;
-    })}</div>
+    {!list.error && list.data && <JourneyPaymentList items={list.data} studentId={studentId} onChanged={onChanged}
+      onOpen={(id, button) => { trigger.current = button; setSelection({ scope, id }); }} />}
     </>}
     {inline ? content : <Modal key={scope} isOpen={!!selected} onClose={() => setSelection(null)} title="Payment" size="xl" className="min-w-0"><BillingDraftFocus trigger={trigger}>{content}</BillingDraftFocus></Modal>}
   </section>;
@@ -461,10 +453,6 @@ function AutopaySchedule({ detail, slotIndex, count }: { detail: BillingPaymentD
     {schedule && <span>{schedule}</span>}
     {detail.lines.length > 1 && <span className="text-ink-subtle">{count} billed</span>}
   </div>;
-}
-
-function receivedMethod(detail: BillingPaymentDetail) {
-  return detail.received_method === 'bank_transfer' ? 'Bank transfer' : detail.received_method === 'autopay' ? 'Autopay' : detail.received_method === 'cash' ? 'Cash' : 'Not recorded';
 }
 
 function PaymentSummary({ detail, onOpenEnrollment, flat = false, autopay = false }: { flat?: boolean; autopay?: boolean; detail: BillingPaymentDetail; onOpenEnrollment?: (id: number) => void }) {

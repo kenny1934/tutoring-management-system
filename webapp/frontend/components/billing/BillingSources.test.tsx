@@ -156,11 +156,11 @@ describe('billing source review', () => {
     await waitFor(() => expect(mocks.savedDraftProps.mock.lastCall?.[0]).toEqual(expect.objectContaining({ initialDraftId: 'queue-draft-2' })));
   });
 
-  it('opens existing enrollments from an attention row without requiring workflow storage', async () => {
+  it('opens legacy enrollment links on Overview with a direct path to Sessions', async () => {
     mocks.params.mockReturnValue(new URLSearchParams('view=enrollments'));
     show(<StudentBillingJourney studentId={12} />);
-    expect(await screen.findByRole('tab', { name: /Enrollments/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('article', { name: 'Recorded enrollment 101' })).toBeVisible();
+    expect(await screen.findByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('tab', { name: /Enrollments/ })).not.toBeInTheDocument();
     expect(mocks.paymentProps).not.toHaveBeenCalled();
   });
 
@@ -285,7 +285,7 @@ describe('billing source review', () => {
     expect(screen.getByLabelText('Count existing enrollments')).toHaveValue('include_pending');
     expect(mocks.context).toHaveBeenLastCalledWith(12, expect.objectContaining({ basis: 'include_pending' }));
     expect(screen.getByRole('heading', { name: '1 unpaid enrollment' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Review enrollments' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'View sessions' })).toBeVisible();
   });
 
   it('passes the impersonated tutor scope to both source endpoints', async () => {
@@ -320,18 +320,14 @@ describe('billing source review', () => {
     await waitFor(() => expect(mocks.students).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, tutor_id: 42 })));
   });
 
-  it('keeps original and makeup dates distinct on the existing enrollments tab', async () => {
+  it('links unmatched tuition to the grouped student sessions without duplicating the roster', async () => {
     show(<StudentBillingJourney studentId={12} />);
     await screen.findByText('Synthetic Student');
     expect(screen.getByText('Recorded payment settings')).toBeInTheDocument();
     expect(mocks.settingsProps.mock.lastCall?.[0]).toEqual(expect.objectContaining({ storageAvailable: false, canWrite: false, recordedMethod: null, mandateReady: null }));
     expect(screen.queryByLabelText('Coupon records')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: /Enrollments/ }));
-    fireEvent.click(screen.getByText('Session dates and payment details'));
-    expect(screen.getByText('Makeup dates: Dec 8, 2026.')).toBeInTheDocument();
-    expect(screen.getByText(/Makeups do not extend paid tuition coverage/)).toBeInTheDocument();
-    expect(screen.getByText('Unpaid')).toBeInTheDocument();
-    expect(screen.getByText('Message sent')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View sessions' })).toHaveAttribute('href', '/students/12?tab=sessions&group=enrollment');
+    expect(screen.queryByText('Session dates and payment details')).not.toBeInTheDocument();
   });
 
   it('keeps the editor and discount choice while refreshing a changed timetable', async () => {
@@ -446,7 +442,8 @@ describe('billing source review', () => {
     expect(mocks.students).not.toHaveBeenCalledWith(expect.objectContaining({ search: 'Syn' }));
   });
 
-  it('uses page tabs and keeps edited preview state when reviewing existing enrollments', async () => {
+  it('uses page tabs and keeps edited preview state when reviewing payments', async () => {
+    mocks.options.mockResolvedValue({ workflow_available: true });
     const records = context();
     records.issues = [{ code: 'TIMETABLE_CHANGE_REVIEW', message: 'Check the synthetic timetable change.', period: null }];
     mocks.context.mockResolvedValue(records);
@@ -458,32 +455,33 @@ describe('billing source review', () => {
     expect(screen.queryByLabelText('Count existing enrollments')).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.change(preview, { target: { value: '2026-12-01' } });
-    fireEvent.click(screen.getByRole('tab', { name: /Enrollments/ }));
-    expect(screen.getByRole('article', { name: 'Recorded enrollment 101' })).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Payments' }));
+    expect(screen.getByText('Confirmed student payments')).toBeVisible();
     expect(preview).not.toBeVisible();
     expect(preview).toBeInTheDocument();
     expect(screen.getByText('Recorded payment settings')).toBeVisible();
     fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
     expect(preview).toBeVisible();
     expect(preview).toHaveValue('2026-12-01');
-    expect(screen.getByText('Enrollment #101')).not.toBeVisible();
+    expect(screen.queryByText('Confirmed student payments')).not.toBeInTheDocument();
   });
 
   it('supports keyboard tab navigation with the corresponding panel relationships', async () => {
+    mocks.options.mockResolvedValue({ workflow_available: true });
     show(<StudentBillingJourney studentId={12} />);
     await screen.findByLabelText('Scenario start');
     const journeyTab = screen.getByRole('tab', { name: 'Overview' });
-    const enrollmentsTab = screen.getByRole('tab', { name: /Enrollments/ });
+    const paymentsTab = screen.getByRole('tab', { name: 'Payments' });
     journeyTab.focus();
     fireEvent.keyDown(journeyTab, { key: 'ArrowRight' });
-    expect(enrollmentsTab).toHaveFocus();
-    expect(enrollmentsTab).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', enrollmentsTab.getAttribute('aria-controls'));
-    fireEvent.keyDown(enrollmentsTab, { key: 'Home' });
+    expect(paymentsTab).toHaveFocus();
+    expect(paymentsTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', paymentsTab.getAttribute('aria-controls'));
+    fireEvent.keyDown(paymentsTab, { key: 'Home' });
     expect(journeyTab).toHaveFocus();
     expect(journeyTab).toHaveAttribute('aria-selected', 'true');
     fireEvent.keyDown(journeyTab, { key: 'End' });
-    expect(enrollmentsTab).toHaveFocus();
+    expect(paymentsTab).toHaveFocus();
   });
 
   it('links only the student name to their profile and gives the helper a standard button', async () => {
@@ -587,7 +585,7 @@ it('opens the correct combined payment once and isolates the student list', asyn
   show(<StudentBillingJourney studentId={12} />);
   expect(await screen.findByText('MOP 4,400')).toBeVisible();
   expect(screen.getByText('Resend fee message')).toBeVisible();
-  expect(screen.queryByText('Review enrollments')).not.toBeInTheDocument();
+  expect(screen.queryByText('View sessions')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Open payment' }));
   expect(mocks.paymentProps.mock.lastCall?.[0]).toMatchObject({ initialPaymentId: 'combined' });
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));

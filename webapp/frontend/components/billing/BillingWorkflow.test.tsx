@@ -632,3 +632,33 @@ describe('correcting a manual payment', () => {
     expect(mocks.undoPayment).not.toHaveBeenCalled();
   });
 });
+
+describe('Payment journey list', () => {
+  it('separates unpaid fees from the actual receipt and keeps enrollment actions independent', async () => {
+    const paid = payment();
+    paid.review.period.collection.method = 'autopay';
+    mocks.payments.mockResolvedValue([
+      { ...paid, id: 'received', status: 'Paid', payment_date: '2026-12-10', received_method: 'bank_transfer', receipt_reference: 'KMS-42', note: '家長已轉帳' },
+      payment(),
+      { ...paid, student_id: 9, id: 'other', note: 'Another student' },
+      { ...paid, id: 'old', status: 'Cancelled' },
+    ]);
+    render(<BillingPayments studentId={4} onChanged={vi.fn()} />, { wrapper: Wrapper });
+    const list = within(await screen.findByRole('region', { name: 'Student payments' }));
+    const paidGroup = within(await list.findByRole('region', { name: 'Paid' }));
+    expect(list.getAllByRole('region').map(group => group.getAttribute('aria-label'))).toEqual(['Unpaid', 'Paid', 'Cancelled']);
+    for (const text of ['Bank transfer', 'Planned Autopay', 'KMS-42', '家長已轉帳']) expect(paidGroup.getByText(text)).toBeVisible();
+    expect(list.queryByText('Another student')).not.toBeInTheDocument();
+    expect(paidGroup.getByRole('button', { name: 'Enrollment #20' })).toHaveAttribute('aria-haspopup', 'dialog');
+    fireEvent.click(paidGroup.getByRole('button', { name: /Open payment for/ }));
+    await waitFor(() => expect(mocks.payment.mock.calls.at(-1)?.[0]).toBe('received'));
+  });
+
+  it('shows only the unpaid supplement as due on a partially paid record', async () => {
+    mocks.payments.mockResolvedValue([{ ...payment(), status: 'Paid', outstanding_supplement_amount: 400, received_method: 'cash' }]);
+    render(<BillingPayments studentId={4} onChanged={vi.fn()} />, { wrapper: Wrapper });
+    const group = within(await screen.findByRole('region', { name: 'Unpaid' }));
+    for (const text of ['Partially paid', 'MOP 400', 'Additional tuition', 'Cash']) expect(group.getByText(text)).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Paid' })).not.toBeInTheDocument();
+  });
+});

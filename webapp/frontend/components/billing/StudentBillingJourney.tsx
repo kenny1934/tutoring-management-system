@@ -1,16 +1,15 @@
 "use client";
 
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
-import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import useSWR from 'swr';
-import { ArrowLeft, CalendarRange, CreditCard, FileClock, History, RefreshCw, Route, Settings2 } from 'lucide-react';
+import { ArrowLeft, CalendarRange, CreditCard, FileClock, RefreshCw, Route, Settings2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { invalidateCaches, usePageTitle } from '@/lib/hooks';
 import { billingAPI } from '@/lib/billing-api';
 import { renewalSourceFor } from '@/lib/billing-renewal';
 import { formatShortDate, plural } from '@/lib/formatters';
-import type { BillingSourceBlock, BillingContextBasis, BillingDraftDetail, BillingPreviewRequest } from '@/types/billing';
+import type { BillingContextBasis, BillingDraftDetail, BillingPreviewRequest } from '@/types/billing';
 import { Badge, Button, Field, PageHeader, Select } from '@/components/controls';
 import { PageSurface } from '@/components/layout/PageSurface';
 import { StudentInfoBadges } from '@/components/ui/student-info-badges';
@@ -23,39 +22,11 @@ import { BillingPaymentSettings } from './BillingPaymentSettings';
 import { BillingPayments } from './BillingPayments';
 import { BillingEnrollmentIntake } from './BillingEnrollmentIntake';
 import { useJourneyReturn } from './journey-navigation';
-import { JourneyOverview, GapReview } from './JourneyOverview';
+import { JourneyOverview } from './JourneyOverview';
 import { cn } from '@/lib/utils';
 
 function dateOrUnknown(value: string | null) {
   return value ? formatShortDate(value) : 'To confirm';
-}
-
-function PaymentStatus({ value }: { value: string }) {
-  const unpaid = ['Pending Payment', 'Unpaid'].includes(value);
-  return <Badge tone={value === 'Overdue' ? 'danger' : unpaid ? 'warning' : value === 'Paid' ? 'success' : 'neutral'}>{unpaid ? 'Unpaid' : value}</Badge>;
-}
-
-function SourceBlock({ block }: { block: BillingSourceBlock }) {
-  return <article className="rounded-lg border border-line bg-paper p-3" aria-label={`Recorded enrollment ${block.enrollment_id}`}>
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <Link href={`/enrollments/${block.enrollment_id}`} className="text-sm font-medium text-accent-ink hover:underline">Enrollment #{block.enrollment_id}</Link>
-      <div className="flex flex-wrap gap-1.5"><PaymentStatus value={block.payment_status} />{block.fee_message_marked_sent && <Badge tone="info">Message sent</Badge>}</div>
-    </div>
-    <p className="mt-2 text-sm">{block.weekday || 'Day to confirm'} {block.time_slot || 'Time to confirm'} @ {block.location || 'Branch to confirm'}</p>
-    <p className="mt-1 text-xs text-ink-subtle">{block.tutor_name} / {dateOrUnknown(block.first_lesson_date)} → {dateOrUnknown(block.last_original_date)} / {block.lessons_recorded == null ? 'Session count to confirm' : plural(block.lessons_recorded, 'session')}</p>
-    <details className="mt-3 text-xs"><summary className="cursor-pointer font-medium">Session dates and payment details</summary>
-      <dl className="mt-3 grid gap-2 sm:grid-cols-2">
-        <div><dt className="text-ink-subtle">Payment date</dt><dd>{dateOrUnknown(block.payment_date)}</dd></div>
-        <div><dt className="text-ink-subtle">Fee message</dt><dd>{block.fee_message_marked_sent ? 'Marked sent in CSM' : 'Not marked sent'}</dd></div>
-      </dl>
-      <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-xs"><caption className="sr-only">Recorded original sessions for enrollment {block.enrollment_id}</caption>
-        <thead><tr className="border-b border-line"><th className="py-2 pr-3">Original session</th><th className="pr-3">Time and branch</th><th>Status</th></tr></thead>
-        <tbody>{block.originals.map(lesson => <tr key={lesson.id} className="border-b border-line last:border-0"><td className="py-1.5 pr-3 whitespace-nowrap">{formatShortDate(lesson.date)}{lesson.holiday && <Badge className="ml-1">Holiday class</Badge>}</td><td className="pr-3">{lesson.time_slot || 'Time not recorded'} @ {lesson.location || 'Branch not recorded'}</td><td>{lesson.status}</td></tr>)}</tbody>
-      </table></div>
-      <p className="mt-3">Makeup dates: {block.makeup_dates.length ? block.makeup_dates.map(formatShortDate).join(', ') : 'None recorded'}.</p>
-      <p className="mt-1 text-ink-subtle">Makeups do not extend paid tuition coverage.</p>
-    </details>
-  </article>;
 }
 
 function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId: number; tutorId?: number; scope: string; initialBasis: BillingContextBasis }) {
@@ -64,9 +35,9 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
   const backLabel = useJourneyReturn();
   const [basis, setBasis] = useState<BillingContextBasis>(initialBasis);
   const [selection, setSelection] = useState<number[] | null>(null);
-  const [view, setView] = useState<'journey' | 'enrollments' | 'drafts' | 'payments'>(() => {
+  const [view, setView] = useState<'journey' | 'drafts' | 'payments'>(() => {
     const requested = params.get('view');
-    return requested === 'payments' || requested === 'drafts' || requested === 'enrollments' ? requested : 'journey';
+    return requested === 'payments' || requested === 'drafts' ? requested : 'journey';
   });
   const [paymentId, setPaymentId] = useState<string | null>(params.get('payment'));
   const [restoredScenario, setRestoredScenario] = useState<BillingPreviewRequest | null>(null);
@@ -120,7 +91,7 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
   function changeTab(event: KeyboardEvent<HTMLButtonElement>) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const tabs: (typeof view)[] = ['journey', ...(workflowAvailable ? ['payments' as const] : []), 'enrollments', ...(storageAvailable ? ['drafts' as const] : [])];
+    const tabs: (typeof view)[] = ['journey', ...(workflowAvailable ? ['payments' as const] : []), ...(storageAvailable ? ['drafts' as const] : [])];
     const position = tabs.indexOf(activeView);
     const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length - 1] : tabs[(position + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
     showTab(next);
@@ -157,7 +128,7 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
     </Select></Field>
     <fieldset className="space-y-2"><legend className="mb-2 text-sm font-semibold">Continuing timetable</legend>
       <p className="text-xs text-ink-subtle">Choose up to two weekly sessions for this preview. This does not change the student’s enrollments.</p>
-      {context.slot_candidates.length === 0 && <p className="text-sm">No continuing timetable was found. Check the Enrollments tab.</p>}
+      {context.slot_candidates.length === 0 && <p className="text-sm">No continuing timetable was found. Check Sessions.</p>}
       {context.slot_candidates.map(slot => {
         const checked = selected.includes(slot.enrollment_id);
         return <label key={slot.enrollment_id} className="flex cursor-pointer items-start gap-3 rounded border border-line p-3 text-sm has-[:checked]:border-primary/50">
@@ -181,11 +152,6 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
     setView(next);
     if (next !== 'payments') setPaymentId(null);
   }
-  function inspectEnrollments() {
-    showTab('enrollments');
-    document.getElementById(`${tabId}-enrollments-tab`)?.focus();
-  }
-
   if (intakeRevision) return <IntakeDraftJourney studentId={studentId} draftId={intakeRevision} onBack={() => setIntakeRevision(null)} />;
   return <PageSurface><div className="w-full min-w-0 space-y-4 p-4 sm:p-6 xl:p-8">
     {backLabel && <Button size="sm" variant="quiet" icon={ArrowLeft} onClick={() => window.history.back()}>{backLabel}</Button>}
@@ -204,16 +170,16 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
           {workflowAvailable && settings.recordedMethod === 'autopay' && !blocked && <BillingPaymentSettings {...settings} presentation="authorisation" />}
         </div>
       </section>
-      <div role="tablist" aria-label="Student payment views" className="grid grid-cols-2 gap-x-2 gap-y-2 border-b border-line min-[360px]:flex min-[360px]:justify-between sm:justify-start sm:gap-4">
-        {([{ value: 'journey', label: 'Overview', icon: Route }, ...(workflowAvailable ? [{ value: 'payments' as const, label: 'Payments', icon: CreditCard }] : []), { value: 'enrollments', label: 'Enrollments', icon: History }, ...(storageAvailable ? [{ value: 'drafts' as const, label: 'Drafts', icon: FileClock }] : [])] as const).map(tab => <button key={tab.value} type="button" role="tab" id={`${tabId}-${tab.value}-tab`} aria-controls={`${tabId}-${tab.value}-panel`} aria-selected={activeView === tab.value} tabIndex={activeView === tab.value ? 0 : -1} onKeyDown={changeTab} onClick={() => showTab(tab.value)} className={cn('flex shrink-0 items-center gap-1.5 border-b-2 px-0 pb-2 text-[13px] sm:px-1 sm:text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', activeView === tab.value ? 'border-primary text-accent-ink' : 'border-transparent text-ink-subtle hover:text-foreground')}>
-          <tab.icon className="hidden h-4 w-4 sm:block" aria-hidden="true" />{tab.label}{' '}{tab.value === 'enrollments' && <span className="hidden sm:inline"><Badge>{context.source_blocks.length}</Badge></span>}{tab.value === 'drafts' && draftCount !== undefined && <span className="hidden sm:inline"><Badge>{draftCount}</Badge></span>}
+      <div role="tablist" aria-label="Student payment views" className="flex justify-between gap-x-2 border-b border-line sm:justify-start sm:gap-4">
+        {([{ value: 'journey', label: 'Overview', icon: Route }, ...(workflowAvailable ? [{ value: 'payments' as const, label: 'Payments', icon: CreditCard }] : []), ...(storageAvailable ? [{ value: 'drafts' as const, label: 'Drafts', icon: FileClock }] : [])] as const).map(tab => <button key={tab.value} type="button" role="tab" id={`${tabId}-${tab.value}-tab`} aria-controls={`${tabId}-${tab.value}-panel`} aria-selected={activeView === tab.value} tabIndex={activeView === tab.value ? 0 : -1} onKeyDown={changeTab} onClick={() => showTab(tab.value)} className={cn('flex shrink-0 items-center gap-1.5 border-b-2 px-0 pb-2 text-[13px] sm:px-1 sm:text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', activeView === tab.value ? 'border-primary text-accent-ink' : 'border-transparent text-ink-subtle hover:text-foreground')}>
+          <tab.icon className="hidden h-4 w-4 sm:block" aria-hidden="true" />{tab.label}{' '}{tab.value === 'drafts' && draftCount !== undefined && <span className="hidden sm:inline"><Badge>{draftCount}</Badge></span>}
         </button>)}
       </div>
       {savedDraft && !draftToOpen && <div role="status" className="flex flex-wrap items-center gap-2 text-sm"><span>Draft saved. Revision {savedDraft.revision}.</span><Button size="sm" variant="quiet" onClick={() => { setDraftToOpen(savedDraft.id); setView('drafts'); }}>Open draft</Button></div>}
       <section role="tabpanel" id={`${tabId}-journey-panel`} aria-labelledby={`${tabId}-journey-tab`} hidden={activeView !== 'journey'} className="space-y-3">
         {workflowAvailable && blocked && <BillingPaymentSettings {...settings} presentation="authorisation-inline" authorisationBlocked />}
         {activeView === 'journey' && <JourneyOverview context={context} selected={selected} refreshKey={savedRefresh} enabled={workflowAvailable}
-          blocked={blocked} inspect={inspectEnrollments} open={id => { setPaymentId(id); setView('payments'); }} />}
+          blocked={blocked} open={id => { setPaymentId(id); setView('payments'); }} />}
         {context.suggested_request ? <BillingPreview timeline key={previewGeneration} sourceLoading={isValidating || !!error} sourceError={sourceError} onRetrySource={() => { void mutate(); }} sourceKey={restoredReview?.renewal ? `${context.source_fingerprint}:${basis}:${selected.join(',')}` : context.source_fingerprint} focused={!!restoredReview?.renewal} focusedPeriodNumber={restoredReview?.period.number ?? 1} renewalSource={restoredReview?.renewal ? renewalSourceFor(context, restoredReview) : undefined} initialRequest={restoredScenario ?? context.suggested_request} contextIssues={context.issues} editorContent={sourceControls} couponSnapshot={context.coupon_snapshot}
           draftContext={{ studentId, basis, selectedEnrollmentIds: selected, sourceFingerprint: context.source_fingerprint }} revisionTarget={revisionTarget} onCancelRevision={cancelRevision}
           onDraftSaved={draft => { setRestoredReview(null); setRestoredScenario(null); setSavedRefresh(value => value + 1); setSavedDraft({ id: draft.id, revision: draft.revision }); setDraftToOpen(draft.id); setRevisionTarget(undefined); setView('drafts'); }} embedded />
@@ -235,11 +201,6 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
       {workflowAvailable && <section role="tabpanel" id={`${tabId}-payments-panel`} aria-labelledby={`${tabId}-payments-tab`} hidden={activeView !== 'payments'} className="space-y-3">
         {activeView === 'payments' && <BillingPayments canWrite={workflowWritesAvailable} key={paymentId ?? 'payments'} studentId={studentId} initialPaymentId={paymentId} refreshKey={savedRefresh} onChanged={() => { setSavedRefresh(value => value + 1); invalidateCaches('enrollments', { studentId }); void mutate(); }} />}
       </section>}
-      <section role="tabpanel" id={`${tabId}-enrollments-panel`} aria-labelledby={`${tabId}-enrollments-tab`} hidden={activeView !== 'enrollments'} className="space-y-3">
-        {activeView === 'enrollments' && <GapReview context={context} />}
-        {context.source_blocks.length ? context.source_blocks.map(block => <SourceBlock key={block.enrollment_id} block={block} />) : <p className="text-sm">No regular enrollments were found for this teaching year.</p>}
-        <p className="text-xs text-ink-subtle">Records checked {formatShortDate(context.as_of)} / {plural(context.upcoming_original_count, 'upcoming original session')}</p>
-      </section>
     </>}
   </div></PageSurface>;
 }

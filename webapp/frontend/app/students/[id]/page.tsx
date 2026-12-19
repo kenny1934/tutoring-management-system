@@ -541,6 +541,7 @@ export default function StudentDetailPage() {
               {/* Sessions Tab */}
               {activeTab === "sessions" && (
                 <SessionsTab
+                  groupByEnrollment={searchParams.get("group") === "enrollment"}
                   sessions={sortedSessions}
                   enrollments={enrollments}
                   loading={sessionsLoading}
@@ -1794,6 +1795,7 @@ const isHiddenSession = (session: Session) =>
   isSupersededSession(session) || session.enrollment_payment_status === 'Cancelled';
 
 function SessionsTab({
+  groupByEnrollment,
   sessions,
   enrollments,
   loading,
@@ -1805,6 +1807,7 @@ function SessionsTab({
   showToast,
   onEnrollmentStatusChange,
 }: {
+  groupByEnrollment: boolean;
   sessions: Session[];
   enrollments: Enrollment[];
   loading: boolean;
@@ -1817,7 +1820,7 @@ function SessionsTab({
   onEnrollmentStatusChange?: () => void;
 }) {
   // View mode and sort order state
-  const [viewMode, setViewMode] = useState<SessionViewMode>('by-date');
+  const [viewMode, setViewMode] = useState<SessionViewMode>(groupByEnrollment ? 'by-enrollment' : 'by-date');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [hideSuperseded, setHideSuperseded] = useHideSupersededSessions();
 

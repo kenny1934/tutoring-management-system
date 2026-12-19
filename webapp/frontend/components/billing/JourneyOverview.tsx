@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import useSWR from 'swr';
 import { AlertTriangle, CalendarDays, ChevronRight, CircleCheck, Clock3, MapPin, UserRound, MailCheck } from 'lucide-react';
-import { Badge, Button } from '@/components/controls';
+import { Badge, Button, buttonClasses } from '@/components/controls';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { useAuth } from '@/contexts/AuthContext';
 import { enrollmentsAPI, sessionsAPI } from '@/lib/api';
@@ -31,7 +31,18 @@ export function coverageGaps(context: StudentBillingContext) {
 }
 
 // A gap in regular tuition does not establish whether a one-time lesson was paid.
-export function GapReview({ context }: { context: StudentBillingContext }) {
+function SessionsLink({ studentId }: { studentId: number }) {
+  return (
+    <Link
+      className={buttonClasses({ size: 'sm', variant: 'secondary' })}
+      href={`/students/${studentId}?tab=sessions&group=enrollment`}
+    >
+      View sessions <ChevronRight size={16} />
+    </Link>
+  );
+}
+
+function GapReview({ context }: { context: StudentBillingContext }) {
   const auth = useAuth(),
     studentId = context.student.id,
     tutorId = billingDraftTutorId(auth);
@@ -75,9 +86,12 @@ export function GapReview({ context }: { context: StudentBillingContext }) {
   if (!gaps.length) return null;
   return (
     <section className={card}>
-      <h2 className={heading}>
+      <h2 className={heading + ' flex-wrap'}>
         <AlertTriangle size={17} />
         Check enrollment dates
+        <span className="ml-auto">
+          <SessionsLink studentId={studentId} />
+        </span>
       </h2>
       <div className="space-y-3 p-4 text-sm">
         {evidence.error && (
@@ -178,7 +192,6 @@ export function JourneyOverview({
   refreshKey,
   enabled,
   open,
-  inspect,
   blocked,
 }: {
   context: StudentBillingContext;
@@ -186,7 +199,6 @@ export function JourneyOverview({
   refreshKey: number;
   enabled: boolean;
   open: (id: string) => void;
-  inspect: () => void;
   blocked: boolean;
 }) {
   const auth = useAuth();
@@ -240,36 +252,16 @@ export function JourneyOverview({
             </div>
           </section>
         )}
-        {(!!gaps.length || (!loading && !list.error && !!unmatched)) && (
+        {!!gaps.length && <GapReview context={c} />}
+        {!loading && !list.error && !!unmatched && (
           <section className={card}>
             <h2 className={heading}>
               <AlertTriangle size={17} />
-              {gaps.length ? 'Check enrollment dates' : plural(unmatched, 'unpaid enrollment')}
+              {plural(unmatched, 'unpaid enrollment')}
             </h2>
             <div className="space-y-3 p-4 text-sm">
-              {!!gaps.length && (
-                <>
-                  <p>
-                    {gaps.every((g) => g.kind === 'between_enrollments')
-                      ? 'These dates fall between regular enrollments. Check for one-time lessons.'
-                      : 'Check these dates against the enrollment records.'}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {gaps.map((g) => (
-                      <span key={JSON.stringify([g.date, g.time_slot, g.location])} className="rounded bg-wash px-2 py-1">
-                        {date(g.date)}
-                        {slots.length > 1 && ' / ' + g.time_slot}
-                      </span>
-                    ))}
-                  </div>
-                </>
-              )}
-              {!loading && !list.error && !!unmatched && (
-                <p>{enabled ? 'No matching payment found.' : 'Check the enrollment records for payment details.'}</p>
-              )}
-              <Button variant={pending.length || blocked ? 'secondary' : 'primary'} onClick={inspect}>
-                Review enrollments <ChevronRight size={16} />
-              </Button>
+              <p>{enabled ? 'No matching payment found.' : 'Check the enrollment records for payment details.'}</p>
+              {!gaps.length && <SessionsLink studentId={c.student.id} />}
             </div>
           </section>
         )}
