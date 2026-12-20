@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.4.41](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.40...v2.4.41) (2026-12-20)
+
+### Improvements
+
+* **Payment journey**: Review upcoming fees and return to the student or filtered list you opened them from.
+* **Payment details**: Check payment notes, receipts and linked enrolments, then open the fee message without leaving the payment.
+* **Saved drafts**: Review lesson dates and fees before creating an enrolment, with completed and discarded drafts kept in history.
+
+### Bug Fixes
+
+* **Saving payments**: Payment and enrolment windows stay open until the save finishes.
+
 ## [2.4.40](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.39...v2.4.40) (2026-12-19)
 
 ### New Features
