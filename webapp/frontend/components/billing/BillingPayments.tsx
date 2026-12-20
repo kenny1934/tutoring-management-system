@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import useSWR, { useSWRConfig } from 'swr';
-import { ArrowLeft, Calendar, Check, Clock3, CreditCard, Undo2, UserRound, XCircle } from 'lucide-react';
+import { ArrowLeft, Ellipsis, History, Mail, ReceiptText, Calendar, Check, Clock3, CreditCard, Undo2, UserRound, XCircle } from 'lucide-react';
 import { Badge, Button, IconButton, Field, Input, Select, Textarea } from '@/components/controls';
 import { FeeMessageContent } from '@/components/enrollments/FeeMessageContent';
 import { shareOrCopy, useCanShare } from '@/lib/share';
@@ -15,6 +15,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { billingToday } from '@/lib/billing-clock';
 import { paymentBatchDateValid } from '@/lib/billing-payment-batch';
 import { BillingPaymentStatus, BillingPaymentMessageStatus, billingPaymentStatus } from './BillingPaymentStatus';
+import { JourneyPaymentSummary, PaymentSection } from './JourneyPaymentSections';
+import styles from './JourneyPaymentSections.module.css';
 import { JourneyPaymentList, receivedMethod } from './JourneyPaymentList';
 import { BillingChecks } from './BillingChecks';
 import { BillingEnrollmentSessions } from './BillingEnrollmentSessions';
@@ -36,7 +38,7 @@ function localToday() {
   return billingToday();
 }
 
-export function BillingPayments({ action, onActionClose, presentation = 'default', initialDetail, studentId, refreshKey, initialPaymentId, onChanged, canWrite = false, inline = false, onOpenEnrollment, onBusyChange, sourceBlocked = false, mode = 'payment', receiptTask, receiptFooter, onReceiptSaved, onNextReceipt, nextReceiptDisabled = true, receiptQueueComplete = false }: { action?: BillingPaymentAction; onActionClose?: () => void; presentation?: 'default' | 'renewal' | 'autopay'; initialDetail?: BillingPaymentDetail; receiptQueueComplete?: boolean; mode?: 'payment' | 'receipt'; receiptTask?: BillingReceiptTask; receiptFooter?: HTMLElement | null; onReceiptSaved?: (detail: BillingPaymentDetail) => void; onNextReceipt?: () => void; nextReceiptDisabled?: boolean; sourceBlocked?: boolean; onBusyChange?: (busy: boolean) => void; onOpenEnrollment?: (id: number) => void; inline?: boolean; canWrite?: boolean; studentId: number; refreshKey?: number; initialPaymentId?: string | null; onChanged: () => void }) {
+export function BillingPayments({ action, onActionClose, presentation = 'default', initialDetail, studentId, refreshKey, initialPaymentId, onChanged, canWrite = false, inline = false, onOpenEnrollment, onBusyChange, sourceBlocked = false, mode = 'payment', receiptTask, receiptFooter, onReceiptSaved, onNextReceipt, nextReceiptDisabled = true, receiptQueueComplete = false }: { action?: BillingPaymentAction; onActionClose?: () => void; presentation?: 'default' | 'renewal' | 'autopay' | 'journey'; initialDetail?: BillingPaymentDetail; receiptQueueComplete?: boolean; mode?: 'payment' | 'receipt'; receiptTask?: BillingReceiptTask; receiptFooter?: HTMLElement | null; onReceiptSaved?: (detail: BillingPaymentDetail) => void; onNextReceipt?: () => void; nextReceiptDisabled?: boolean; sourceBlocked?: boolean; onBusyChange?: (busy: boolean) => void; onOpenEnrollment?: (id: number) => void; inline?: boolean; canWrite?: boolean; studentId: number; refreshKey?: number; initialPaymentId?: string | null; onChanged: () => void }) {
   const auth = useAuth();
   const tutorId = billingDraftTutorId(auth);
   const { mutate: refreshCache } = useSWRConfig();
@@ -44,13 +46,16 @@ export function BillingPayments({ action, onActionClose, presentation = 'default
   const list = useSWR(['billing-payments', scope, refreshKey], () => billingAPI.payments(studentId, tutorId), { keepPreviousData: false });
   const [selection, setSelection] = useState<{ scope: string; id: string } | null>(() => initialPaymentId ? { scope, id: initialPaymentId } : null);
   const selected = selection?.scope === scope ? selection.id : null;
+  // Count actual requests separately from retry states, which must remain dismissible.
+  const [writes, setWrites] = useState(0);
+  const trackWrite = (started: boolean) => setWrites(count => count + (started ? 1 : -1));
   const initialScope = useRef(scope);
   const fallbackDetail = initialScope.current === scope && initialDetail?.student_id === studentId && initialDetail.id === selected ? initialDetail : undefined;
   const details = useSWR(selected ? ['billing-payment', scope, selected] : null, () => billingAPI.payment(selected!, tutorId), { keepPreviousData: false, fallbackData: fallbackDetail });
   const detail = details.data?.student_id === studentId && details.data?.id === selected ? details.data : null;
   const trigger = useRef<HTMLButtonElement | null>(null);
 
-  const content = <>{details.error ? <div role="alert" className="space-y-2 text-sm"><p>Could not load this payment.</p><Button onClick={() => details.mutate()}>Retry payment</Button></div> : !detail ? <p role="status" className="text-sm text-ink-subtle">Loading payment…</p> : <PaymentContent action={action} onActionClose={onActionClose} presentation={presentation} key={`${scope}:${detail.id}:${canWrite}:${action ?? 'summary'}`} detail={detail} receiptTask={receiptTask} mode={mode} receiptFooter={receiptFooter} onReceiptSaved={onReceiptSaved} onNextReceipt={onNextReceipt} nextReceiptDisabled={nextReceiptDisabled} receiptQueueComplete={receiptQueueComplete} sourceBlocked={sourceBlocked} canWrite={canWrite} onBusyChange={onBusyChange} onOpenEnrollment={onOpenEnrollment} onUpdate={async (next, changed) => { await details.mutate(next, false); if (changed) { void list.mutate().catch(() => {}); void refreshCache(key => Array.isArray(key) && ['billing-receipts', 'billing-receipts-count', 'billing-coupons'].includes(key[0])).catch(() => {}); onChanged(); } else { await list.mutate(); } }} />}</>;
+  const content = <>{details.error ? <div role="alert" className="space-y-2 text-sm"><p>Could not load this payment.</p><Button onClick={() => details.mutate()}>Retry payment</Button></div> : !detail ? <p role="status" className="text-sm text-ink-subtle">Loading payment…</p> : <PaymentContent onWrite={inline ? undefined : trackWrite} action={action} onActionClose={onActionClose} presentation={presentation} key={`${scope}:${detail.id}:${canWrite}:${action ?? 'summary'}`} detail={detail} receiptTask={receiptTask} mode={mode} receiptFooter={receiptFooter} onReceiptSaved={onReceiptSaved} onNextReceipt={onNextReceipt} nextReceiptDisabled={nextReceiptDisabled} receiptQueueComplete={receiptQueueComplete} sourceBlocked={sourceBlocked} canWrite={canWrite} onBusyChange={onBusyChange} onOpenEnrollment={onOpenEnrollment} onUpdate={async (next, changed) => { await details.mutate(next, false); if (changed) { void list.mutate().catch(() => {}); void refreshCache(key => Array.isArray(key) && ['billing-receipts', 'billing-receipts-count', 'billing-coupons'].includes(key[0])).catch(() => {}); onChanged(); } else { await list.mutate(); } }} />}</>;
 
   return <section className="space-y-3" aria-label="Student payments">
     {!inline && <>{list.error && <div role="alert" className="flex flex-wrap gap-2 text-sm"><p>Could not load payments.</p><Button size="sm" onClick={() => list.mutate()}>Retry</Button></div>}
@@ -58,11 +63,11 @@ export function BillingPayments({ action, onActionClose, presentation = 'default
     {!list.error && list.data && <JourneyPaymentList items={list.data} studentId={studentId} onChanged={onChanged}
       onOpen={(id, button) => { trigger.current = button; setSelection({ scope, id }); }} />}
     </>}
-    {inline ? content : <Modal key={scope} isOpen={!!selected} onClose={() => setSelection(null)} title="Payment" size="xl" className="min-w-0"><BillingDraftFocus trigger={trigger}>{content}</BillingDraftFocus></Modal>}
+    {inline ? content : <Modal key={scope} isOpen={!!selected} closeDisabled={writes > 0} onClose={() => setSelection(null)} title={presentation === 'journey' && detail ? 'Payment / ' + detail.review.student.student_name : 'Payment'} size="xl" className={presentation === 'journey' ? 'min-w-0 ' + styles.modal : 'min-w-0'}><BillingDraftFocus trigger={trigger}>{content}</BillingDraftFocus></Modal>}
   </section>;
 }
 
-function PaymentContent({ action, onActionClose, presentation, detail, onUpdate, canWrite, onOpenEnrollment, onBusyChange, sourceBlocked, mode, receiptTask, receiptFooter, onReceiptSaved, onNextReceipt, nextReceiptDisabled, receiptQueueComplete }: { action?: BillingPaymentAction; onActionClose?: () => void; presentation: 'default' | 'renewal' | 'autopay'; receiptQueueComplete: boolean; mode: 'payment' | 'receipt'; receiptTask?: BillingReceiptTask; receiptFooter?: HTMLElement | null; onReceiptSaved?: (detail: BillingPaymentDetail) => void; onNextReceipt?: () => void; nextReceiptDisabled: boolean; sourceBlocked: boolean; onBusyChange?: (busy: boolean) => void; onOpenEnrollment?: (id: number) => void; canWrite: boolean; detail: BillingPaymentDetail; onUpdate: (next: BillingPaymentDetail, changed?: boolean) => Promise<void> }) {
+function PaymentContent({ onWrite, action, onActionClose, presentation, detail, onUpdate, canWrite, onOpenEnrollment, onBusyChange, sourceBlocked, mode, receiptTask, receiptFooter, onReceiptSaved, onNextReceipt, nextReceiptDisabled, receiptQueueComplete }: { onWrite?: (started: boolean) => void; action?: BillingPaymentAction; onActionClose?: () => void; presentation: 'default' | 'renewal' | 'autopay' | 'journey'; receiptQueueComplete: boolean; mode: 'payment' | 'receipt'; receiptTask?: BillingReceiptTask; receiptFooter?: HTMLElement | null; onReceiptSaved?: (detail: BillingPaymentDetail) => void; onNextReceipt?: () => void; nextReceiptDisabled: boolean; sourceBlocked: boolean; onBusyChange?: (busy: boolean) => void; onOpenEnrollment?: (id: number) => void; canWrite: boolean; detail: BillingPaymentDetail; onUpdate: (next: BillingPaymentDetail, changed?: boolean) => Promise<void> }) {
   const auth = useAuth();
   const tutorId = billingDraftTutorId(auth);
   const identity = JSON.stringify([detail.id, billingDraftAuthScope(auth)]);
@@ -83,6 +88,8 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
   const canShare = useCanShare();
   const [messageEditable, setMessageEditable] = useState(false);
   const [messageEdit, setMessageEdit] = useState<{ key: string; text: string } | null>(null);
+  const journey = presentation === 'journey';
+  const [receiptExpanded, setReceiptExpanded] = useState<boolean | null>(null);
   const [messageOpen, setMessageOpen] = useState(action === 'message');
   const messageRegionId = useId();
   const [collecting, setCollecting] = useState(action === 'paid');
@@ -153,6 +160,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
     const replayPaid = kind === 'paid' && !!pendingPaid.current;
     if ((sourceBlocked && !reading && !replayPaid) || running.current || busy || (!reading && (!auth.isAdmin || !canWrite))) return;
     const abort = new AbortController(); operation.current = abort; running.current = true; onBusyChange?.(true); setBusy(true); setNotice(null); setCopyFeedback(null);
+    if (!reading) onWrite?.(true);
     let checkedPayment = detail;
     let writingPaid = false;
     try {
@@ -216,8 +224,8 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       if (kind === 'paid') { pendingPaid.current = null; setPaymentRetry(false); }
       if (abort.signal.aborted || current.current !== identity || !active.current) return;
       if (kind === 'receipt' && result.receipt_reference?.trim()) onReceiptSaved?.(result);
-      setCollecting(false); setCancelling(false); setEditingCharges(false);
-      setNotice({ text: kind === 'undo' ? 'Payment returned to Pending Payment. Attendance and schedules are unchanged.' : kind === 'charges' ? (detail.sent_at ? 'Charges updated. Send the revised fee message to the parent.' : 'Charges and fee message updated.') : kind === 'cancel' ? 'The linked enrollments have been cancelled.' : kind === 'receipt' ? 'KMS receipt reference saved.' : kind === 'sent' ? 'Fee message marked sent.' : 'Payment recorded for every linked enrollment.' });
+      setCollecting(false); setCancelling(false); setEditingCharges(false); setReceiptExpanded(null);
+      setNotice({ text: kind === 'undo' ? (journey ? 'Marked Unpaid. Attendance and schedules are unchanged.' : 'Payment returned to Pending Payment. Attendance and schedules are unchanged.') : kind === 'charges' ? (detail.sent_at ? 'Charges updated. Send the revised fee message to the parent.' : 'Charges and fee message updated.') : kind === 'cancel' ? 'The linked enrollments have been cancelled.' : kind === 'receipt' ? 'KMS receipt reference saved.' : kind === 'sent' ? 'Fee message marked sent.' : 'Payment recorded for every linked enrollment.' });
     } catch (failure) {
       if (!abort.signal.aborted && current.current === identity) {
         if (writingPaid) {
@@ -232,7 +240,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
         if (kind === 'copy' || kind === 'copy_saved') setCopyFeedback({ key: paymentMessageProof(checkedPayment, copyLanguage, sourceBlocked), value: { kind: 'error', message: failure instanceof Error ? failure.message : 'Could not copy this message.' } });
         else setNotice({ text: failure instanceof Error ? failure.message : 'Could not update this payment. Try again.', error: true });
       }
-    } finally { running.current = false; if (active.current && current.current === identity) { setBusy(false); onBusyChange?.(false); } }
+    } finally { if (!reading) onWrite?.(false); running.current = false; if (active.current && current.current === identity) { setBusy(false); onBusyChange?.(false); } }
   }
 
   if (mode === 'receipt') {
@@ -279,10 +287,11 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
         {detail.sent_at && <p className="text-xs text-ink-subtle">Contact the parent separately about the cancelled fee message.</p>}
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={cancelConfirmed} disabled={busy} onChange={event => setCancelConfirmed(event.target.checked)} />Cancel every linked enrollment and its scheduled sessions.</label>
         <Button type="submit" variant="danger" disabled={busy || !safe || !cancelConfirmed || !cancelReason.trim()}>Confirm cancellation</Button>
+        {journey && <Button className="ml-2" type="button" disabled={busy} onClick={() => { setCancelConfirmed(false); setCancelling(false); }}>Keep {detail.lines.length > 1 ? 'enrollments' : 'enrollment'}</Button>}
       </form>
     </section>;
   const messagePanel = detail.status === 'Pending Payment' ? <div id={messageRegionId} hidden={!messageOpen} inert={!messageOpen} className="space-y-3">
-      <FeeMessageContent language={language} onLanguageChange={value => { setLanguage(value); setCopyFeedback(null); setMessageEditable(false); }}
+      <FeeMessageContent embedded={journey} language={language} onLanguageChange={value => { setLanguage(value); setCopyFeedback(null); setMessageEditable(false); }}
         lessons={detail.review.period.lesson_count} message={message} originalMessage={originalMessage}
         editable={messageEditable} onEditableChange={setMessageEditable}
         onMessageChange={value => { setMessageEdit({ key: messageKey, text: value }); setCopyFeedback(null); }}
@@ -294,7 +303,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
         feedback={currentCopyFeedback && !(messageBlocks.length && currentCopyFeedback.kind === 'error') && <BillingCopyFeedbackNotice feedback={currentCopyFeedback} />} />
     </div> : <div id={messageRegionId} hidden={!messageOpen} inert={!messageOpen} className="space-y-3">
       <p className="text-xs text-ink-subtle">Saved fee message for reference. {detail.status === 'Paid' ? 'This payment has already been recorded.' : 'These enrollments were cancelled.'}</p>
-      <FeeMessageContent language={language} onLanguageChange={setLanguage} lessons={detail.review.period.lesson_count}
+      <FeeMessageContent embedded={journey} language={language} onLanguageChange={setLanguage} lessons={detail.review.period.lesson_count}
         message={detail.saved_message?.[language] ?? ''} canCopy={safe && !!detail.saved_message?.[language]?.trim()} onCopy={() => { void run('copy_saved'); }} busy={busy}
         canShare={canShare} copied={currentCopyFeedback?.kind === 'success' && currentCopyFeedback.message === 'Message copied.'}
         feedback={currentCopyFeedback && <BillingCopyFeedbackNotice feedback={currentCopyFeedback} />}
@@ -302,16 +311,16 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
         error={!detail.saved_message?.[language] ? 'The saved fee message is unavailable for this payment.' : undefined} />
     </div>;
   const collectionHold = !paymentRetry && detail.batch_action_issue && <p role="status" className="text-sm text-ink-subtle">{detail.batch_action_issue}</p>;
-  const collectionForm = collecting && auth.isAdmin && canWrite && (detail.status === 'Pending Payment' || paymentRetry) && (!detail.batch_action_issue || paymentRetry) && <form aria-label="Record received payment" className={presentation === 'default' ? "space-y-4" : "space-y-4 rounded-lg border border-line bg-wash p-4"} onSubmit={event => { event.preventDefault(); void run('paid'); }}>
+  const collectionForm = collecting && auth.isAdmin && canWrite && (detail.status === 'Pending Payment' || paymentRetry) && (!detail.batch_action_issue || paymentRetry) && <form aria-label="Record received payment" className={journey || presentation === 'default' ? "space-y-4" : "space-y-4 rounded-lg border border-line bg-wash p-4"} onSubmit={event => { event.preventDefault(); void run('paid'); }}>
       <fieldset disabled={paymentRetry} className="space-y-4">
       {!action && presentation === 'renewal' && <h3 className="font-semibold">Record received payment</h3>}
-      <p className="text-sm">${detail.review.period.total_fee?.toLocaleString('en-US')} covers all {plural(detail.review.period.lesson_count, 'session')}.</p>
+      {!journey && <p className="text-sm">${detail.review.period.total_fee?.toLocaleString('en-US')} covers all {plural(detail.review.period.lesson_count, 'session')}.</p>}
       <div className="grid gap-3 sm:grid-cols-2"><Field label="Payment date" id="received-payment-date"><Input id="received-payment-date" type="date" required value={date} max={localToday()} disabled={busy} onChange={event => setDate(event.target.value)} /></Field><Field label="Received by" id="received-payment-method"><Select id="received-payment-method" value={method} disabled={busy} onChange={event => setMethod(event.target.value as BillingReceiptMethod)}>{detail.review.period.collection.method === 'autopay' ? <option value="autopay">Autopay</option> : <><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option></>}</Select></Field></div>
       <Field label="KMS receipt reference (optional)" id="payment-receipt"><Input id="payment-receipt" value={receipt} maxLength={100} disabled={busy} onChange={event => changeReceipt(event.target.value)} /></Field>
       <p className="text-xs text-ink-subtle">Enter a reference only after the receipt has been issued in KMS.</p>
       <Field label="Payment note (optional)" id="payment-note"><Textarea id="payment-note" value={note} maxLength={5000} disabled={busy} onChange={event => setNote(event.target.value)} /></Field>
       {receipt.trim() && couponReceipt && <ReceiptCouponCheck selected={couponSelected} onSelect={setCouponSelected} usedOn={couponUsedOn} onDate={setCouponUsedOn} busy={busy} />}{duplicateReceipt && <DuplicateReceiptCheck checked={duplicateAcknowledged} onChange={setDuplicateAcknowledged} busy={busy} />}
-      <div className="flex flex-wrap justify-end gap-2"><Button disabled={busy} onClick={() => action ? onActionClose?.() : setCollecting(false)}>Cancel</Button><Button type="submit" icon={Check} variant="primary" loading={busy} disabled={!safe || !paymentBatchDateValid(date) || !receiptReady}>Confirm payment</Button></div>
+      <div className="flex flex-wrap justify-end gap-2"><Button disabled={busy} onClick={() => action ? onActionClose?.() : setCollecting(false)}>Cancel</Button><Button type="submit" icon={Check} variant="primary" loading={busy} disabled={!safe || !paymentBatchDateValid(date) || !receiptReady}>{journey && detail.review.period.total_fee != null ? 'Record ' + formatMOP(detail.review.period.total_fee, 0) : 'Confirm payment'}</Button></div>
       </fieldset>
       {paymentRetry && <div className="space-y-2"><p className="text-sm">The payment result is unconfirmed. Retry the original payment before changing its details.</p><Button type="button" disabled={busy} onClick={() => { void run('paid'); }}>Retry payment</Button></div>}
     </form>;
@@ -320,7 +329,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
     <form aria-label="Undo payment" className="space-y-3 rounded-lg border border-line bg-wash p-4"
       onSubmit={event => { event.preventDefault(); void run('undo'); }}>
       <h3 className="font-semibold">Undo payment of {formatMOP(detail.review.period.total_fee ?? 0, 0)}?</h3>
-      <p className="text-sm">This returns {plural(detail.lines.length, 'enrolment')} to Pending Payment.
+      <p className="text-sm">{journey ? `This marks ${plural(detail.lines.length, 'enrollment')} as Unpaid.` : `This returns ${plural(detail.lines.length, 'enrolment')} to Pending Payment.`}
         {' '}Attendance and schedules stay unchanged. No money will be refunded.</p>
       <Field label="Reason for undoing payment" id={undoId}>
         <Textarea id={undoId} required maxLength={500} value={undoReason} disabled={busy}
@@ -361,7 +370,7 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
     </div>;
   }
 
-  const receiptEntryForm = auth.isAdmin && canWrite && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void run('receipt'); }}><Field label="Issued KMS receipt reference" id="issued-kms-receipt"><Input id="issued-kms-receipt" required value={receipt} maxLength={100} disabled={busy} onChange={event => changeReceipt(event.target.value)} /></Field>{couponReceipt && <ReceiptCouponCheck selected={couponSelected} onSelect={setCouponSelected} usedOn={couponUsedOn} onDate={setCouponUsedOn} busy={busy} />}{duplicateReceipt && <DuplicateReceiptCheck checked={duplicateAcknowledged} onChange={setDuplicateAcknowledged} busy={busy} />}<Button type="submit" disabled={busy || !safe || !receipt.trim() || !receiptReady}>Record KMS receipt</Button></form>;
+  const receiptEntryForm = auth.isAdmin && canWrite && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void run('receipt'); }}><Field label="Issued KMS receipt reference" id="issued-kms-receipt"><Input id="issued-kms-receipt" required value={receipt} maxLength={100} disabled={busy} onChange={event => changeReceipt(event.target.value)} /></Field>{couponReceipt && <ReceiptCouponCheck selected={couponSelected} onSelect={setCouponSelected} usedOn={couponUsedOn} onDate={setCouponUsedOn} busy={busy} />}{duplicateReceipt && <DuplicateReceiptCheck checked={duplicateAcknowledged} onChange={setDuplicateAcknowledged} busy={busy} />}<Button type="submit" variant={journey ? 'primary' : 'secondary'} disabled={busy || !safe || !receipt.trim() || !receiptReady}>Record KMS receipt</Button></form>;
   const renewalChecks = paymentReviewChecks(detail);
   const renewalWarnings = renewalChecks.filter(issue => billingCheck(issue.code).severity !== 'info');
   const renewalNotes = renewalChecks.filter(issue => billingCheck(issue.code).severity === 'info');
@@ -377,12 +386,105 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       {unverified && <Button size="sm" disabled={busy} onClick={() => { void run('refresh'); }}>Refresh payment</Button>}
     </div>;
   }
-  return <div className="space-y-4">
-    <PaymentSummary detail={detail} onOpenEnrollment={onOpenEnrollment} flat={presentation === 'default'} autopay={presentation === 'autopay'} />
+  const warnings = <>
     {detail.review_issues.length > 0 && <ul role="alert" className="list-inside list-disc text-sm text-amber-800 dark:text-amber-300">{detail.review_issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
     <BillingChecks issues={renewalWarnings} compact />
 
     {detail.message_needs_resend && <p role="status" className="text-sm text-amber-800 dark:text-amber-300">Charges changed after the fee message was sent. Send the revised message to the parent.</p>}
+  </>;
+  const supplements = <BillingSupplementaryPayments onWrite={onWrite} detail={detail} canWrite={canWrite && auth.isAdmin && !sourceBlocked && !unverified} onUpdate={onUpdate} onBusyChange={onBusyChange} />;
+  const sessions = <section aria-label="Enrollment sessions" className={journey ? "space-y-3" : "space-y-3 border-t border-line pt-3"}>
+      {presentation !== 'renewal' ? <section aria-label="Linked enrollments" className="space-y-4">
+        {presentation === 'default' && <p className="text-xs text-ink-subtle">Coverage: {formatShortDate(detail.review.period.first_lesson_date)} to {formatShortDate(detail.review.period.last_lesson_date)}</p>}
+        {detail.lines.map(line => <div key={line.enrollment_id} className="space-y-2">
+          <div className={presentation === 'autopay' ? 'flex flex-wrap items-center justify-between gap-2 text-sm' : 'flex flex-wrap items-center justify-between gap-2 text-xs'}>
+            {onOpenEnrollment ? <button type="button" className="font-medium text-accent-ink hover:underline" onClick={() => onOpenEnrollment(line.enrollment_id)}>Enrollment #{line.enrollment_id}</button> : <Link className="font-medium text-accent-ink hover:underline" href={`/enrollments/${line.enrollment_id}`}>Enrollment #{line.enrollment_id}</Link>}
+            <span className="text-ink-subtle">{line.tutor_name}</span>
+          </div>
+          {presentation === 'autopay' && <AutopaySchedule detail={detail} slotIndex={line.slot_index} count={line.lesson_count} />}
+          <BillingEnrollmentSessions enrollmentId={line.enrollment_id} studentId={detail.student_id} />
+        </div>)}
+      </section> : detail.lines.map(line => <div key={line.enrollment_id} className="space-y-2">{detail.lines.length > 1 && <h4 className="text-sm font-medium">Enrollment #{line.enrollment_id}</h4>}<BillingEnrollmentSessions enrollmentId={line.enrollment_id} studentId={detail.student_id} /></div>)}
+    </section>;
+  const history = <ol className={journey ? "space-y-2 text-sm" : "mt-3 space-y-2 text-xs"}>{(journey ? [...detail.history].reverse() : detail.history).map((event, index) => <li key={index}>{({ schedule_adjusted: 'Enrollment schedule updated', supplement_paid: 'Additional tuition received', charges: 'Charges updated', confirmed: 'Enrollment created', sent: 'Message marked sent', paid: 'Payment recorded', payment_undone: 'Payment undone', receipt: 'KMS receipt recorded', kms_receipt: 'KMS receipt linked automatically', cancelled: 'Enrollment cancelled', cancel: 'Enrollment cancelled' } as Record<string, string>)[event.kind] ?? event.kind} by {event.actor_name} on {formatShortDate(event.created_at)}
+        {event.kind === 'paid' && event.total != null && <p className="mt-1">
+          {formatMOP(event.total, 0)} via {event.received_method === 'bank_transfer' ? 'Bank transfer' : event.received_method === 'autopay' ? 'Autopay' : 'Cash'}
+          {event.payment_date && ` on ${formatShortDate(event.payment_date)}`}
+        </p>}
+        {event.reason && <p className="mt-1 whitespace-pre-wrap break-words">{event.reason}
+          {event.previous_total != null && event.total != null && ` (${formatMOP(event.previous_total, 0)} → ${formatMOP(event.total, 0)})`}
+        </p>}
+      </li>)}</ol>;
+  const feedback = <>
+    {notice && <p ref={resultNotice} tabIndex={-1} role={notice.error ? 'alert' : 'status'} className="text-sm">{notice.text}</p>}
+    {unverified && <Button size="sm" disabled={busy} onClick={() => { void run('refresh'); }}>Refresh payment</Button>}
+  </>;
+  if (journey) {
+    const pending = detail.status === 'Pending Payment';
+    const paid = detail.status === 'Paid';
+    const edit = auth.isAdmin && canWrite;
+    const hold = !!detail.batch_action_issue;
+    const receiptVisible = paid && edit && !detail.receipt_reference;
+    const addingReceipt = receiptVisible && (receiptExpanded ?? couponReceipt);
+    const correcting = pending && (editingCharges || cancelling);
+    const canCorrect = edit && (pending || (paid && detail.undo_payment_issue !== undefined));
+    const sent = detail.sent_at ? 'Sent ' + formatShortDate(detail.sent_at) + (detail.sent_language === 'zh' ? ' (中文)' : detail.sent_language === 'en' ? ' (English)' : '') : 'Not sent';
+    return <div className={styles.review}>
+      <PaymentSummary detail={detail} journey />
+      {warnings}
+      {collectionHold}
+      {feedback}
+      {edit && (pending || paymentRetry) && <PaymentSection label="Record payment" icon={CreditCard} tone="primary"
+        disabled={busy || paymentRetry || ((!safe || hold || correcting) && !collecting)} open={collecting} onToggle={setCollecting}>
+        {collectionForm}
+      </PaymentSection>}
+      {receiptVisible && <PaymentSection label={couponReceipt ? 'Coupon receipt' : 'Add KMS receipt'} icon={ReceiptText}
+        value={couponReceipt ? undefined : 'Optional'} open={addingReceipt} onToggle={setReceiptExpanded}
+        disabled={busy || undoOpen} tone={couponReceipt ? 'primary' : undefined}>
+        {receiptEntryForm}
+      </PaymentSection>}
+      {supplements}
+      <div className={styles.group}>
+        <PaymentSection icon={Mail} label="Fee message" value={sent} open={messageOpen} onToggle={setMessageOpen} disabled={busy}>
+          {messagePanel}
+        </PaymentSection>
+        <PaymentSection icon={Calendar} label="Sessions" value={detail.lines.map(line => '#' + line.enrollment_id + ' / ' + line.tutor_name).join(', ')}>
+          {sessions}
+        </PaymentSection>
+        <PaymentSection icon={History} label="Payment history" value={plural(detail.history.length,'entry','entries')}>
+          {history}
+        </PaymentSection>
+      </div>
+      {canCorrect && <PaymentSection label="More actions" icon={Ellipsis} disabled={busy || correcting || undoOpen}>
+        {pending && (canEditMaterials || hasDeduction) && <PaymentSection label="Edit charges" icon={ReceiptText} open={editingCharges}
+          disabled={busy || (!editingCharges && (!safe || hold || collecting || cancelling))}
+          onToggle={next => {
+            if (next) {
+              setChargeMaterials(existingMaterials > 0); setKeepDeduction(true);
+              setChargeReason(''); setChargeVersion(detail.version);
+            }
+            setEditingCharges(next);
+          }}>
+          {chargeEditor}
+        </PaymentSection>}
+        {pending && <PaymentSection label={detail.lines.length > 1 ? 'Cancel enrollments' : 'Cancel enrollment'} icon={XCircle} tone="danger"
+          disabled={busy || (!cancelling && (!safe || collecting || editingCharges))} open={cancelling}
+          onToggle={next => { setCancelConfirmed(false); setCancelling(next); }}>
+          {cancellationForm}
+        </PaymentSection>}
+        {paid && (detail.undo_payment_issue ? <p>Undo payment is unavailable. {detail.undo_payment_issue}</p> :
+          <PaymentSection label="Undo payment" icon={Undo2} tone="danger" open={undoOpen}
+            disabled={busy || (!undoOpen && (!safe || addingReceipt))}
+            onToggle={next => { setUndoReason(''); setUndoVersion(next ? detail.version : null); }}>
+            {undoForm}
+          </PaymentSection>)}
+      </PaymentSection>}
+      <BillingChecks issues={renewalNotes} presentation="renewal" />
+    </div>;
+  }
+  return <div className="space-y-4">
+    <PaymentSummary detail={detail} onOpenEnrollment={onOpenEnrollment} flat={presentation === 'default'} autopay={presentation === 'autopay'} />
+    {warnings}
     {detail.status === 'Pending Payment' && presentation !== 'autopay' && <div className="flex flex-wrap gap-2">
       {auth.isAdmin && canWrite && <Button size="sm" icon={CreditCard} variant="primary" disabled={!safe || busy || !!detail.batch_action_issue} onClick={() => { setCollecting(value => !value); setCancelling(false); setEditingCharges(false); }}>Record payment</Button>}
       {auth.isAdmin && canWrite && (canEditMaterials || hasDeduction) && <Button size="sm" variant="secondary" disabled={busy || !safe || !!detail.batch_action_issue} title={detail.batch_action_issue || undefined} aria-expanded={editingCharges} aria-controls={chargeRegionId} onClick={() => {
@@ -410,32 +512,11 @@ function PaymentContent({ action, onActionClose, presentation, detail, onUpdate,
       ? <section className="space-y-3 rounded border border-line p-3"><h3 className="text-sm font-semibold">Coupon receipt</h3>{receiptEntryForm}</section>
       : auth.isAdmin && canWrite && <details className="rounded border border-line p-3"><summary className="cursor-pointer text-sm">Add KMS receipt (optional)</summary><div className="mt-3">{receiptEntryForm}</div></details>)}
 
-    <BillingSupplementaryPayments detail={detail} canWrite={canWrite && auth.isAdmin && !sourceBlocked && !unverified} onUpdate={onUpdate} onBusyChange={onBusyChange} />
-    <section aria-label="Enrollment sessions" className="space-y-3 border-t border-line pt-3">
-      {presentation !== 'renewal' ? <section aria-label="Linked enrollments" className="space-y-4">
-        {presentation === 'default' && <p className="text-xs text-ink-subtle">Coverage: {formatShortDate(detail.review.period.first_lesson_date)} to {formatShortDate(detail.review.period.last_lesson_date)}</p>}
-        {detail.lines.map(line => <div key={line.enrollment_id} className="space-y-2">
-          <div className={presentation === 'autopay' ? 'flex flex-wrap items-center justify-between gap-2 text-sm' : 'flex flex-wrap items-center justify-between gap-2 text-xs'}>
-            {onOpenEnrollment ? <button type="button" className="font-medium text-accent-ink hover:underline" onClick={() => onOpenEnrollment(line.enrollment_id)}>Enrollment #{line.enrollment_id}</button> : <Link className="font-medium text-accent-ink hover:underline" href={`/enrollments/${line.enrollment_id}`}>Enrollment #{line.enrollment_id}</Link>}
-            <span className="text-ink-subtle">{line.tutor_name}</span>
-          </div>
-          {presentation === 'autopay' && <AutopaySchedule detail={detail} slotIndex={line.slot_index} count={line.lesson_count} />}
-          <BillingEnrollmentSessions enrollmentId={line.enrollment_id} studentId={detail.student_id} />
-        </div>)}
-      </section> : detail.lines.map(line => <div key={line.enrollment_id} className="space-y-2">{detail.lines.length > 1 && <h4 className="text-sm font-medium">Enrollment #{line.enrollment_id}</h4>}<BillingEnrollmentSessions enrollmentId={line.enrollment_id} studentId={detail.student_id} /></div>)}
-    </section>
+    {supplements}
+    {sessions}
     <BillingChecks issues={renewalNotes} presentation="renewal" />
-    <details className="border-t border-line pt-3"><summary className="cursor-pointer text-sm">Payment history</summary><ol className="mt-3 space-y-2 text-xs">{detail.history.map((event, index) => <li key={index}>{({ schedule_adjusted: 'Enrollment schedule updated', supplement_paid: 'Additional tuition received', charges: 'Charges updated', confirmed: 'Enrollment created', sent: 'Message marked sent', paid: 'Payment recorded', payment_undone: 'Payment undone', receipt: 'KMS receipt recorded', kms_receipt: 'KMS receipt linked automatically', cancelled: 'Enrollment cancelled', cancel: 'Enrollment cancelled' } as Record<string, string>)[event.kind] ?? event.kind} by {event.actor_name} on {formatShortDate(event.created_at)}
-        {event.kind === 'paid' && event.total != null && <p className="mt-1">
-          {formatMOP(event.total, 0)} via {event.received_method === 'bank_transfer' ? 'Bank transfer' : event.received_method === 'autopay' ? 'Autopay' : 'Cash'}
-          {event.payment_date && ` on ${formatShortDate(event.payment_date)}`}
-        </p>}
-        {event.reason && <p className="mt-1 whitespace-pre-wrap break-words">{event.reason}
-          {event.previous_total != null && event.total != null && ` (${formatMOP(event.previous_total, 0)} → ${formatMOP(event.total, 0)})`}
-        </p>}
-      </li>)}</ol></details>
-    {notice && <p ref={resultNotice} tabIndex={-1} role={notice.error ? 'alert' : 'status'} className="text-sm">{notice.text}</p>}
-    {unverified && <Button size="sm" disabled={busy} onClick={() => { void run('refresh'); }}>Refresh payment</Button>}
+    <details className="border-t border-line pt-3"><summary className="cursor-pointer text-sm">Payment history</summary>{history}</details>
+    {feedback}
   </div>;
 }
 
@@ -455,21 +536,23 @@ function AutopaySchedule({ detail, slotIndex, count }: { detail: BillingPaymentD
   </div>;
 }
 
-function PaymentSummary({ detail, onOpenEnrollment, flat = false, autopay = false }: { flat?: boolean; autopay?: boolean; detail: BillingPaymentDetail; onOpenEnrollment?: (id: number) => void }) {
+function PaymentSummary({ journey, detail, onOpenEnrollment, flat = false, autopay = false }: { journey?: boolean; flat?: boolean; autopay?: boolean; detail: BillingPaymentDetail; onOpenEnrollment?: (id: number) => void }) {
   const period = detail.review.period;
   const multiple = detail.lines.length > 1;
   const breakdown = period.deductions.length > 0 || period.materials_fee !== 0;
   const status = billingPaymentStatus(detail);
+  const feeDetails = breakdown && <dl aria-label="Fee breakdown" className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-sm">
+      <dt className="text-ink-subtle">Tuition</dt><dd>{formatMOP(period.gross_tuition, 0)}</dd>
+      {period.deductions.map((deduction, index) => <div key={index} className="contents"><dt className="text-ink-subtle">{deduction.kind === 'trial' ? 'Trial deduction' : deduction.kind === 'staff' ? 'Staff voucher' : 'Coupon'}</dt><dd>−{formatMOP(deduction.amount, 0)}</dd></div>)}
+      {period.materials_fee !== 0 && <><dt className="text-ink-subtle">Materials fee</dt><dd>{period.materials_fee === null ? 'To confirm' : formatMOP(period.materials_fee, 0)}</dd></>}
+    </dl>;
+  if (journey) return <JourneyPaymentSummary detail={detail} breakdown={feeDetails} />;
   if (flat) return <section aria-label="Enrollment fee" className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h3 className="text-xs font-medium text-ink-subtle">{multiple ? 'Combined payment total' : 'Payment total'}</h3><p className="text-2xl font-semibold tabular-nums">{period.total_fee === null ? 'To confirm' : formatMOP(period.total_fee, 0)}</p></div>
       <BillingPaymentStatus detail={detail} />
     </div>
-    {breakdown && <dl aria-label="Fee breakdown" className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-sm">
-      <dt className="text-ink-subtle">Tuition</dt><dd>{formatMOP(period.gross_tuition, 0)}</dd>
-      {period.deductions.map((deduction, index) => <div key={index} className="contents"><dt className="text-ink-subtle">{deduction.kind === 'trial' ? 'Trial deduction' : deduction.kind === 'staff' ? 'Staff voucher' : 'Coupon'}</dt><dd>−{formatMOP(deduction.amount, 0)}</dd></div>)}
-      {period.materials_fee !== 0 && <><dt className="text-ink-subtle">Materials fee</dt><dd>{period.materials_fee === null ? 'To confirm' : formatMOP(period.materials_fee, 0)}</dd></>}
-    </dl>}
+    {feeDetails}
     {detail.status === 'Pending Payment' && <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-t border-line pt-3 text-xs">
       <dt className="text-ink-subtle">Collection</dt><dd className="text-right"><PaymentMethodBadge method={period.collection.method} /></dd>
       <dt className="text-ink-subtle">{period.collection.method === 'manual' ? 'Pay before' : 'Debit dates'}</dt><dd className="text-right">{period.collection.method === 'manual' ? formatShortDate(period.collection.due_before_lesson) : `${formatShortDate(period.collection.debit_from)} to ${formatShortDate(period.collection.debit_to)}`}</dd>

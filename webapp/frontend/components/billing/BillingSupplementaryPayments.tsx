@@ -9,22 +9,24 @@ import { formatMOP, formatShortDate, plural } from '@/lib/formatters';
 import { shareOrCopy } from '@/lib/share';
 import type { BillingPaymentDetail, BillingSupplementDetail } from '@/types/billing';
 
-export function BillingSupplementaryPayments({ detail, canWrite, onUpdate, onBusyChange, collectionOnly = false }: {
+export function BillingSupplementaryPayments({ detail, canWrite, onUpdate, onBusyChange, onWrite, collectionOnly = false }: {
   detail: BillingPaymentDetail; canWrite: boolean; collectionOnly?: boolean;
   onUpdate: (detail: BillingPaymentDetail, changed?: boolean) => Promise<void>;
+  onWrite?: (started: boolean) => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
   if (!detail.supplementary_payments?.length) return null;
   return <section aria-label="Supplementary payments" className="space-y-3 border-t border-line pt-3">
     <h3 className="text-sm font-semibold">Additional sessions</h3>
     {!collectionOnly && (detail.outstanding_supplement_amount ?? 0) > 0 && <p className="text-sm">Partially paid. Additional tuition outstanding: {formatMOP(detail.outstanding_supplement_amount!, 0)}.</p>}
-    {detail.supplementary_payments.map(item => <Supplement collectionOnly={collectionOnly} key={item.id} item={item} detail={detail} canWrite={canWrite && detail.review_issues.length === 0} onUpdate={onUpdate} onBusyChange={onBusyChange} />)}
+    {detail.supplementary_payments.map(item => <Supplement onWrite={onWrite} collectionOnly={collectionOnly} key={item.id} item={item} detail={detail} canWrite={canWrite && detail.review_issues.length === 0} onUpdate={onUpdate} onBusyChange={onBusyChange} />)}
   </section>;
 }
 
-function Supplement({ item, detail, canWrite, onUpdate, onBusyChange, collectionOnly }: {
+function Supplement({ item, detail, canWrite, onUpdate, onBusyChange, onWrite, collectionOnly }: {
   collectionOnly?: boolean; item: BillingSupplementDetail; detail: BillingPaymentDetail; canWrite: boolean;
   onUpdate: (detail: BillingPaymentDetail, changed?: boolean) => Promise<void>;
+  onWrite?: (started: boolean) => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
   const [date, setDate] = useState(billingToday);
@@ -44,6 +46,7 @@ function Supplement({ item, detail, canWrite, onUpdate, onBusyChange, collection
     const body = retry.current ?? { idempotency_key: crypto.randomUUID(), expected_version: detail.version, supplement_id: item.id, enrollment_id: item.enrollment_id,
       amount: item.amount, payment_date: date, method, receipt_reference: receipt.trim() || null };
     retry.current = body;
+    onWrite?.(true);
     try {
       const next = await billingAPI.supplementPaid(detail.id, body);
       const paid = next.supplementary_payments?.find(value => value.id === body.supplement_id && value.enrollment_id === body.enrollment_id);
@@ -56,6 +59,7 @@ function Supplement({ item, detail, canWrite, onUpdate, onBusyChange, collection
       if (active.current) setRetrying(uncertain);
       if (active.current) setNotice(error instanceof Error ? error.message : 'Could not record this payment.');
     } finally {
+      onWrite?.(false);
       running.current = false;
       if (active.current) { setBusy(false); onBusyChange?.(retry.current !== null); }
     }

@@ -147,7 +147,7 @@ export function JourneyPaymentList({ items, studentId, onOpen, onChanged }: Prop
                     type="button"
                     className={
                       'cursor-pointer after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring ' +
-                      (primary ? 'ml-auto flex w-full @[450px]:w-auto' : 'block !m-0')
+                      (primary ? 'ml-auto flex w-full @[450px]:w-auto' : 'absolute inset-0 !m-0 h-full w-full')
                     }
                     aria-label={`Open payment for ${range}, ${fee}`}
                     onClick={(event) => onOpen(item.id, event.currentTarget)}

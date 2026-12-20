@@ -175,7 +175,7 @@ describe('billing source review', () => {
 
   it('clears the saved notice after its draft is discarded', async () => {
     mocks.options.mockResolvedValue({ draft_storage_available: true });
-    mocks.drafts.mockResolvedValue([{ id: 'synthetic-draft', student_id: 12, state: 'active' }]);
+    mocks.drafts.mockResolvedValue([{ id: 'synthetic-draft', student_id: 12, state: 'active' }, { id: 'done', student_id: 12, confirmed_payment_id: 'p1' }, { id: 'old', student_id: 12, state: 'discarded' }]);
     show(<StudentBillingJourney studentId={12} />);
     await screen.findByRole('tab', { name: 'Drafts 1' });
     act(() => mocks.previewProps.mock.lastCall?.[0].onDraftSaved(savedDraft()));
@@ -184,7 +184,7 @@ describe('billing source review', () => {
     act(() => { props.onDraftClosed(); props.onDiscarded('synthetic-draft'); });
     expect(mocks.savedDraftProps.mock.lastCall?.[0]).toEqual(expect.objectContaining({ initialDraftId: null, savedRevision: undefined }));
     expect(screen.queryByRole('button', { name: 'Open draft' })).not.toBeInTheDocument();
-    await screen.findByRole('tab', { name: 'Drafts 0' });
+    await screen.findByRole('tab', { name: 'Drafts' });
   });
 
   it('opens the confirmed payment and refreshes sources after creating a reviewed enrollment', async () => {
@@ -238,7 +238,7 @@ describe('billing source review', () => {
     await screen.findByRole('tab', { name: /^Drafts\b/ });
     act(() => mocks.previewProps.mock.lastCall?.[0].onDraftSaved(savedDraft()));
     expect(mocks.savedDraftProps.mock.lastCall?.[0]).toEqual(expect.objectContaining({ initialDraftId: 'synthetic-draft', savedRevision: 3, workflowWritesAvailable: false }));
-    await screen.findByRole('tab', { name: 'Drafts 0' });
+    await screen.findByRole('tab', { name: 'Drafts' });
     expect(screen.getByRole('tab', { name: /^Drafts\b/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('button', { name: 'Revise synthetic draft' })).toBeVisible();
     fireEvent.keyDown(screen.getByRole('tab', { name: /^Drafts\b/ }), { key: 'ArrowRight' });

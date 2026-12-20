@@ -59,11 +59,11 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
   // Share the list cache so the tab count follows saved and discarded drafts.
   const draftIdentity = JSON.stringify([studentId, scope, billingDraftAuthScope(auth), savedRefresh]);
   const { data: drafts, mutate: refreshDrafts } = useSWR(
-    storageAvailable ? ['billing-saved-drafts', draftIdentity, false] : null,
-    () => billingAPI.studentDrafts(studentId, undefined, tutorId),
+    storageAvailable ? ['billing-saved-drafts', draftIdentity, true] : null,
+    () => billingAPI.studentDrafts(studentId, undefined, tutorId, true),
     { keepPreviousData: false },
   );
-  const draftCount = drafts?.filter(draft => draft.student_id === studentId && draft.state !== 'discarded').length;
+  const draftCount = drafts?.filter(draft => draft.student_id === studentId && draft.state !== 'discarded' && !draft.confirmed_payment_id).length;
   const activeView = view === 'payments' && !workflowAvailable || view === 'drafts' && !storageAvailable ? 'journey' : view;
   const { data, error, isLoading, isValidating, mutate } = useSWR(
     ['billing-student-context', scope, studentId, basis, selection],
@@ -172,7 +172,7 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
       </section>
       <div role="tablist" aria-label="Student payment views" className="flex justify-between gap-x-2 border-b border-line sm:justify-start sm:gap-4">
         {([{ value: 'journey', label: 'Overview', icon: Route }, ...(workflowAvailable ? [{ value: 'payments' as const, label: 'Payments', icon: CreditCard }] : []), ...(storageAvailable ? [{ value: 'drafts' as const, label: 'Drafts', icon: FileClock }] : [])] as const).map(tab => <button key={tab.value} type="button" role="tab" id={`${tabId}-${tab.value}-tab`} aria-controls={`${tabId}-${tab.value}-panel`} aria-selected={activeView === tab.value} tabIndex={activeView === tab.value ? 0 : -1} onKeyDown={changeTab} onClick={() => showTab(tab.value)} className={cn('flex shrink-0 items-center gap-1.5 border-b-2 px-0 pb-2 text-[13px] sm:px-1 sm:text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', activeView === tab.value ? 'border-primary text-accent-ink' : 'border-transparent text-ink-subtle hover:text-foreground')}>
-          <tab.icon className="hidden h-4 w-4 sm:block" aria-hidden="true" />{tab.label}{' '}{tab.value === 'drafts' && draftCount !== undefined && <span className="hidden sm:inline"><Badge>{draftCount}</Badge></span>}
+          <tab.icon className="hidden h-4 w-4 sm:block" aria-hidden="true" />{tab.label}{' '}{tab.value === 'drafts' && !!draftCount && <span><Badge>{draftCount}</Badge></span>}
         </button>)}
       </div>
       {savedDraft && !draftToOpen && <div role="status" className="flex flex-wrap items-center gap-2 text-sm"><span>Draft saved. Revision {savedDraft.revision}.</span><Button size="sm" variant="quiet" onClick={() => { setDraftToOpen(savedDraft.id); setView('drafts'); }}>Open draft</Button></div>}
@@ -196,10 +196,10 @@ function JourneyContent({ studentId, tutorId, scope, initialBasis }: { studentId
         {activeView === 'drafts' && <BillingSavedDrafts studentId={studentId} scope={scope} refreshKey={savedRefresh} initialDraftId={draftToOpen} savedRevision={savedDraft?.revision}
           onOpenPayment={id => { setPaymentId(id); setView('payments'); }}
           onDraftClosed={() => setDraftToOpen(null)}
-          onDiscarded={id => { if (revisionTarget?.id === id) cancelRevision(); if (savedDraft?.id === id) setSavedDraft(null); void refreshDrafts(items => items?.filter(draft => draft.id !== id), false); }} onRevise={reviseDraft} workflowAvailable={workflowAvailable} workflowWritesAvailable={workflowWritesAvailable} onConfirmed={payment => { setRestoredReview(null); setRestoredScenario(null); setRevisionTarget(undefined); setPaymentId(payment.id); setSavedDraft(null); setSavedRefresh(value => value + 1); setView('payments'); invalidateCaches('enrollments', { studentId }); void mutate(); }} />}
+          onDiscarded={id => { if (revisionTarget?.id === id) cancelRevision(); if (savedDraft?.id === id) setSavedDraft(null); void refreshDrafts(items => items?.map(draft => draft.id === id ? { ...draft, state: "discarded" as const } : draft), false); }} onRevise={reviseDraft} workflowAvailable={workflowAvailable} workflowWritesAvailable={workflowWritesAvailable} onConfirmed={payment => { setRestoredReview(null); setRestoredScenario(null); setRevisionTarget(undefined); setPaymentId(payment.id); setSavedDraft(null); setSavedRefresh(value => value + 1); setView('payments'); invalidateCaches('enrollments', { studentId }); void mutate(); }} />}
       </section>}
       {workflowAvailable && <section role="tabpanel" id={`${tabId}-payments-panel`} aria-labelledby={`${tabId}-payments-tab`} hidden={activeView !== 'payments'} className="space-y-3">
-        {activeView === 'payments' && <BillingPayments canWrite={workflowWritesAvailable} key={paymentId ?? 'payments'} studentId={studentId} initialPaymentId={paymentId} refreshKey={savedRefresh} onChanged={() => { setSavedRefresh(value => value + 1); invalidateCaches('enrollments', { studentId }); void mutate(); }} />}
+        {activeView === 'payments' && <BillingPayments presentation="journey" canWrite={workflowWritesAvailable} key={paymentId ?? 'payments'} studentId={studentId} initialPaymentId={paymentId} refreshKey={savedRefresh} onChanged={() => { setSavedRefresh(value => value + 1); invalidateCaches('enrollments', { studentId }); void mutate(); }} />}
       </section>}
     </>}
   </div></PageSurface>;
