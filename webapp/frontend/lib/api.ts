@@ -1221,6 +1221,8 @@ export const curriculumAPI = {
  */
 export function recordFeatureEvents(events: FeatureEventIn[]): void {
   if (events.length === 0) return;
+  // Synthetic demo visits must never count as staff activity.
+  if (typeof window !== 'undefined' && '__CSM_READ_ONLY_CHECK__' in window && window.__CSM_READ_ONLY_CHECK__ === true) return;
   fetchAPI<{ recorded: number }>('/events', {
     method: 'POST',
     body: JSON.stringify({ events }),

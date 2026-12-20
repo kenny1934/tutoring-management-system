@@ -42,7 +42,11 @@ async function smoke(input) {
         const hostname = new URL(input.frontend).hostname;
         await context.addCookies([{ name: 'access_token', value: input.token,
           domain: hostname, path: '/', httpOnly: true, secure: true, sameSite: 'Lax' }]);
-        await context.addInitScript(theme => localStorage.setItem('theme', theme), mobile ? 'dark' : 'light');
+        await context.addInitScript(theme => {
+          // Prevent synthetic visits from generating analytics. Still reject every write below.
+          window.__CSM_READ_ONLY_CHECK__ = true;
+          localStorage.setItem('theme', theme);
+        }, mobile ? 'dark' : 'light');
         let blocked = 0, proxyErrors = 0, failures = 0;
         const pending = new Set();
         await context.route('**/*', async intercepted => {
