@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/controls';
@@ -14,17 +14,20 @@ interface BillingCouponEnrollmentLinkProps {
   enrollmentId: number;
   studentId: number;
   disabled?: boolean;
+  children?: ReactNode;
+  label?: string;
+  className?: string;
   onChanged?: () => void;
 }
 
-/** Opens the teaching record without losing the coupon check underneath. */
+/** Opens the teaching record without leaving the current billing task. */
 export function BillingCouponEnrollmentLink(props: BillingCouponEnrollmentLinkProps) {
   const auth = useAuth();
   const scope = JSON.stringify([billingDraftAuthScope(auth), props.studentId, props.enrollmentId]);
   return <EnrollmentLink key={scope} {...props} scope={scope} canRead={!!auth.user && !auth.isLoading} />;
 }
 
-function EnrollmentLink({ enrollmentId, studentId, disabled = false, onChanged, scope, canRead }: BillingCouponEnrollmentLinkProps & { scope: string; canRead: boolean }) {
+function EnrollmentLink({ children, label, className, enrollmentId, studentId, disabled = false, onChanged, scope, canRead }: BillingCouponEnrollmentLinkProps & { scope: string; canRead: boolean }) {
   const [selection, setSelection] = useState<{ request: number; position: { x: number; y: number } } | null>(null);
   const request = useRef(0);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -56,8 +59,8 @@ function EnrollmentLink({ enrollmentId, studentId, disabled = false, onChanged, 
   return <span className="inline-flex min-w-0 flex-col items-start gap-1">
     <button ref={trigger} type="button" disabled={!available || loading} aria-haspopup="dialog" aria-expanded={visible} aria-busy={loading || undefined}
       onClick={event => { event.stopPropagation(); open(); }}
-      className="inline-flex items-center gap-1 rounded text-left font-medium text-accent-ink underline decoration-accent-ink/40 underline-offset-2 hover:decoration-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60">
-      Enrollment #{enrollmentId}{loading && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+      aria-label={label} className={className ?? "inline-flex items-center gap-1 rounded text-left font-medium text-accent-ink underline decoration-accent-ink/40 underline-offset-2 hover:decoration-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60"}>
+      {children ?? `Enrollment #${enrollmentId}`}{loading && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
     </button>
     {loading && <span role="status" className="text-xs text-ink-subtle">Opening enrollment…</span>}
     {failed && <span role="alert" className="flex flex-wrap items-center gap-2 text-xs"><span>Could not open this enrollment.</span><Button size="sm" variant="quiet" onClick={event => { event.stopPropagation(); open(); }}>Retry</Button></span>}
