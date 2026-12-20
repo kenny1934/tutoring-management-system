@@ -1,24 +1,42 @@
 # Changelog
 
+## [2.4.41](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.40...v2.4.41) (2026-12-20)
+
+### Improvements
+
+* **Payment journey**: Review upcoming fees and return to the student or filtered list you opened them from.
+* **Payment details**: Check payment notes, receipts and linked enrolments, then open the fee message without leaving the payment.
+* **Saved drafts**: Review lesson dates and fees before creating an enrolment, with completed and discarded drafts kept in history.
+
+### Bug Fixes
+
+* **Saving payments**: Payment and enrolment windows stay open until the save finishes.
+
 ## [2.4.40](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.39...v2.4.40) (2026-12-19)
 
-### Features
+### New Features
 
 * **Enrolment dates**: You can set an end date for a new enrolment or renewal to cover extra lessons paid for in advance.
+
+### Improvements
+
 * **Session preview**: You can check lessons by month, see holidays and skipped dates, and keep the total fee in view as you scroll.
 
 ## [2.4.39](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.38...v2.4.39) (2026-12-18)
 
-### Features
+### Improvements
 
 * **Autopay overview**: You can create a bank file from Ready, resume unfinished bank runs and open unpaid manual payments from Skipped.
 * **Payment details**: You can see payment notes, check when the debit window has passed and record missing bank authorisation.
 
 ## [2.4.38](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.37...v2.4.38) (2026-12-17)
 
-### Features
+### New Features
 
 * **Autopay preparation**: You can record payments already received by transfer or cash and choose whether to include earlier unpaid fees in the next bank file.
+
+### Improvements
+
 * **Bank results**: You can compare bank results with payment notes and enrolment changes, verify matching date groups together and track retries.
 
 ## [2.4.37](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.36...v2.4.37) (2026-12-16)

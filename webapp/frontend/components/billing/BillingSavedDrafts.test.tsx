@@ -5,9 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BillingSavedDrafts } from './BillingSavedDrafts';
 import type { BillingDraftDetail, BillingDraftSummary } from '@/types/billing';
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), list: vi.fn(), draft: vi.fn(), discard: vi.fn(), preferences: vi.fn(), clipboard: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), list: vi.fn(), draft: vi.fn(), discard: vi.fn(), confirm: vi.fn(), preferences: vi.fn(), clipboard: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
-vi.mock('@/lib/billing-api', () => ({ billingAPI: { studentDrafts: mocks.list, draft: mocks.draft, discardDraft: mocks.discard, preferences: mocks.preferences } }));
+vi.mock('@/lib/billing-api', () => ({ billingAPI: { studentDrafts: mocks.list, draft: mocks.draft, discardDraft: mocks.discard, confirmDraft: mocks.confirm, preferences: mocks.preferences } }));
 function detail(): BillingDraftDetail {
   return { id: 'draft-1', student_id: 4, current_revision: 2, revision: 2, note: 'Parent chose manual.', created_at: '2026-10-18T12:00:00+08:00', created_by_name: 'Admin', can_copy: true, stale_reasons: [],
     history: [{ revision: 2, created_at: '2026-10-18T12:00:00+08:00', created_by_name: 'Admin', note: 'Parent chose manual.' }, { revision: 1, created_at: '2026-10-17T12:00:00+08:00', created_by_name: 'Tutor', note: null }],
@@ -29,7 +29,15 @@ beforeEach(() => {
   mocks.list.mockReset().mockResolvedValue([summary]); mocks.draft.mockReset().mockResolvedValue(detail()); mocks.clipboard.mockReset().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: mocks.clipboard } });
 });
-async function open() { fireEvent.click(await screen.findByRole('button', { name: 'View draft' })); return await screen.findByRole('textbox', { name: 'Chinese fee message' }); }
+async function expand(name: string) {
+  const button = await screen.findByRole('button', { name });
+  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button);
+}
+async function open() {
+  fireEvent.click(await screen.findByRole('button', { name: /^(Review|View) draft$/ }));
+  await expand('Fee message');
+  return screen.findByRole('textbox', { name: 'Chinese fee message' });
+}
 
 describe('saved payment drafts', () => {
   it('shows the exact saved draft inline with the gated creation step and history', async () => {
@@ -38,8 +46,9 @@ describe('saved payment drafts', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Saved drafts' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create enrollment' })).toBeDisabled();
-    expect(screen.getByRole('combobox', { name: 'Draft revision' })).toHaveValue('2');
+    expect(screen.getByText('Revision 2')).toBeVisible();
     expect(mocks.preferences).not.toHaveBeenCalled();
+    await expand('Fee message');
     fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
     await waitFor(() => expect(mocks.clipboard).toHaveBeenCalledWith('中文收費通知'));
     expect(mocks.draft).toHaveBeenCalledTimes(2);
@@ -68,18 +77,21 @@ describe('saved payment drafts', () => {
 
   it('does not restore copied feedback after leaving and returning to the same draft scope', async () => {
     const view = render(<BillingSavedDrafts inline studentId={4} scope="admin" initialDraftId="draft-1" />, { wrapper: Wrapper });
+    await expand('Fee message');
     fireEvent.click(await screen.findByRole('button', { name: 'Copy message' }));
     await screen.findByRole('button', { name: 'Copied' });
     view.rerender(<BillingSavedDrafts inline studentId={4} scope="other" initialDraftId="draft-1" />);
+    await expand('Fee message');
     await screen.findByRole('button', { name: 'Copy message' });
     view.rerender(<BillingSavedDrafts inline studentId={4} scope="admin" initialDraftId="draft-1" />);
+    await expand('Fee message');
     await screen.findByRole('button', { name: 'Copy message' });
     expect(screen.queryByText('Message copied.')).not.toBeInTheDocument();
   });
 
   it('opens the exact saved draft with a visible creation step while workflow storage is unavailable', async () => {
     render(<BillingSavedDrafts studentId={4} scope="admin" initialDraftId="draft-1" savedRevision={2} />, { wrapper: Wrapper });
-    const dialog = await screen.findByRole('dialog', { name: 'Saved payment draft' });
+    const dialog = await screen.findByRole('dialog', { name: /Saved payment draft|Draft \/|Revision 1/ });
     await within(dialog).findByText('Draft saved. Revision 2.');
     expect(within(dialog).getByRole('button', { name: 'Create enrollment' })).toBeDisabled();
     expect(within(dialog).getByText('Enrollment creation is not enabled yet.')).toBeInTheDocument();
@@ -89,12 +101,32 @@ describe('saved payment drafts', () => {
 
   it('makes the creation step available directly from a writable saved draft', async () => {
     render(<BillingSavedDrafts studentId={4} scope="admin" workflowAvailable workflowWritesAvailable onConfirmed={vi.fn()} />, { wrapper: Wrapper });
-    fireEvent.click(await screen.findByRole('button', { name: 'Review & create enrollment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review draft' }));
     await screen.findByRole('checkbox', { name: 'I checked the session dates and total fee.' });
     const create = screen.getByRole('region', { name: 'Create reviewed enrollment' });
+    await waitFor(() => expect(screen.getByText('Session preview')).toBeVisible());
+    await expand('Fee message');
     const message = screen.getByRole('region', { name: 'Fee message preview' });
     expect(create.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(create).getByRole('button', { name: 'Create enrollment' })).toBeDisabled();
+  });
+
+  it('keeps the review open during creation and releases it after a failed save', async () => {
+    let fail!: (error: Error) => void;
+    mocks.confirm.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    render(<BillingSavedDrafts studentId={4} scope="admin" workflowAvailable workflowWritesAvailable onConfirmed={vi.fn()} />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole('button', { name: 'Review draft' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /checked the session dates/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create enrollment' }));
+    const close = screen.getByRole('button', { name: 'Close modal' });
+    expect(close).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(close);
+    fail(new Error('Creation failed.'));
+    await screen.findByText('Creation failed.');
+    await waitFor(() => expect(close).toBeEnabled());
+    fireEvent.click(close);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('discards only after confirmation and preserves the retry token and accessible history', async () => {
@@ -102,6 +134,8 @@ describe('saved payment drafts', () => {
     const onDiscarded = vi.fn();
     mocks.discard.mockRejectedValueOnce(new Error('Connection interrupted.')).mockResolvedValue(discarded);
     render(<BillingSavedDrafts studentId={4} scope="admin" onDiscarded={onDiscarded} />, { wrapper: Wrapper });
+    await open();
+    await expand('More actions');
     fireEvent.click(await screen.findByRole('button', { name: 'Discard draft' }));
     await screen.findByText('Discard draft?');
     expect(mocks.discard).not.toHaveBeenCalled();
@@ -114,11 +148,9 @@ describe('saved payment drafts', () => {
     await screen.findByText('Draft discarded.');
     expect(onDiscarded).toHaveBeenCalledWith('draft-1');
     expect(mocks.discard).toHaveBeenNthCalledWith(2, 'draft-1', { expected_revision: 2, idempotency_key: token }, expect.any(AbortSignal));
-    expect(screen.queryByRole('button', { name: 'View draft' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Show discarded' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'View history' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View draft' }));
     expect(mocks.list).toHaveBeenLastCalledWith(4, undefined, undefined, true);
-    const dialog = await screen.findByRole('dialog', { name: 'Saved payment draft' });
+    const dialog = await screen.findByRole('dialog', { name: /Saved payment draft|Draft \/|Revision 1/ });
     await within(dialog).findByText('Discarded');
     expect(within(dialog).queryByRole('button', { name: /Create enrollment|Revise draft|Discard draft|Copy message/ })).not.toBeInTheDocument();
   });
@@ -127,7 +159,8 @@ describe('saved payment drafts', () => {
     const user = userEvent.setup();
     render(<BillingSavedDrafts studentId={4} scope="admin" />, { wrapper: Wrapper });
     await open();
-    const dialog = screen.getByRole('dialog', { name: 'Saved payment draft' });
+    const dialog = screen.getByRole('dialog', { name: /Saved payment draft|Draft \/|Revision 1/ });
+    await expand('More actions');
     await user.click(within(dialog).getByRole('button', { name: 'Discard draft' }));
     const keep = await screen.findByRole('button', { name: 'Keep draft' });
     await waitFor(() => expect(keep).toHaveFocus());
@@ -137,7 +170,7 @@ describe('saved payment drafts', () => {
     await waitFor(() => expect(keep).toHaveFocus());
     await user.keyboard('{Escape}');
     expect(screen.queryByText('Discard draft?')).not.toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Saved payment draft' })).toBe(dialog);
+    expect(screen.getByRole('dialog', { name: /Saved payment draft|Draft \/|Revision 1/ })).toBe(dialog);
     expect(within(dialog).getByRole('textbox', { name: 'Chinese fee message' })).toBeInTheDocument();
     expect(mocks.discard).not.toHaveBeenCalled();
   });
@@ -150,15 +183,16 @@ describe('saved payment drafts', () => {
     const discarded = { ...detail(), state: 'discarded' as const, current_revision: 3, revision: 3 };
     mocks.discard.mockResolvedValue(discarded);
     mocks.list.mockImplementation((_student: number, _signal: unknown, _tutor: unknown, includeDiscarded?: boolean) => Promise.resolve(includeDiscarded ? [{ ...summary, state: 'discarded', current_revision: 3 }] : []));
+    await open();
+    await expand('More actions');
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
     await screen.findByText('Discard draft?');
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
     await screen.findByText('Draft discarded.');
     let resolve!: (value: BillingDraftDetail) => void;
     mocks.draft.mockImplementation(() => new Promise<BillingDraftDetail>(done => { resolve = done; }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Show discarded' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'View history' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Saved payment draft' });
+    fireEvent.click(await screen.findByRole('button', { name: 'View draft' }));
+    const dialog = await screen.findByRole('dialog', { name: /Saved payment draft|Draft \/|Revision 1/ });
     expect(within(dialog).getByText('Discarded')).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: /Create enrollment|Revise draft|Discard draft|Copy message/ })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
@@ -171,11 +205,15 @@ describe('saved payment drafts', () => {
     mocks.discard.mockImplementation(() => new Promise<BillingDraftDetail>(done => { resolve = done; }));
     const onDiscarded = vi.fn();
     const { rerender } = render(<BillingSavedDrafts studentId={4} scope="admin" onDiscarded={onDiscarded} />, { wrapper: Wrapper });
+    await open();
+    await expand('More actions');
     fireEvent.click(await screen.findByRole('button', { name: 'Discard draft' }));
     await screen.findByText('Discard draft?');
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
     await waitFor(() => expect(resolve).toBeTypeOf('function'));
     rerender(<BillingSavedDrafts studentId={4} scope="admin-refreshed" onDiscarded={onDiscarded} />);
+    await open();
+    await expand('More actions');
     expect(await screen.findByRole('button', { name: 'Discard draft' })).not.toBeDisabled();
     await act(async () => resolve({ ...detail(), state: 'discarded' }));
     expect(onDiscarded).not.toHaveBeenCalled();
@@ -186,14 +224,16 @@ describe('saved payment drafts', () => {
 
   it('does not reopen a dismissed saved draft when the list refreshes', async () => {
     const { rerender } = render(<BillingSavedDrafts studentId={4} scope="admin" initialDraftId="draft-1" savedRevision={2} refreshKey={1} />, { wrapper: Wrapper });
+    await expand('Fee message');
     await screen.findByRole('textbox', { name: 'Chinese fee message' });
     fireEvent.click(screen.getByRole('button', { name: 'Close modal' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     rerender(<BillingSavedDrafts studentId={4} scope="admin" initialDraftId="draft-1" savedRevision={2} refreshKey={2} />);
-    await screen.findByRole('button', { name: 'View draft' });
+    await screen.findByRole('button', { name: 'Review draft' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     rerender(<BillingSavedDrafts studentId={4} scope="admin" initialDraftId={null} savedRevision={2} refreshKey={2} />);
     rerender(<BillingSavedDrafts studentId={4} scope="admin" initialDraftId="draft-1" savedRevision={2} refreshKey={2} />);
+    await expand('Fee message');
     await screen.findByRole('textbox', { name: 'Chinese fee message' });
   });
 
@@ -202,11 +242,10 @@ describe('saved payment drafts', () => {
     mocks.list.mockResolvedValue([{ ...summary, state: 'discarded' }]);
     mocks.draft.mockResolvedValue(discarded);
     render(<BillingSavedDrafts studentId={4} scope="admin" workflowAvailable workflowWritesAvailable onConfirmed={vi.fn()} onRevise={vi.fn()} />, { wrapper: Wrapper });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Show discarded' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'View history' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Saved payment draft' });
-    await within(dialog).findByText('Draft note');
-    expect(within(dialog).getByRole('combobox', { name: 'Draft revision' })).toHaveValue('1');
+    fireEvent.click(await screen.findByRole('button', { name: 'View draft' }));
+    const dialog = await screen.findByRole('dialog', { name: /Saved payment draft|Draft \/|Revision 1/ });
+    await within(dialog).findByText('Parent chose manual.');
+    await waitFor(() => expect(within(dialog).getByText('Revision 1')).toBeVisible());
     expect(within(dialog).queryByRole('button', { name: /Create enrollment|Revise draft|Discard draft|Copy message/ })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
     expect(mocks.preferences).not.toHaveBeenCalled();
@@ -218,7 +257,7 @@ describe('saved payment drafts', () => {
     await open();
     fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
     await screen.findByText('This draft changed. Review the latest payment before copying.');
-    const dialog = screen.getByRole('dialog', { name: 'Saved payment draft' });
+    const dialog = screen.getByRole('dialog', { name: /Saved payment draft|Draft \/|Revision 1/ });
     expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: /Create enrollment|Revise draft|Discard draft|Copy message/ })).not.toBeInTheDocument();
     expect(mocks.clipboard).not.toHaveBeenCalled();
@@ -232,7 +271,7 @@ describe('saved payment drafts', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open payment' }));
     expect(onOpenPayment).toHaveBeenLastCalledWith('combined-1');
     fireEvent.click(screen.getByRole('button', { name: 'View draft' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Saved payment draft' });
+    const dialog = await screen.findByRole('dialog', { name: /Saved payment draft|Draft \/|Revision 1/ });
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Open payment' }));
     expect(onOpenPayment).toHaveBeenCalledTimes(2);
     expect(onOpenPayment).toHaveBeenLastCalledWith('combined-1');
@@ -240,11 +279,41 @@ describe('saved payment drafts', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('keeps converted drafts read-only when their detail still looks active', async () => {
+    mocks.list.mockResolvedValue([summary, { ...summary, id: 'done', confirmed_payment_id: 'combined-1' }]);
+    mocks.draft.mockResolvedValue({ ...detail(), id: 'done' });
+    const onOpenPayment = vi.fn();
+    render(<BillingSavedDrafts studentId={4} scope="admin" workflowAvailable workflowWritesAvailable
+      onConfirmed={vi.fn()} onOpenPayment={onOpenPayment} />, { wrapper: Wrapper });
+    await screen.findByRole('button', { name: 'Review draft' });
+    expect(screen.queryByRole('button', { name: 'View draft' })).not.toBeInTheDocument();
+    await expand('Draft history');
+    fireEvent.click(screen.getByRole('button', { name: 'View draft' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const payment = await dialog.findByRole('button', { name: 'Open payment' });
+    expect(dialog.queryByRole('button', { name: /Create enrollment|More actions|Fee message/ })).not.toBeInTheDocument();
+    expect(mocks.preferences).not.toHaveBeenCalled();
+    fireEvent.click(payment);
+    expect(onOpenPayment).toHaveBeenCalledWith('combined-1');
+  });
+
+  it('offers revision instead of creation when the student record changed', async () => {
+    mocks.draft.mockResolvedValue({ ...detail(), stale_reasons: ['Student or enrollment records have changed. Review this draft again.'] });
+    const onRevise = vi.fn();
+    render(<BillingSavedDrafts studentId={4} scope="admin" workflowAvailable workflowWritesAvailable
+      onConfirmed={vi.fn()} onRevise={onRevise} />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByRole('button', { name: 'Review draft' }));
+    await screen.findByText('Student or enrollment records have changed.');
+    expect(screen.queryByRole('button', { name: /Create enrollment|Fee message/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Revise draft' }));
+    expect(onRevise).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-1' }));
+  });
+
   it('does not expose discard or creation under a tutor role', async () => {
     mocks.auth.mockReturnValue({ user: { id: 1 }, effectiveRole: 'Tutor', isAdmin: false });
     render(<BillingSavedDrafts studentId={4} scope="tutor" workflowAvailable workflowWritesAvailable onConfirmed={vi.fn()} />, { wrapper: Wrapper });
     await open();
-    expect(screen.queryByRole('button', { name: /Create enrollment|Review & create enrollment|Discard draft/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Create enrollment|Review draft|Discard draft/ })).not.toBeInTheDocument();
     expect(mocks.preferences).not.toHaveBeenCalled();
   });
 
@@ -257,7 +326,7 @@ describe('saved payment drafts', () => {
     await screen.findByText('This draft changed. Review the latest payment before copying.');
     expect(mocks.clipboard).not.toHaveBeenCalled();
     expect(screen.queryByRole('textbox', { name: 'Chinese fee message' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Copy message' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
     expect(screen.getByText('Needs review')).toBeInTheDocument();
   });
 
@@ -267,13 +336,16 @@ describe('saved payment drafts', () => {
     const onRevise = vi.fn();
     render(<BillingSavedDrafts studentId={4} scope="admin" onRevise={onRevise} />, { wrapper: Wrapper });
     await open();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Draft revision' }), { target: { value: '1' } });
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Draft revision' })).toHaveValue('1'));
+    await expand('Revision history');
+    fireEvent.click(screen.getByRole('button', { name: 'Revision 1' }));
+    await screen.findByText('Earlier revision');
     expect(screen.queryByRole('textbox', { name: 'Chinese fee message' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revise draft' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Copy message' })).toBeDisabled();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Draft revision' }), { target: { value: '2' } });
+    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View latest revision' }));
+    await expand('Fee message');
     await screen.findByRole('textbox', { name: 'Chinese fee message' });
+    await expand('More actions');
     fireEvent.click(screen.getByRole('button', { name: 'Revise draft' }));
     expect(onRevise).toHaveBeenCalledWith(expect.objectContaining({ current_revision: 2, revision: 2 }));
   });
@@ -283,19 +355,20 @@ describe('saved payment drafts', () => {
     mocks.draft.mockImplementation((_id: string, revision?: number) => revision === 1 ? new Promise<BillingDraftDetail>(done => { resolve = done; }) : Promise.resolve(detail()));
     render(<BillingSavedDrafts studentId={4} scope="admin" />, { wrapper: Wrapper });
     await open();
-    const chooser = screen.getByRole('combobox', { name: 'Draft revision' });
+    await expand('Revision history');
+    const chooser = screen.getByRole('button', { name: 'Revision 1' });
     chooser.focus();
-    fireEvent.change(chooser, { target: { value: '1' } });
+    fireEvent.click(chooser);
     expect(chooser).toHaveFocus();
-    expect(screen.getByRole('combobox', { name: 'Draft revision' })).toBe(chooser);
+    expect(screen.getByRole('button', { name: 'Revision 1' })).toBe(chooser);
     expect(screen.queryByRole('textbox', { name: 'Chinese fee message' })).not.toBeInTheDocument();
     await waitFor(() => expect(resolve).toBeTypeOf('function'));
     const old = detail(); old.revision = 1; old.can_copy = false;
     await act(async () => resolve(old));
     expect(chooser).toHaveFocus();
-    expect(chooser).toHaveValue('1');
+    expect(chooser).toHaveAttribute('aria-current', 'true');
     expect(screen.queryByRole('textbox', { name: 'Chinese fee message' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Copy message' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
   });
 
   it('immediately isolates the selected draft when the student or effective role changes', async () => {
@@ -306,17 +379,18 @@ describe('saved payment drafts', () => {
     rerender(<BillingSavedDrafts studentId={5} scope="tutor-2" />);
     expect(screen.queryByRole('textbox', { name: 'Chinese fee message' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revise draft' })).not.toBeInTheDocument();
-    await screen.findByText('No saved drafts yet.');
-    expect(mocks.list).toHaveBeenLastCalledWith(5, undefined, 1);
+    await screen.findByText('No saved drafts');
+    expect(mocks.list).toHaveBeenLastCalledWith(5, undefined, 1, true);
   });
 
   it('keeps a revision-load error and retry inside the open dialog', async () => {
     mocks.draft.mockRejectedValueOnce(new Error('Connection failed')).mockResolvedValue(detail());
     render(<BillingSavedDrafts studentId={4} scope="admin" />, { wrapper: Wrapper });
-    fireEvent.click(await screen.findByRole('button', { name: 'View draft' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Saved payment draft' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Review draft' }));
+    const dialog = await screen.findByRole('dialog', { name: /Saved payment draft|Draft \/|Revision 1/ });
     await within(dialog).findByText('Could not load this revision.');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Retry revision' }));
+    await expand('Fee message');
     await within(dialog).findByRole('textbox', { name: 'Chinese fee message' });
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
   });

@@ -18,13 +18,15 @@ beforeEach(() => { vi.resetAllMocks(); });
 it('requires receipt of the exact supplementary amount before recording it', async () => {
   const updated = paid({ payment_date:'2026-11-25', method:'bank_transfer' });
   mocks.collect.mockResolvedValue(updated);
+  const onWrite = vi.fn();
   const onUpdate = vi.fn();
-  render(<BillingSupplementaryPayments detail={detail()} canWrite onUpdate={onUpdate} />);
+  render(<BillingSupplementaryPayments detail={detail()} canWrite onUpdate={onUpdate} onWrite={onWrite} />);
   expect(screen.getByText(/Partially paid/)).toHaveTextContent('800');
   const record = screen.getByRole('button', { name: 'Record payment' });
   expect(record).toBeEnabled();
   fireEvent.click(record);
   await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(updated, true));
+  expect(onWrite.mock.calls).toEqual([[true], [false]]);
   expect(mocks.collect).toHaveBeenCalledWith('payment', expect.objectContaining({ amount: 800, enrollment_id: 20, supplement_id: 'extra', expected_version: 4, payment_date: '2026-11-25' }));
 });
 it('reuses the operation key after an interrupted collection', async () => {

@@ -248,3 +248,11 @@ it('starts attention on the affected record while retaining the existing guarded
   fireEvent.click(screen.getByRole('button',{name:'Renew'}));
   await waitFor(() => expect(screen.getByLabelText('Renewal form')).toBeVisible());
 });
+
+it('keeps unsaved renewal changes when cancelling navigation to Payment journey', () => {
+  render(<BillingRenewalWorkspace row={row()} initialAction={{ kind: 'renew' }} trigger={createRef()} onClose={vi.fn()} onChanged={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText('Renewal note'), { target: { value: 'Changed timetable' } });
+  fireEvent.click(screen.getByRole('link', { name: 'Payment journey' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+  expect(screen.getByLabelText('Renewal note')).toHaveValue('Changed timetable');
+});

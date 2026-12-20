@@ -1,0 +1,314 @@
+.future {
+  margin-top: 22px;
+  container-type: inline-size;
+}
+.head,
+.main,
+.lessons,
+.pay,
+.notice,
+.cover,
+.alert,
+.months,
+.months > span,
+.head h2 > span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.head {
+  gap: 12px;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.head h2 > span {
+  border: 1px solid var(--color-line);
+  background: var(--color-wash);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+.group {
+  --axis: 104px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--axis) minmax(0, 1fr);
+  padding-bottom: 14px;
+}
+.group:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 23px;
+  height: 100%;
+  border-left: 2px solid var(--color-line);
+}
+.group h3 {
+  padding: 13px 0 0 27px;
+  color: var(--color-ink-subtle);
+  font-size: 12px;
+  line-height: 1.4;
+  position: relative;
+}
+.group h3 b {
+  font-size: 16px;
+  color: var(--color-accent-ink);
+  display: block;
+}
+.node {
+  position: absolute;
+  left: 2px;
+  top: 18px;
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+  background: var(--color-primary);
+  border: 2px solid var(--color-paper);
+  box-shadow: 0 0 0 1px var(--color-line-strong);
+}
+.skip .node {
+  background: var(--color-paper);
+  box-shadow: 0 0 0 1px var(--color-line-strong);
+}
+.skip h3 b {
+  color: inherit;
+}
+.cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+.row {
+  container-type: inline-size;
+  position: relative;
+  display: grid;
+  align-content: center;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  padding: 14px 34px 14px 16px;
+  text-align: left;
+  font-size: 14px;
+  cursor: pointer;
+  background: var(--color-paper);
+  box-shadow: 0 2px 4px #5b341008;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+.row:hover,
+.row:focus-visible {
+  border-color: var(--color-line-strong);
+  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-paper));
+}
+.row:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.chev {
+  position: absolute;
+  right: 11px;
+  top: calc(50% - 8px);
+  color: var(--color-accent-ink);
+}
+.main {
+  gap: 10px;
+}
+.amount {
+  font-size: 20px;
+  line-height: 1.2;
+  white-space: nowrap;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+.amount small {
+  font-size: 12px;
+  letter-spacing: 0.01em;
+  color: var(--color-ink-subtle);
+  font-weight: 600;
+}
+.lessons,
+.pay,
+.notice,
+.alert {
+  line-height: 1.35;
+}
+.pay {
+  font-weight: 600;
+  font-size: 13px;
+}
+.lessons > svg,
+.pay > svg,
+.cover > svg {
+  color: var(--color-accent-ink);
+}
+.count,
+.reason,
+.notice {
+  color: var(--color-ink-subtle);
+  font-size: 12px;
+}
+.count {
+  padding-left: 8px;
+  border-left: 1px solid var(--color-line);
+}
+.months {
+  gap: 5px;
+}
+.months > span {
+  background: var(--color-tint);
+  font-size: 12px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  color: var(--color-accent-ink);
+}
+.months strong {
+  font-variant-numeric: tabular-nums;
+}
+.months:has(> span:only-child) {
+  display: none;
+}
+.alert {
+  color: var(--color-accent-ink);
+}
+.included {
+  background: color-mix(in srgb, var(--color-tint) 45%, var(--color-paper));
+  border-style: dashed;
+  box-shadow: none;
+  gap: 5px;
+  min-height: 65px;
+}
+.cover {
+  font-weight: 600;
+}
+@container (min-width:830px) {
+  .table:not(.plan) .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plan .row:not(.included) {
+    grid-template-columns: 1.12fr 1.35fr 1fr;
+    column-gap: 16px;
+    row-gap: 8px;
+    padding: 18px 40px 18px 18px;
+  }
+  .plan .main {
+    grid-row: 1/3;
+    align-content: center;
+    display: grid;
+    justify-items: start;
+    gap: 8px;
+  }
+  .plan .lessons {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .plan .months {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .plan .pay {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .plan .notice {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .plan .alert {
+    grid-column: 3;
+  }
+  .plan .included {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+}
+@container (max-width:829px) {
+  .group {
+    --axis: 82px;
+  }
+  .row:not(.included) {
+    grid-template-columns: 1fr auto;
+  }
+  .main,
+  .lessons,
+  .months {
+    grid-column: 1;
+  }
+  .pay,
+  .notice {
+    grid-column: 2;
+  }
+  .pay {
+    grid-row: 1;
+  }
+  .notice {
+    grid-row: 2;
+  }
+}
+@container (max-width:625px) {
+  .group {
+    display: block;
+    padding-left: 21px;
+  }
+  .group h3 {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    padding: 0 0 7px 3px;
+  }
+  .group h3 b {
+    font-size: 14px;
+  }
+  .group:not(:last-child)::before {
+    top: 10px;
+    left: 5px;
+  }
+  .node {
+    top: 4px;
+    left: -21px;
+  }
+  .row:not(.included) {
+    display: flex;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .row {
+    padding: 12px 25px 12px 12px;
+  }
+  .chev {
+    right: 6px;
+  }
+  .count {
+    border: 0;
+    padding-left: 0;
+  }
+  .notice {
+    font-size: 12px;
+  }
+  .amount {
+    font-size: 18px;
+  }
+  .lessons {
+    font-size: 13px;
+  }
+}
+
+.column {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+@container (max-width:829px) {
+  .empty {
+    display: none;
+  }
+}
+.table:not(.plan) .row:not(.included) {
+  align-content: start;
+}

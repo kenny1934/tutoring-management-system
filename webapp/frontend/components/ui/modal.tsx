@@ -30,6 +30,8 @@ export interface ModalProps {
    *  flight that must not be interrupted. Being stacked under another overlay
    *  is handled by the overlay stack and needs no help from this. */
   persistent?: boolean;
+  /** Disable every dismissal path, including the header button, during a save. */
+  closeDisabled?: boolean;
   className?: string;
   /** If false, renders without backdrop (for use in side-by-side layouts). Default: true */
   standalone?: boolean;
@@ -55,11 +57,13 @@ export function Modal({
   children,
   footer,
   size = "md",
-  persistent = false,
+  persistent: holdOpen = false,
+  closeDisabled = false,
   className,
   standalone = true,
   layer,
 }: ModalProps) {
+  const persistent = holdOpen || closeDisabled;
   // Track if component is mounted (for SSR compatibility)
   const [mounted, setMounted] = useState(false);
   const viewport = useContext(OverlayViewportContext);
@@ -196,8 +200,9 @@ export function Modal({
         </h2>
         {headerEnd}
         <button
+          disabled={closeDisabled}
           onClick={onClose}
-          className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-2.5 rounded-md hover:bg-wash transition-colors flex items-center justify-center"
+          className="disabled:opacity-40 disabled:cursor-wait min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-2.5 rounded-md hover:bg-wash transition-colors flex items-center justify-center"
           aria-label="Close modal"
         >
           <X className="h-5 w-5 text-gray-500 dark:text-gray-400" />

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
+import { useJourneySource } from './journey-navigation';
 import { useSearchParams } from 'next/navigation';
 import useSWR, { useSWRConfig } from 'swr';
 import { autoUpdate, flip, FloatingPortal, offset, shift, useClick, useDismiss, useFloating, useFocus, useHover, useInteractions, useRole } from '@floating-ui/react';
@@ -226,7 +227,7 @@ function AutopayDetails({ row, trigger, onClose, checking, checkError, onRetry, 
         {next.label}<ChevronRight className="size-3.5" aria-hidden />
       </Button> : <Link aria-disabled={busy} tabIndex={busy ? -1 : undefined} onClick={event => { if (busy) event.preventDefault(); }}
         href={row.action_url || `/billing/students/${row.student.id}`} className={buttonClasses({ size: 'sm', variant: 'secondary' })}>
-        Review payment plan<ChevronRight className="size-3.5" aria-hidden />
+        Payment journey<ChevronRight className="size-3.5" aria-hidden />
       </Link>}
     </div>;
   return <Modal isOpen footer={footer} title={hasPayment ? 'Payment' : 'Autopay details'} size={hasPayment ? 'lg' : 'md'} persistent={busy} onClose={() => { if (!busy) onClose(); }}>
@@ -262,9 +263,10 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
   const branch = branches.includes(selectedLocation) ? selectedLocation : 'All Locations';
   const location = branch === 'All Locations' ? undefined : branch;
   const enabled = !!auth.user && !auth.isLoading && auth.canViewAdminPages;
-  const [month, setMonth] = useState(initialCollectionMonth);
-  const [stage, setStage] = useState<BillingAutopayStage>('ready');
-  const [search, setSearch] = useState('');
+  const journey = useJourneySource('auto', JSON.stringify([billingDraftAuthScope(auth), selectedLocation]));
+  const [month, setMonth] = useState(journey.saved?.month ?? initialCollectionMonth);
+  const [stage, setStage] = useState<BillingAutopayStage>(journey.saved?.stage ?? 'ready');
+  const [search, setSearch] = useState(journey.saved?.search ?? '');
   const debouncedSearch = useDebouncedValue(search, 250).trim();
   const searchPending = search.trim() !== debouncedSearch;
   const options = useSWR(enabled ? 'billing-preview-options' : null, billingAPI.options);
@@ -276,7 +278,7 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
   const monthError = rangeReady && (!validMonth(requestedMonth) || requestedMonth < firstMonth || requestedMonth > lastMonth)
     ? `Choose a collection month from ${monthLabel(firstMonth)} to ${monthLabel(lastMonth)}.` : null;
   const scope = JSON.stringify([billingDraftAuthScope(auth), location, requestedMonth, stage, debouncedSearch]);
-  const [page, setPage] = useState({ scope: '', offset: 0 });
+  const [page, setPage] = useState(journey.saved?.page ?? { scope: '', offset: 0 });
   const offset = page.scope === scope ? page.offset : 0;
   const refreshInterval = useVisibilityAwareInterval(60000);
   const limit = 25;
@@ -310,7 +312,7 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
   function reviewAvailable(row: BillingAutopayRow) {
     return enabled && !!current && row.stage === 'attention' && row.origin !== 'payment' && row.enrollment_ids.length > 0 && !onlyAuthorisation(row);
   }
-  function openRenewal(row: BillingAutopayRow, element: HTMLButtonElement, reviewingRecords = false) {
+  function openRenewal(row: BillingAutopayRow, element: HTMLButtonElement | null, reviewingRecords = false) {
     if (reviewingRecords ? !reviewAvailable(row) : !prepareAvailable(row)) return;
     // The row supplies navigation context. The shared panel refreshes the
     // student's sources and quote before allowing an enrollment to be created.
@@ -331,6 +333,17 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
     setSelection(null); setRunSelection(null);
     setRenewal({ scope: selectionScope, row: source, reviewingRecords, action: reviewingRecords ? undefined : row.draft_id ? { kind: 'draft', id: row.draft_id } : { kind: 'renew' } });
   }
+  const resume = useRef(journey.saved);
+  useEffect(() => {
+    if (!journey.saved || searchPending) resume.current = undefined;
+    if (!current || !resume.current || (resume.current.renewal && !options.data && !options.error)) return;
+    const { details, renewal } = resume.current;
+    resume.current = undefined;
+    const row = current.rows.find(item => item.key === (renewal?.key ?? details));
+    if (!row) return;
+    if (renewal && (renewal.review ? reviewAvailable(row) : prepareAvailable(row))) openRenewal(row, null, renewal.review);
+    else setSelection({ scope: selectionScope, key: row.key });
+  }, [current, selectionScope, journey.saved, searchPending, options.data, options.error]);
   function renewalChanged() {
     void refreshCache(key => Array.isArray(key) && ['billing-autopay', 'billing-queue', 'billing-queue-counts', 'billing-students', 'billing-student-context'].includes(key[0])).catch(() => {});
   }
@@ -399,7 +412,7 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
     onClick={event => openBankRun({ branch, collection_month: requestedMonth }, event.currentTarget)}>
     {showCreate ? 'Create bank file' : 'Bank file'}
   </Button>;
-  return <PageSurface><div className="w-full min-w-0 space-y-4 p-4 sm:p-6 xl:p-8">
+  return <PageSurface><div onClickCapture={journey.capture({ month, stage, search, page, details: selected?.key, renewal: renewal ? { key: renewal.row.key, review: !!renewal.reviewingRecords } : undefined })} className="w-full min-w-0 space-y-4 p-4 sm:p-6 xl:p-8">
     <PageHeader title="Autopay" icon={Landmark} actions={
       <div className="flex flex-wrap items-center gap-2">
         {!showCreate && bankButton}

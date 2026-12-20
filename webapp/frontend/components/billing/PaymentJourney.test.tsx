@@ -53,7 +53,7 @@ describe('visual payment journey', () => {
     const details = screen.getByLabelText('Selected payment details');
     expect(within(details).getAllByText('To confirm')).toHaveLength(2);
     fireEvent.click(within(details).getByText('Show 6 session dates'));
-    expect(within(details).getByText('16:45 - 18:15 · MSA · Holiday lesson')).toBeVisible();
+    expect(within(details).getByText('16:45 - 18:15, MSA, Holiday lesson')).toBeVisible();
     expect(within(details).getByText('Confirm the materials fee.')).toBeInTheDocument();
   });
 
@@ -159,4 +159,21 @@ describe('visual payment journey', () => {
     await waitFor(() => expect(card).toHaveFocus());
     expect(screen.queryByLabelText('Selected payment details')).not.toBeInTheDocument();
   });
+});
+
+it('shows the whole student timeline and opens detail for the chosen cycle on desktop', async () => {
+  const periods = ['09','10','11','12','01','02'].map((m,i) => period(i+1, (i<4?'2026-':'2027-')+m+'-12'));
+  periods[5].total_fee = null;
+  const manual = journey('manual', periods);
+  render(<PaymentJourney timeline journeys={{ manual, autopay: journey('autopay') }} slots={slots} unitFee={400} initialMethod="manual" />);
+  expect(screen.getByRole('button', { name: 'Manual' })).toHaveAttribute('aria-pressed','true');
+  expect(screen.getByText('No additional fee')).toBeVisible();
+  expect(screen.getByText('Feb')).toBeVisible();
+  fireEvent.click(screen.getByText('Fee to confirm'));
+  const dialog = await screen.findByRole('dialog');
+  await waitFor(() => expect(within(dialog).getByText(/Payment 6/)).toBeVisible());
+  fireEvent.keyDown(document, {key:'Escape'});
+  await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+  expect(screen.getAllByText('No additional fee')).toHaveLength(2);
 });

@@ -261,7 +261,7 @@ it('keeps cancellation in the header menu and returns focus there after dismissi
   expect(mocks.cancelPayment).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Keep enrollment' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(more).toHaveFocus();
+  await waitFor(() => expect(more).toHaveFocus());
   expect(mocks.cancelPayment).not.toHaveBeenCalled();
 });
 it('keeps the other enrollment paid when a grouped class has additional tuition outstanding', async () => {

@@ -6,13 +6,13 @@ import { BillingRoster } from './BillingRoster';
 import { StudentBillingJourney } from './StudentBillingJourney';
 import type { BillingDraftDetail, BillingPaymentDetail, BillingRosterResponse, StudentBillingContext } from '@/types/billing';
 
-const mocks = vi.hoisted(() => ({ students: vi.fn(), drafts: vi.fn(), draft: vi.fn(), context: vi.fn(), auth: vi.fn(), params: vi.fn(), options: vi.fn(), previewProps: vi.fn(), paymentProps: vi.fn(), settingsProps: vi.fn(), savedDraftProps: vi.fn() }));
+const mocks = vi.hoisted(() => ({ payments: vi.fn(), students: vi.fn(), drafts: vi.fn(), draft: vi.fn(), context: vi.fn(), auth: vi.fn(), params: vi.fn(), options: vi.fn(), previewProps: vi.fn(), paymentProps: vi.fn(), settingsProps: vi.fn(), savedDraftProps: vi.fn() }));
 vi.mock('next/navigation', () => ({ useSearchParams: mocks.params }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
 vi.mock('@/contexts/LocationContext', () => ({ useLocation: () => ({ selectedLocation: 'MSA' }) }));
 vi.mock('@/lib/hooks', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/hooks')>(), usePageTitle: vi.fn() }));
 vi.mock('@/lib/hooks/useSummerPreGradeWindow', () => ({ useSummerPreGradeWindow: () => ({ start: null, end: null }) }));
-vi.mock('@/lib/billing-api', () => ({ billingAPI: { students: mocks.students, studentDrafts: mocks.drafts, draft: mocks.draft, studentContext: mocks.context, options: mocks.options } }));
+vi.mock('@/lib/billing-api', () => ({ billingAPI: { payments: mocks.payments, students: mocks.students, studentDrafts: mocks.drafts, draft: mocks.draft, studentContext: mocks.context, options: mocks.options } }));
 vi.mock('./BillingSavedDrafts', () => ({ BillingSavedDrafts: (props: { onRevise: (draft: BillingDraftDetail) => void; workflowAvailable?: boolean; onConfirmed: (payment: BillingPaymentDetail) => void }) => { mocks.savedDraftProps(props); return <><button onClick={() => props.onRevise(savedDraft())}>Revise synthetic draft</button>{props.workflowAvailable && <button onClick={() => props.onConfirmed({ id: 'new-payment' } as BillingPaymentDetail)}>Confirm synthetic draft</button>}</>; } }));
 vi.mock('./BillingPaymentSettings', () => ({ BillingPaymentSettings: (props: unknown) => { mocks.settingsProps(props); return <div>Recorded payment settings</div>; } }));
 vi.mock('./BillingPayments', () => ({ BillingPayments: (props: unknown) => { mocks.paymentProps(props); return <div>Confirmed student payments</div>; } }));
@@ -85,6 +85,7 @@ function show(component: React.ReactNode) {
 beforeEach(() => {
   mocks.params.mockReturnValue(new URLSearchParams());
   mocks.auth.mockReturnValue({ user: { id: 7 }, isLoading: false, isAdmin: true, isGuest: false, effectiveRole: 'Admin', isImpersonating: false });
+  mocks.payments.mockReset().mockResolvedValue([]);
   mocks.students.mockReset().mockResolvedValue(roster());
   mocks.drafts.mockReset().mockResolvedValue([]);
   mocks.draft.mockReset().mockImplementation(async (id: string) => ({ ...savedDraft(), id, student_id: 12 }));
@@ -104,7 +105,7 @@ describe('billing source review', () => {
     baseline.suggested_request = { ...baseline.suggested_request!, first_lesson_date: '2026-11-12', slots: [{ weekday: 'Thu', time_slot: '16:45 - 18:15', location: 'MSA', covered_through: '2026-11-05' }] };
     mocks.context.mockResolvedValue(baseline);
     show(<StudentBillingJourney studentId={12} />);
-    fireEvent.click(await screen.findByRole('tab', { name: /^Saved drafts\b/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^Drafts\b/ }));
     const draft = savedDraft();
     draft.review.period = { number: 1 } as BillingDraftDetail['review']['period'];
     draft.review.renewal = { source_enrollment_ids: [102], reason: 'Parent requested a later lesson' };
@@ -125,7 +126,7 @@ describe('billing source review', () => {
     baseline.suggested_request = savedDraft().review.scenario;
     mocks.context.mockResolvedValue(baseline);
     show(<StudentBillingJourney studentId={12} />);
-    fireEvent.click(await screen.findByRole('tab', { name: /^Saved drafts\b/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^Drafts\b/ }));
     const draft = savedDraft();
     draft.review.period = { number: 1 } as BillingDraftDetail['review']['period'];
     draft.review.renewal = { source_enrollment_ids: [102], reason: 'Later lesson' };
@@ -147,7 +148,7 @@ describe('billing source review', () => {
     mocks.options.mockResolvedValue({ draft_storage_available: true });
     mocks.params.mockReturnValue(new URLSearchParams('view=drafts&draft=queue-draft-1'));
     const { rerender } = show(<StudentBillingJourney studentId={12} />);
-    const tab = await screen.findByRole('tab', { name: /Saved drafts/ });
+    const tab = await screen.findByRole('tab', { name: /Drafts/ });
     expect(tab).toHaveAttribute('aria-selected', 'true');
     expect(mocks.savedDraftProps.mock.lastCall?.[0]).toEqual(expect.objectContaining({ initialDraftId: 'queue-draft-1' }));
     mocks.params.mockReturnValue(new URLSearchParams('view=drafts&draft=queue-draft-2'));
@@ -155,18 +156,18 @@ describe('billing source review', () => {
     await waitFor(() => expect(mocks.savedDraftProps.mock.lastCall?.[0]).toEqual(expect.objectContaining({ initialDraftId: 'queue-draft-2' })));
   });
 
-  it('opens existing enrollments from an attention row without requiring workflow storage', async () => {
+  it('opens legacy enrollment links on Overview with a direct path to Sessions', async () => {
     mocks.params.mockReturnValue(new URLSearchParams('view=enrollments'));
     show(<StudentBillingJourney studentId={12} />);
-    expect(await screen.findByRole('tab', { name: /Existing enrollments/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('article', { name: 'Recorded enrollment 101' })).toBeVisible();
+    expect(await screen.findByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('tab', { name: /Enrollments/ })).not.toBeInTheDocument();
     expect(mocks.paymentProps).not.toHaveBeenCalled();
   });
 
   it('switches to the confirmed payment when an already-saved draft opens it', async () => {
     mocks.options.mockResolvedValue({ draft_storage_available: true, workflow_available: true, workflow_writes_available: false });
     show(<StudentBillingJourney studentId={12} />);
-    fireEvent.click(await screen.findByRole('tab', { name: /^Saved drafts\b/ }));
+    fireEvent.click(await screen.findByRole('tab', { name: /^Drafts\b/ }));
     act(() => mocks.savedDraftProps.mock.lastCall?.[0].onOpenPayment('existing-payment'));
     expect(screen.getByRole('tab', { name: 'Payments' })).toHaveAttribute('aria-selected', 'true');
     expect(mocks.paymentProps.mock.lastCall?.[0]).toEqual(expect.objectContaining({ initialPaymentId: 'existing-payment', canWrite: false }));
@@ -174,23 +175,23 @@ describe('billing source review', () => {
 
   it('clears the saved notice after its draft is discarded', async () => {
     mocks.options.mockResolvedValue({ draft_storage_available: true });
-    mocks.drafts.mockResolvedValue([{ id: 'synthetic-draft', student_id: 12, state: 'active' }]);
+    mocks.drafts.mockResolvedValue([{ id: 'synthetic-draft', student_id: 12, state: 'active' }, { id: 'done', student_id: 12, confirmed_payment_id: 'p1' }, { id: 'old', student_id: 12, state: 'discarded' }]);
     show(<StudentBillingJourney studentId={12} />);
-    await screen.findByRole('tab', { name: 'Saved drafts 1' });
+    await screen.findByRole('tab', { name: 'Drafts 1' });
     act(() => mocks.previewProps.mock.lastCall?.[0].onDraftSaved(savedDraft()));
-    await screen.findByRole('tab', { name: 'Saved drafts 1' });
+    await screen.findByRole('tab', { name: 'Drafts 1' });
     const props = mocks.savedDraftProps.mock.lastCall?.[0];
     act(() => { props.onDraftClosed(); props.onDiscarded('synthetic-draft'); });
     expect(mocks.savedDraftProps.mock.lastCall?.[0]).toEqual(expect.objectContaining({ initialDraftId: null, savedRevision: undefined }));
     expect(screen.queryByRole('button', { name: 'Open draft' })).not.toBeInTheDocument();
-    await screen.findByRole('tab', { name: 'Saved drafts 0' });
+    await screen.findByRole('tab', { name: 'Drafts' });
   });
 
   it('opens the confirmed payment and refreshes sources after creating a reviewed enrollment', async () => {
     mocks.options.mockResolvedValue({ draft_storage_available: true, workflow_available: true, workflow_writes_available: true });
     show(<StudentBillingJourney studentId={12} />);
     await screen.findByText('Recorded payment settings');
-    fireEvent.click(screen.getByRole('tab', { name: /^Saved drafts\b/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /^Drafts\b/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm synthetic draft' }));
     expect(screen.getByRole('tab', { name: 'Payments' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('Confirmed student payments')).toBeVisible();
@@ -211,13 +212,13 @@ describe('billing source review', () => {
     show(<StudentBillingJourney studentId={12} />);
     await screen.findByText('Synthetic Student');
     expect(mocks.previewProps.mock.lastCall?.[0].draftContext).toEqual({ studentId: 12, basis: 'include_pending', selectedEnrollmentIds: [101], sourceFingerprint: 'source-v1' });
-    expect(screen.queryByRole('tab', { name: /^Saved drafts\b/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^Drafts\b/ })).not.toBeInTheDocument();
   });
 
   it('restores a saved revision with its coverage basis and requests fresh KMS verification', async () => {
     mocks.options.mockResolvedValue({ draft_storage_available: true });
     show(<StudentBillingJourney studentId={12} />);
-    const tab = await screen.findByRole('tab', { name: /^Saved drafts\b/ });
+    const tab = await screen.findByRole('tab', { name: /^Drafts\b/ });
     fireEvent.click(tab);
     fireEvent.click(await screen.findByRole('button', { name: 'Revise synthetic draft' }));
     await waitFor(() => expect(mocks.context).toHaveBeenLastCalledWith(12, expect.objectContaining({ basis: 'include_pending', selected_enrollment_ids: [102] })));
@@ -225,7 +226,7 @@ describe('billing source review', () => {
     expect(restored.initialRequest.first_lesson_date).toBe('2026-11-12');
     expect(restored.initialRequest.coupon.verified).toBe(false);
     expect(restored.revisionTarget).toEqual({ id: 'synthetic-draft', current_revision: 3 });
-    expect(screen.getByRole('tab', { name: 'Payment journey' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
     act(() => restored.onCancelRevision());
     await waitFor(() => expect(mocks.previewProps.mock.lastCall?.[0].revisionTarget).toBeUndefined());
     expect(mocks.previewProps.mock.lastCall?.[0].initialRequest.first_lesson_date).toBe('2026-11-10');
@@ -234,16 +235,16 @@ describe('billing source review', () => {
   it('opens saved history after a save and includes the third tab in keyboard navigation', async () => {
     mocks.options.mockResolvedValue({ draft_storage_available: true });
     show(<StudentBillingJourney studentId={12} />);
-    await screen.findByRole('tab', { name: /^Saved drafts\b/ });
+    await screen.findByRole('tab', { name: /^Drafts\b/ });
     act(() => mocks.previewProps.mock.lastCall?.[0].onDraftSaved(savedDraft()));
     expect(mocks.savedDraftProps.mock.lastCall?.[0]).toEqual(expect.objectContaining({ initialDraftId: 'synthetic-draft', savedRevision: 3, workflowWritesAvailable: false }));
-    await screen.findByRole('tab', { name: 'Saved drafts 0' });
-    expect(screen.getByRole('tab', { name: /^Saved drafts\b/ })).toHaveAttribute('aria-selected', 'true');
+    await screen.findByRole('tab', { name: 'Drafts' });
+    expect(screen.getByRole('tab', { name: /^Drafts\b/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('button', { name: 'Revise synthetic draft' })).toBeVisible();
-    fireEvent.keyDown(screen.getByRole('tab', { name: /^Saved drafts\b/ }), { key: 'ArrowRight' });
-    expect(screen.getByRole('tab', { name: 'Payment journey' })).toHaveFocus();
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Payment journey' }), { key: 'End' });
-    expect(screen.getByRole('tab', { name: /^Saved drafts\b/ })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('tab', { name: /^Drafts\b/ }), { key: 'ArrowRight' });
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Overview' }), { key: 'End' });
+    expect(screen.getByRole('tab', { name: /^Drafts\b/ })).toHaveFocus();
   });
 
   it('shows gross projections and pending messages without presenting them as settled payments', async () => {
@@ -283,7 +284,8 @@ describe('billing source review', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit preview' }));
     expect(screen.getByLabelText('Count existing enrollments')).toHaveValue('include_pending');
     expect(mocks.context).toHaveBeenLastCalledWith(12, expect.objectContaining({ basis: 'include_pending' }));
-    expect(screen.getByText('Existing unpaid enrollments still need payment.')).toBeVisible();
+    expect(screen.getByRole('heading', { name: '1 unpaid enrollment' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'View sessions' })).toBeVisible();
   });
 
   it('passes the impersonated tutor scope to both source endpoints', async () => {
@@ -318,18 +320,14 @@ describe('billing source review', () => {
     await waitFor(() => expect(mocks.students).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 0, tutor_id: 42 })));
   });
 
-  it('keeps original and makeup dates distinct on the existing enrollments tab', async () => {
+  it('links unmatched tuition to the grouped student sessions without duplicating the roster', async () => {
     show(<StudentBillingJourney studentId={12} />);
     await screen.findByText('Synthetic Student');
     expect(screen.getByText('Recorded payment settings')).toBeInTheDocument();
     expect(mocks.settingsProps.mock.lastCall?.[0]).toEqual(expect.objectContaining({ storageAvailable: false, canWrite: false, recordedMethod: null, mandateReady: null }));
     expect(screen.queryByLabelText('Coupon records')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: /Existing enrollments/ }));
-    fireEvent.click(screen.getByText('Session dates and payment details'));
-    expect(screen.getByText('Makeup dates: Dec 8, 2026.')).toBeInTheDocument();
-    expect(screen.getByText(/Makeups do not extend paid tuition coverage/)).toBeInTheDocument();
-    expect(screen.getByText('Unpaid')).toBeInTheDocument();
-    expect(screen.getByText('Message sent')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View sessions' })).toHaveAttribute('href', '/students/12?tab=sessions&group=enrollment');
+    expect(screen.queryByText('Session dates and payment details')).not.toBeInTheDocument();
   });
 
   it('keeps the editor and discount choice while refreshing a changed timetable', async () => {
@@ -444,7 +442,8 @@ describe('billing source review', () => {
     expect(mocks.students).not.toHaveBeenCalledWith(expect.objectContaining({ search: 'Syn' }));
   });
 
-  it('uses page tabs and keeps edited preview state when reviewing existing enrollments', async () => {
+  it('uses page tabs and keeps edited preview state when reviewing payments', async () => {
+    mocks.options.mockResolvedValue({ workflow_available: true });
     const records = context();
     records.issues = [{ code: 'TIMETABLE_CHANGE_REVIEW', message: 'Check the synthetic timetable change.', period: null }];
     mocks.context.mockResolvedValue(records);
@@ -454,34 +453,35 @@ describe('billing source review', () => {
     expect(preview).toHaveAttribute('data-coupon-count', '2');
     expect(screen.queryByLabelText('Coupon records')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Count existing enrollments')).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Payment journey' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.change(preview, { target: { value: '2026-12-01' } });
-    fireEvent.click(screen.getByRole('tab', { name: /Existing enrollments/ }));
-    expect(screen.getByRole('article', { name: 'Recorded enrollment 101' })).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Payments' }));
+    expect(screen.getByText('Confirmed student payments')).toBeVisible();
     expect(preview).not.toBeVisible();
     expect(preview).toBeInTheDocument();
     expect(screen.getByText('Recorded payment settings')).toBeVisible();
-    fireEvent.click(screen.getByRole('tab', { name: 'Payment journey' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
     expect(preview).toBeVisible();
     expect(preview).toHaveValue('2026-12-01');
-    expect(screen.getByText('Enrollment #101')).not.toBeVisible();
+    expect(screen.queryByText('Confirmed student payments')).not.toBeInTheDocument();
   });
 
   it('supports keyboard tab navigation with the corresponding panel relationships', async () => {
+    mocks.options.mockResolvedValue({ workflow_available: true });
     show(<StudentBillingJourney studentId={12} />);
     await screen.findByLabelText('Scenario start');
-    const journeyTab = screen.getByRole('tab', { name: 'Payment journey' });
-    const enrollmentsTab = screen.getByRole('tab', { name: /Existing enrollments/ });
+    const journeyTab = screen.getByRole('tab', { name: 'Overview' });
+    const paymentsTab = screen.getByRole('tab', { name: 'Payments' });
     journeyTab.focus();
     fireEvent.keyDown(journeyTab, { key: 'ArrowRight' });
-    expect(enrollmentsTab).toHaveFocus();
-    expect(enrollmentsTab).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', enrollmentsTab.getAttribute('aria-controls'));
-    fireEvent.keyDown(enrollmentsTab, { key: 'Home' });
+    expect(paymentsTab).toHaveFocus();
+    expect(paymentsTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', paymentsTab.getAttribute('aria-controls'));
+    fireEvent.keyDown(paymentsTab, { key: 'Home' });
     expect(journeyTab).toHaveFocus();
     expect(journeyTab).toHaveAttribute('aria-selected', 'true');
     fireEvent.keyDown(journeyTab, { key: 'End' });
-    expect(enrollmentsTab).toHaveFocus();
+    expect(paymentsTab).toHaveFocus();
   });
 
   it('links only the student name to their profile and gives the helper a standard button', async () => {
@@ -567,4 +567,28 @@ describe('billing source review', () => {
     expect(mocks.students).not.toHaveBeenCalled();
     expect(mocks.context).not.toHaveBeenCalled();
   });
+});
+
+it('opens the correct combined payment once and isolates the student list', async () => {
+  const record = context();
+  record.source_blocks.push({ ...record.source_blocks[0], enrollment_id: 102 });
+  record.pending_bill_count = 2;
+  mocks.context.mockResolvedValue(record);
+  mocks.options.mockResolvedValue({ workflow_available: true });
+  const bill = {
+    id: 'combined', status: 'Pending Payment', student_id: 12, review_issues: [],
+    review: { period: { first_lesson_date: '2026-12-01', last_lesson_date: '2027-01-20', lesson_count: 11, total_fee: 4400,
+      collection: { method: 'manual', due_before_lesson: '2026-12-01' } } },
+    lines: [{ enrollment_id: 101 }, { enrollment_id: 102 }], message_needs_resend: true,
+  };
+  mocks.payments.mockResolvedValue([bill, { ...bill, student_id: 19, id: 'foreign' }, { ...bill, status: 'Cancelled', id: 'old' }]);
+  show(<StudentBillingJourney studentId={12} />);
+  expect(await screen.findByText('MOP 4,400')).toBeVisible();
+  expect(screen.getByText('Resend fee message')).toBeVisible();
+  expect(screen.queryByText('View sessions')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Open payment' }));
+  expect(mocks.paymentProps.mock.lastCall?.[0]).toMatchObject({ initialPaymentId: 'combined' });
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Payments' }));
+  expect(mocks.paymentProps.mock.lastCall?.[0]).toMatchObject({ initialPaymentId: null });
 });

@@ -27,6 +27,7 @@ import { SkippedLessonsEditor } from './SkippedLessonsEditor';
 import { BillingRenewalCoupon, availableRenewalCoupons, matchingRenewalCoupon, type RenewalCouponSelection } from './BillingRenewalCoupon';
 import { inspectRenewalCoupons, renewalCouponFeedback, renewalCouponMonthLabel, renewalCouponCombineReason, type RenewalCouponOptions } from './renewal-coupon-options';
 import { BillingChecks } from './BillingChecks';
+import { isGap } from './JourneyOverview';
 import { PaymentJourney, PaymentJourneySkeleton } from './PaymentJourney';
 import { BillingEditorDialog } from './BillingEditorDialog';
 import { BillingDraftReview, billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview';
@@ -74,13 +75,14 @@ function customTimeIndices(slots: BillingSlot[]) {
 
 export type IntakeStart = { date: string; weekday?: BillingWeekday };
 
-export function BillingPreview({ initialRequest, intakeStartRef, embedded = false, contextIssues = [], editorContent, couponSnapshot, sourceLoading = false, sourceKey, intakeScheduleKey, sourceError, onRetrySource, draftContext, revisionTarget, onDraftSaved, onCancelRevision, focused = false, focusedPeriodNumber = 1, onBusyChange, intake, intakeTutors = [], defaultMaterialsFee, standardMaterialsFee: sourceStandardMaterialsFee, renewalSource, renewalCreator, onEnrollmentCreated, draftSaveLabel }: {
+export function BillingPreview({ timeline = false, initialRequest, intakeStartRef, embedded = false, contextIssues = [], editorContent, couponSnapshot, sourceLoading = false, sourceKey, intakeScheduleKey, sourceError, onRetrySource, draftContext, revisionTarget, onDraftSaved, onCancelRevision, focused = false, focusedPeriodNumber = 1, onBusyChange, intake, intakeTutors = [], defaultMaterialsFee, standardMaterialsFee: sourceStandardMaterialsFee, renewalSource, renewalCreator, onEnrollmentCreated, draftSaveLabel }: {
   renewalCreator?: BillingRenewalCreator;
   onEnrollmentCreated?: (payment: BillingPaymentDetail) => void;
   draftSaveLabel?: string;
   renewalSource?: BillingRenewalSource;
   initialRequest?: BillingPreviewRequest;
   embedded?: boolean;
+  timeline?: boolean;
   /** Show the next reviewed collection inside the renewal workspace. */
   focused?: boolean;
   focusedPeriodNumber?: number;
@@ -695,7 +697,7 @@ export function BillingPreview({ initialRequest, intakeStartRef, embedded = fals
   const journey = <div className="min-w-0 space-y-4" aria-live="polite" aria-busy={!!request && !!options && !preview && !error && !sourceError}>
     {revisionTarget && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-wash px-3 py-2 text-sm"><span>Preparing revision {revisionTarget.current_revision + 1}</span><Button size="sm" variant="quiet" onClick={onCancelRevision}>Cancel revision</Button></div>}
     {!preview && !calculatingJourney && <div className="flex justify-end">{editAction}</div>}
-    <BillingChecks issues={contextIssues} compact />
+    <BillingChecks issues={timeline ? contextIssues.filter(issue => !isGap(issue)) : contextIssues} compact />
     {intake && !intakeReady && materialsValid && <p role="status" className="text-sm text-amber-800 dark:text-amber-300">Choose a tutor for each weekly class before reviewing the payment.</p>}
     {!request && <p className="rounded-md border border-line p-4 text-sm text-ink-subtle">Open Edit preview to enter the enrollment details.</p>}
     {sourceLoading && !editorOpen && <p role="status" className="text-sm text-ink-subtle">Refreshing enrollment records…</p>}
@@ -704,7 +706,7 @@ export function BillingPreview({ initialRequest, intakeStartRef, embedded = fals
       {!editorOpen && <p role="status" className="flex items-center gap-2 text-sm text-ink-subtle"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />Calculating both payment methods…</p>}
     </>}
     {!editorOpen && calculationError}
-    {preview && <PaymentJourney journeys={preview} slots={slots} unitFee={options!.unit_fee} initialMethod={method} actions={editAction}
+    {preview && <PaymentJourney timeline={timeline} journeys={preview} slots={slots} unitFee={options!.unit_fee} initialMethod={method} actions={editAction}
       renderPaymentActions={draftContext && request && intakeReady ? event => (!intake || event.period.number === 1) && <BillingDraftReview key={`${currentKey}:${event.method}:${event.period.number}`}
         studentId={draftContext.studentId}
         onBusyChange={reviewBusyChanged}

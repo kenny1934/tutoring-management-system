@@ -106,7 +106,7 @@ export default function StudentDetailPage() {
   const params = useParams();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, isAdmin, isReadOnly, isImpersonating, impersonatedTutor, effectiveRole } = useAuth();
+  const { user, isAdmin, isReadOnly, isImpersonating, impersonatedTutor, effectiveRole, isGuest } = useAuth();
   const studentId = params.id ? parseInt(params.id as string) : null;
 
   // Read initial tab from URL, default to "profile"
@@ -443,6 +443,7 @@ export default function StudentDetailPage() {
           <div ref={recordAnchorRef} className={materialStyles.materialRecordAnchor}>
             <StudentRecordHeader
               student={student}
+              journeyTab={user && !isGuest ? TABS.find(tab => tab.id === activeTab)?.label : undefined}
               enrollments={activeEnrollments.length}
               progressOpen={progressOpen}
               onBack={() => router.back()}
@@ -540,6 +541,7 @@ export default function StudentDetailPage() {
               {/* Sessions Tab */}
               {activeTab === "sessions" && (
                 <SessionsTab
+                  groupByEnrollment={searchParams.get("group") === "enrollment"}
                   sessions={sortedSessions}
                   enrollments={enrollments}
                   loading={sessionsLoading}
@@ -955,7 +957,7 @@ function ProfileTab({
         </div>
       </div>
 
-      <StudentPaymentPlan studentId={student.id} isMobile={isMobile} />
+      <StudentPaymentPlan hideJourney studentId={student.id} isMobile={isMobile} />
 
       {/* Discounts & Coupons Card - loading skeleton */}
       {couponLoading && (
@@ -1793,6 +1795,7 @@ const isHiddenSession = (session: Session) =>
   isSupersededSession(session) || session.enrollment_payment_status === 'Cancelled';
 
 function SessionsTab({
+  groupByEnrollment,
   sessions,
   enrollments,
   loading,
@@ -1804,6 +1807,7 @@ function SessionsTab({
   showToast,
   onEnrollmentStatusChange,
 }: {
+  groupByEnrollment: boolean;
   sessions: Session[];
   enrollments: Enrollment[];
   loading: boolean;
@@ -1816,7 +1820,7 @@ function SessionsTab({
   onEnrollmentStatusChange?: () => void;
 }) {
   // View mode and sort order state
-  const [viewMode, setViewMode] = useState<SessionViewMode>('by-date');
+  const [viewMode, setViewMode] = useState<SessionViewMode>(groupByEnrollment ? 'by-enrollment' : 'by-date');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [hideSuperseded, setHideSuperseded] = useHideSupersededSessions();
 

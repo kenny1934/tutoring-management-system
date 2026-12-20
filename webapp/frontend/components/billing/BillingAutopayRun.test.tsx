@@ -342,7 +342,7 @@ describe('autopay collection review', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Details for Synthetic Student' }));
     const dialog = await screen.findByRole('dialog', { name: 'Autopay details' });
     expect(within(dialog).getByText('No debit')).toBeInTheDocument();
-    expect(within(dialog).getByRole('link', { name: 'Review payment plan' })).toHaveAttribute('href', '/billing/students/4');
+    expect(within(dialog).getByRole('link', { name: 'Payment journey' })).toHaveAttribute('href', '/billing/students/4');
     expect(mocks.payment).not.toHaveBeenCalled();
   });
 
@@ -550,7 +550,7 @@ describe('actionable Autopay attention', () => {
     expect(within(dialog).getByText('Est. tuition')).toBeVisible();
     expect(within(dialog).queryByText('Check the enrollment records')).not.toBeInTheDocument();
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Record bank authorisation' })).toBeVisible());
-    expect(within(dialog).queryByRole('link', { name: 'Review payment plan' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('link', { name: 'Payment journey' })).not.toBeInTheDocument();
   });
   it('opens the affected record without promoting a blocked entry to preparation', async () => {
     const value = attention();await list();fireEvent.click(screen.getByRole('button', { name: 'Review enrollment for Synthetic Student' }));
@@ -576,7 +576,7 @@ describe('actionable Autopay attention', () => {
     expect(within(dialog).getByRole('button', { name: 'Record bank authorisation' })).toHaveFocus();
     expect(mocks.savePreferences).not.toHaveBeenCalled();
     expect(within(dialog).queryByRole('region', { name: 'Enrollment checks' })).not.toBeInTheDocument();
-    expect(within(dialog).queryByRole('link', { name: 'Review payment plan' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('link', { name: 'Payment journey' })).not.toBeInTheDocument();
   });
   it('allows record inspection when creation is paused', async () => {
     attention();mocks.options.mockResolvedValue({ ...options, workflow_writes_available: false });await list();
@@ -585,4 +585,25 @@ describe('actionable Autopay attention', () => {
     expect(mocks.workspace.mock.lastCall![0].allowPreparation).toBe(false);
     expect(screen.queryByText('Renewal form')).not.toBeInTheDocument();
   });
+});
+
+it('restores a skipped student’s details after visiting their payment journey', async () => {
+  history.replaceState({}, '', '/admin/autopay');
+  try {
+    const legacy = row({ key: 'already-covered', stage: 'skipped', origin: 'projection', payment_id: null,
+      draft_id: null, payment_status: null, collection: null, total_fee: null, amount_basis: 'unknown',
+      reasons: [{ code: 'PREPAID', label: 'Already paid for these lessons' }], action_url: '/billing/students/4' });
+    mocks.autopay.mockImplementation(({ stage }: { stage: BillingAutopayStage }) => Promise.resolve(response(
+      stage === 'skipped' ? [legacy] : [], { ready_total: 0, counts: { ready: 0, attention: 0, prepare: 0, skipped: 1 } },
+    )));
+    const first = show();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Skipped 1' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Details for Synthetic Student' }));
+    const link = await screen.findByRole('link', { name: 'Payment journey' });
+    link.addEventListener('click', event => event.preventDefault());
+    fireEvent.click(link);
+    first.unmount();
+    show();
+    expect(await screen.findByRole('dialog', {name: 'Autopay details'})).toHaveTextContent('No debit');
+  } finally { history.replaceState({}, '', '/'); }
 });

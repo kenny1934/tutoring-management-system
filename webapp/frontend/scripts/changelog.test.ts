@@ -15,6 +15,11 @@ describe("release notes", () => {
     expect(() => parseChangelog(header + item)).toThrow("**Heading**: Description.");
   });
 
+  it("rejects unsupported categories in the newest release", () => {
+    const text = header.replace("Bug Fixes", "Features") + "* **Attendance**: Undo a change.";
+    expect(() => parseChangelog(text)).toThrow('unknown section "Features"');
+  });
+
   it("accepts the current template and preserves older formats", () => {
     const text = header + "* **Attendance**: Undo a change.\n\n## 1.0.0 (2025-01-01)\n### Changes\n- Older text.";
     expect(parseChangelog(text)[1].sections[0].items[0].description).toBe("Older text.");

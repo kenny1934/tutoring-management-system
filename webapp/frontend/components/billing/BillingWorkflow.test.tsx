@@ -632,3 +632,118 @@ describe('correcting a manual payment', () => {
     expect(mocks.undoPayment).not.toHaveBeenCalled();
   });
 });
+
+describe('Payment journey list', () => {
+  it('separates unpaid fees from the actual receipt and keeps enrollment actions independent', async () => {
+    const paid = payment();
+    paid.review.period.collection.method = 'autopay';
+    mocks.payments.mockResolvedValue([
+      { ...paid, id: 'received', status: 'Paid', payment_date: '2026-12-10', received_method: 'bank_transfer', receipt_reference: 'KMS-42', note: '家長已轉帳' },
+      payment(),
+      { ...paid, student_id: 9, id: 'other', note: 'Another student' },
+      { ...paid, id: 'old', status: 'Cancelled' },
+    ]);
+    render(<BillingPayments studentId={4} onChanged={vi.fn()} />, { wrapper: Wrapper });
+    const list = within(await screen.findByRole('region', { name: 'Student payments' }));
+    const paidGroup = within(await list.findByRole('region', { name: 'Paid' }));
+    expect(list.getAllByRole('region').map(group => group.getAttribute('aria-label'))).toEqual(['Unpaid', 'Paid', 'Cancelled']);
+    for (const text of ['Bank transfer', 'Planned Autopay', 'KMS-42', '家長已轉帳']) expect(paidGroup.getByText(text)).toBeVisible();
+    expect(list.queryByText('Another student')).not.toBeInTheDocument();
+    expect(paidGroup.getByRole('button', { name: 'Enrollment #20' })).toHaveAttribute('aria-haspopup', 'dialog');
+    fireEvent.click(paidGroup.getByRole('button', { name: /Open payment for/ }));
+    await waitFor(() => expect(mocks.payment.mock.calls.at(-1)?.[0]).toBe('received'));
+  });
+
+  it('shows only the unpaid supplement as due on a partially paid record', async () => {
+    mocks.payments.mockResolvedValue([{ ...payment(), status: 'Paid', outstanding_supplement_amount: 400, received_method: 'cash' }]);
+    render(<BillingPayments studentId={4} onChanged={vi.fn()} />, { wrapper: Wrapper });
+    const group = within(await screen.findByRole('region', { name: 'Unpaid' }));
+    for (const text of ['Partially paid', 'MOP 400', 'Additional tuition', 'Cash']) expect(group.getByText(text)).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Paid' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Inline payment journey sections', () => {
+  async function open(changes: Partial<BillingPaymentDetail> = {}, canWrite = true) {
+    mocks.payment.mockResolvedValue({ ...payment(), ...changes });
+    render(<BillingPayments presentation="journey" canWrite={canWrite} studentId={4} initialPaymentId="payment-1" onChanged={vi.fn()} />, { wrapper: Wrapper });
+    await screen.findByRole('button', { name: 'Fee message' });
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeVisible());
+    return within(screen.getByRole('dialog'));
+  }
+
+  it('keeps a payment open until the save resolves and then allows closing', async () => {
+    let finish!: () => void;
+    mocks.recordPayment.mockImplementationOnce((_id, body) => new Promise(resolve => {
+      finish = () => resolve({ ...payment(), status: 'Paid', version: 2, can_copy: false, payment_date: body.payment_date, received_method: body.method });
+    }));
+    const modal = await open();
+    fireEvent.click(modal.getByRole('button', { name: 'Record payment' }));
+    fireEvent.click(modal.getByRole('button', { name: 'Record MOP 2,800' }));
+    const close = modal.getByRole('button', { name: 'Close modal' });
+    expect(close).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(close);
+    expect(screen.getByRole('dialog')).toBeVisible();
+    finish();
+    await modal.findByText('Payment recorded for every linked enrollment.');
+    expect(close).toBeEnabled();
+    fireEvent.click(close);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('describes undo with the same Unpaid status as the list', async () => {
+    const modal = await open({ status: 'Paid', undo_payment_issue: null, can_copy: false, received_method: 'cash', receipt_reference: '123' });
+    fireEvent.click(modal.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(modal.getByRole('button', { name: 'Undo payment' }));
+    expect(modal.getByText(/marks 2 enrollments as Unpaid/)).toBeVisible();
+  });
+
+  it('keeps the summary, independent panels and an unsaved note through a collapse', async () => {
+    const modal = await open();
+    const collect = modal.getByRole('button', { name: 'Record payment' });
+    fireEvent.click(collect);
+    const field = modal.getByLabelText('Payment note (optional)');
+    fireEvent.change(field, { target: { value: '轉帳' } });
+    fireEvent.click(collect);
+    expect(collect).toHaveAttribute('aria-expanded', 'false');
+    expect(document.getElementById(collect.getAttribute('aria-controls')!)).toHaveAttribute('inert');
+    fireEvent.click(collect);
+    expect(modal.getByLabelText('Payment note (optional)')).toHaveValue('轉帳');
+    fireEvent.click(modal.getByRole('button', { name: 'Fee message' }));
+    fireEvent.click(modal.getByRole('button', { name: 'Payment history' }));
+    expect(modal.getByRole('region', { name: 'Enrollment fee' })).toBeVisible();
+    expect(modal.getByRole('textbox', { name: 'Fee message' })).toBeVisible();
+    expect(modal.getByText(/Enrollment created by/)).toBeVisible();
+    expect(modal.getByRole('button', { name: 'Record MOP 2,800' })).toBeVisible();
+    expect(mocks.recordPayment).not.toHaveBeenCalled();
+  });
+
+  it('keeps cancellation separate, locks conflicting forms and clears cancellation consent on collapse', async () => {
+    const modal = await open();
+    expect(modal.queryByRole('button', { name: 'Cancel enrollments' })).toBeNull();
+    fireEvent.click(modal.getByRole('button', { name: 'More actions' }));
+    const cancel = modal.getByRole('button', { name: 'Cancel enrollments' });
+    fireEvent.click(cancel);
+    expect(modal.getByRole('button', { name: 'Record payment' })).toBeDisabled();
+    fireEvent.click(modal.getByRole('checkbox'));
+    fireEvent.click(cancel);
+    fireEvent.click(cancel);
+    expect(modal.getByRole('checkbox')).not.toBeChecked();
+    expect(modal.getByRole('button', { name: 'Confirm cancellation' })).toBeDisabled();
+    expect(mocks.cancelPayment).not.toHaveBeenCalled();
+  });
+
+  it('shows receipt evidence and keeps read-only access free of payment corrections', async () => {
+    const modal = await open({ status: 'Paid', received_method: 'bank_transfer', receipt_reference: 'KMS-42', note: '已收款', undo_payment_issue: null }, false);
+    expect(modal.getByText('KMS-42')).toBeVisible();
+    expect(modal.getByText('已收款')).toBeVisible();
+    expect(modal.queryByRole('button', { name: 'More actions' })).toBeNull();
+  });
+
+  it('retains the bank hold before opening a collection form', async () => {
+    const modal = await open({ batch_action_issue: 'Included in a bank submission' });
+    expect(modal.getByText('Included in a bank submission')).toBeVisible();
+    expect(modal.getByRole('button', { name: 'Record payment' })).toBeDisabled();
+  });
+});

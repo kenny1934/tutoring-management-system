@@ -17,7 +17,7 @@ vi.mock('@/components/layout/PageSurface', () => ({ PageSurface: ({ children }: 
 
 vi.mock('./BillingPaymentSettings', () => ({ BillingPaymentSettings: (props: { recordedMethod?: string | null; studentId: number; onSaved: (value: { student_id: number; payment_method: string; mandate_ready: boolean; version: number; updated_at: null }) => void }) => { mocks.settings(props); return <button aria-label="Payment method">{props.recordedMethod === 'autopay' ? 'Autopay' : props.recordedMethod === 'manual' ? 'Manual' : 'Not set'}</button>; } }));
 vi.mock('./BillingRenewalWorkspace', () => ({ BillingRenewalWorkspace: (props: { row: BillingQueueRow; initialAction?: { kind: string; id?: string }; onClose: () => void; onNext?: () => void; nextAvailable?: boolean; navigating?: boolean; navigationError?: string }) => {
-  mocks.workspace(props); return <div role="dialog" aria-label="Enrollment renewal"><p>{props.initialAction ? `${props.initialAction.kind}:${props.initialAction.id ?? 'next'}` : 'Enrollment details'}</p><button onClick={props.onClose}>Close workspace</button><button disabled={!props.nextAvailable || props.navigating} onClick={props.onNext}>Next student</button>{props.navigationError && <p role="status">{props.navigationError}</p>}</div>;
+  mocks.workspace(props); return <div role="dialog" aria-label="Enrollment renewal"><a href={`/billing/students/${props.row.student.id}`} onClick={e => e.preventDefault()}>Payment journey</a><p>{props.initialAction ? `${props.initialAction.kind}:${props.initialAction.id ?? 'next'}` : 'Enrollment details'}</p><button onClick={props.onClose}>Close workspace</button><button disabled={!props.nextAvailable || props.navigating} onClick={props.onNext}>Next student</button>{props.navigationError && <p role="status">{props.navigationError}</p>}</div>;
 } }));
 vi.mock('./BillingBatchRenewModal', () => ({ BillingBatchRenewModal: (props: { rows: BillingQueueRow[]; onClose: (items?: BillingBatchItem[]) => void; onChanged: () => void }) => {
   mocks.batch(props); return <div role="dialog" aria-label="Batch renewal"><p>{props.rows.map(value => value.student.student_name).join(', ')}</p><button onClick={() => props.onClose()}>Close batch</button><button onClick={props.onChanged}>Batch changed</button>
@@ -904,4 +904,17 @@ it('defaults To prepare to expiry and offers student ID sorting only for that ta
   expect(screen.queryByLabelText('Sort by')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', { name: /To prepare/ }));
   expect(await screen.findByLabelText('Sort by')).toHaveValue('student_id');
+});
+
+it('reloads the correct renewal workspace after opening Payment journey', async () => {
+  history.replaceState({}, '', '/admin/renewals');
+  try {
+    mocks.queue.mockResolvedValue(response([{ ...row(), origin: 'projection', draft_id: null }]));
+    const first = show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Renew' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Payment journey' }));
+    first.unmount();
+    show();
+    expect(await screen.findByRole('dialog', { name: 'Enrollment renewal' })).toHaveTextContent('renew:next');
+  } finally { history.replaceState({}, '', '/'); }
 });

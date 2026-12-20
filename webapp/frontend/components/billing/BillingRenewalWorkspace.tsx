@@ -44,6 +44,9 @@ export function BillingRenewalWorkspace({ row, initialAction, trigger, onClose, 
   const details = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const journeyLink = useRef<HTMLAnchorElement>(null);
+  const allowLeave = useRef(false);
+  const [confirmJourney, setConfirmJourney] = useState(false);
   const [confirmNext, setConfirmNext] = useState(false);
   function nextStudent() {
     if (busy || navigating || !nextAvailable) return;
@@ -174,8 +177,22 @@ export function BillingRenewalWorkspace({ row, initialAction, trigger, onClose, 
       </div>
       <div className="mt-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
         {action && !preparing && !wide && !intakeOnly ? <Button size="sm" variant="quiet" icon={ArrowLeft} disabled={busy} onClick={() => setTab(tab === 'details' ? 'renewal' : 'details')}>{tab === 'details' ? panelTitle : 'Enrollment details'}</Button> : <span />}
-        <Link aria-disabled={busy} tabIndex={busy ? -1 : undefined} onClick={event => { if (busy) event.preventDefault(); }} href={intakeOnly ? row.action_url : `/billing/students/${row.student.id}`} className={buttonClasses({ size: 'sm', variant: 'quiet' })}><Route className="h-4 w-4" aria-hidden="true" />Payment journey</Link>
+        <Link ref={journeyLink} aria-disabled={busy || navigating} tabIndex={busy || navigating ? -1 : undefined} onClick={event => {
+          if (busy || navigating) event.preventDefault();
+          else if (dirty && !allowLeave.current && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+            event.preventDefault();
+            setConfirmJourney(true);
+          }
+        }} href={intakeOnly ? row.action_url : `/billing/students/${row.student.id}`} className={buttonClasses({ size: 'sm', variant: 'quiet' })}><Route className="h-4 w-4" aria-hidden="true" />Payment journey</Link>
       </div>
+      <ConfirmDialog isOpen={confirmJourney} title="Leave these changes?" message="Opening Payment journey will discard unsaved changes to this renewal."
+        confirmText="Discard and continue" cancelText="Keep editing" onCancel={() => setConfirmJourney(false)}
+        onConfirm={() => {
+          setConfirmJourney(false);
+          allowLeave.current = true;
+          journeyLink.current?.click();
+          allowLeave.current = false;
+        }} />
       <ConfirmDialog isOpen={confirmNext} title="Leave these changes?" message="Your unsaved changes will be discarded when you open the next student." confirmText="Discard and continue" cancelText="Keep editing" onCancel={() => setConfirmNext(false)} onConfirm={() => { setConfirmNext(false); onNext?.(); }} />
     </BillingDraftFocus>
   </Modal>;

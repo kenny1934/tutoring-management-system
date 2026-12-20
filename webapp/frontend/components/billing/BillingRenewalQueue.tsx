@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import Link from 'next/link';
+import { useJourneySource } from './journey-navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import useSWR, { useSWRConfig } from 'swr';
 import { CalendarCheck, CalendarRange, CheckCircle2, Clock, Copy, CreditCard, Eye, FilePenLine, Landmark, ListTodo, ReceiptText, RefreshCw, Send, LayoutGrid, List, SlidersHorizontal, ChevronDown, X } from 'lucide-react';
@@ -223,20 +224,21 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
   const { mutate: refreshCache } = useSWRConfig();
   const receiptScope = JSON.stringify([billingDraftAuthScope(auth), location, tutorId]);
   const receiptCount = useSWR(enabled ? ['billing-receipts-count', receiptScope] : null, () => billingAPI.receiptCount({ location, tutor_id: tutorId }), { keepPreviousData: false });
-  const [stage, setStage] = useState<Exclude<BillingQueueView, 'attention'>>(initialStage === 'attention' ? 'prepare' : initialStage);
-  const [preparationFilter, setPreparationFilter] = useState<'all' | 'checking'>(initialStage === 'attention' ? 'checking' : 'all');
-  const [collapsed, setCollapsed] = useState<Set<BillingQueueUrgency>>(() => new Set());
-  const [month, setMonth] = useState(initialCollectionMonth);
-  const [sort, setSort] = useState<'expiry' | 'student_id'>('expiry');
+  const journey = useJourneySource('renew', JSON.stringify([billingDraftAuthScope(auth), selectedLocation]));
+  const [stage, setStage] = useState<Exclude<BillingQueueView, 'attention'>>(journey.saved?.stage ?? (initialStage === 'attention' ? 'prepare' : initialStage));
+  const [preparationFilter, setPreparationFilter] = useState<'all' | 'checking'>(journey.saved?.preparationFilter ?? (initialStage === 'attention' ? 'checking' : 'all'));
+  const [collapsed, setCollapsed] = useState<Set<BillingQueueUrgency>>(journey.saved?.collapsed ?? new Set<BillingQueueUrgency>());
+  const [month, setMonth] = useState(journey.saved?.month ?? initialCollectionMonth);
+  const [sort, setSort] = useState<'expiry' | 'student_id'>(journey.saved?.sort ?? 'expiry');
   const queueSort = stage === 'prepare' ? sort : undefined;
   const needsChecking = stage === 'prepare' && preparationFilter === 'checking' ? true : undefined;
-  const [weekday, setWeekday] = useState<BillingWeekday | ''>('');
-  const [timeSlot, setTimeSlot] = useState('');
-  const [expiresFrom, setExpiresFrom] = useState('');
-  const [expiresTo, setExpiresTo] = useState('');
+  const [weekday, setWeekday] = useState<BillingWeekday | ''>(journey.saved?.weekday ?? '');
+  const [timeSlot, setTimeSlot] = useState(journey.saved?.timeSlot ?? '');
+  const [expiresFrom, setExpiresFrom] = useState(journey.saved?.expiresFrom ?? '');
+  const [expiresTo, setExpiresTo] = useState(journey.saved?.expiresTo ?? '');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const relatedTrigger = useRef<HTMLButtonElement>(null);
-  const [display, setDisplay] = useState<'compact' | 'cards'>('compact');
+  const [display, setDisplay] = useState<'compact' | 'cards'>(journey.saved?.display ?? 'compact');
   const [desktop, setDesktop] = useState(false);
   useEffect(() => {
     const media = window.matchMedia('(min-width: 1024px)');
@@ -248,7 +250,7 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
     expires_from: expiresFrom || undefined, expires_to: expiresTo || undefined };
   const filtersInvalid = !!expiresFrom && !!expiresTo && expiresFrom > expiresTo;
   const compact = desktop && display === 'compact';
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(journey.saved?.search ?? '');
   const debouncedSearch = useDebouncedValue(search, 250).trim();
   const searchPending = search.trim() !== debouncedSearch;
   const scope = JSON.stringify([billingDraftAuthScope(auth), location, tutorId, month, stage, debouncedSearch, queueSort, needsChecking, filters]);
@@ -280,7 +282,7 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
     setPaymentBatch(previous => previous?.scope === batchScope ? previous : null);
   }, [batchScope]);
   const { data: options } = useSWR(enabled ? 'billing-preview-options' : null, billingAPI.options);
-  const [page, setPage] = useState({ scope: '', offset: 0 });
+  const [page, setPage] = useState(journey.saved?.page ?? { scope: '', offset: 0 });
   const offset = page.scope === scope ? page.offset : 0;
   const feeScope = JSON.stringify([scope, search.trim(), offset]);
   const [feePanel, setFeePanel] = useState<{ scope: string; key: string } | null>(null);
@@ -364,6 +366,37 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
       .filter(value => { if (seen.has(value.student_id)) return false; seen.add(value.student_id); return true; });
     setWorkspace({ scope, row, action, navigation, collectionMonth: current?.collection_month || month || serverMonth.current, index: Math.max(0, navigation.findIndex(value => value.student_id === row.student.id)) });
   }
+  // Next student can open a renewal beyond the visible page. Re-fetch by key in
+  // that case, and never restore an action for a row which has left this queue.
+  const resume = useRef(journey.saved?.workspace);
+  const resumeScope = useRef(scope);
+  useEffect(() => {
+    if (scope !== resumeScope.current || searchPending || !journey.saved) resume.current = undefined;
+    const target = resume.current;
+    if (!target || !current || isValidating || error || selectedWorkspace) return;
+    function reopen(row: BillingQueueRow | undefined) {
+      resume.current = undefined;
+      if (!row || !target || row.student.id !== target.studentId || row.key !== target.key) return;
+      const action = target.action;
+      const valid = action?.kind === 'draft' ? row.draft_id === action.id
+        : action?.kind === 'payment' ? row.payment_ids.includes(action.id) || row.payment_id === action.id
+        : row.stage === 'prepare';
+      openWorkspace(row, null, valid ? action : undefined);
+    }
+    const visible = current.rows.find(item => item.key === target.key);
+    if (visible || !current.navigation?.some(item => item.key === target.key && item.student_id === target.studentId)) {
+      reopen(visible);
+      return;
+    }
+    const controller = new AbortController();
+    void billingAPI.queue({ collection_month: current.collection_month || undefined,
+      stage: stage === 'all' || stage === 'receipts' ? undefined : stage, sort: queueSort, needs_checking: needsChecking,
+      search: debouncedSearch || undefined, location, tutor_id: tutorId, ...filters, row_key: target.key, offset: 0, limit: 1 },
+      controller.signal).then(result => {
+        if (!controller.signal.aborted) reopen(result.rows.find(item => item.key === target.key));
+      }).catch(() => { if (!controller.signal.aborted) resume.current = undefined; });
+    return () => controller.abort();
+  }, [current, isValidating, error, scope, searchPending, journey.saved, selectedWorkspace]);
   async function nextStudent() {
     if (!selectedWorkspace || navigationBusy) return;
     const active = selectedWorkspace;
@@ -451,7 +484,7 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
   if (auth.isLoading) return <p className="p-6">Loading staff access…</p>;
   if (!enabled) return <p className="p-6">Admin access is required to review enrollment renewals.</p>;
 
-  return <PageSurface><div className={cn('w-full min-w-0 space-y-4 p-4 sm:p-6 xl:p-8', selectedRows.length > 0 && 'pb-28 sm:pb-28 xl:pb-28')}>
+  return <PageSurface><div onClickCapture={journey.capture({ stage, preparationFilter, collapsed, month, sort, weekday, timeSlot, expiresFrom, expiresTo, display, search, page, workspace: selectedWorkspace ? { key: selectedWorkspace.row.key, studentId: selectedWorkspace.row.student.id, action: selectedWorkspace.action } : undefined })} className={cn('w-full min-w-0 space-y-4 p-4 sm:p-6 xl:p-8', selectedRows.length > 0 && 'pb-28 sm:pb-28 xl:pb-28')}>
     <PageHeader className="mb-0" title="Enrollment renewals" icon={RefreshCw} titleExtra={auth.isReadOnly && <Badge>Read-only</Badge>} actions={
       <div role="group" aria-label="Renewal header controls" className={cn('flex items-center', desktop ? 'gap-2' : 'rounded-md border border-line bg-field-fill')}>
         {!desktop && stage !== 'receipts' && <RenewalCollectionMonth id={`${tabId}-month`} value={month || serverMonth.current} onChange={setMonth} grouped />}

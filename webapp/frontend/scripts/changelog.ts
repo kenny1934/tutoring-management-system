@@ -13,6 +13,8 @@ export interface ChangelogRelease {
   sections: ChangelogSection[];
 }
 
+const sectionTitles = ["New Features", "Improvements", "Bug Fixes", "Performance"];
+
 export function parseChangelog(markdown: string): ChangelogRelease[] {
   const releases: ChangelogRelease[] = [];
   const lines = markdown.split(/\r?\n/);
@@ -39,6 +41,10 @@ export function parseChangelog(markdown: string): ChangelogRelease[] {
     // Match section header: ### Section Name
     const sectionMatch = line.match(/^### (.+)/);
     if (sectionMatch && currentRelease) {
+      // Historical notes predate the categories used on the What's New page.
+      if (releases.length === 1 && !sectionTitles.includes(sectionMatch[1])) {
+        throw new Error(`CHANGELOG.md ${currentRelease.version} has an unknown section "${sectionMatch[1]}". Use ${sectionTitles.join(", ")}.`);
+      }
       currentSection = {
         title: sectionMatch[1],
         items: [],

@@ -6,6 +6,7 @@ import { Button, IconButton, Input, Segmented, Textarea } from "@/components/con
 import { cn } from "@/lib/utils";
 
 export interface FeeMessageContentProps {
+  embedded?: boolean;
   language: "zh" | "en";
   onLanguageChange: (language: "zh" | "en") => void;
   lessons: number;
@@ -34,14 +35,14 @@ export interface FeeMessageContentProps {
 
 /** The legacy and combined enrollment flows share the same message controls. */
 export function FeeMessageContent({
-  language, onLanguageChange, lessons, onLessonsChange, message, onMessageChange,
+  embedded = false, language, onLanguageChange, lessons, onLessonsChange, message, onMessageChange,
   originalMessage, editable = false, onEditableChange, onReset, loading = false,
   error, feedback, busy = false, copied = false, canShare = false, canCopy = true,
   onCopy, onClose, closeLabel = "Close", onMarkSent, onUnmarkSent, markingSent = false,
 }: FeeMessageContentProps) {
   const messageUnavailable = loading || !!error || !message || !canCopy;
-  return <section aria-label="Fee message" className="border-t border-line bg-paper" onClick={event => event.stopPropagation()}>
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-wash px-4 py-2">
+  return <section aria-label="Fee message" className={embedded ? "bg-paper" : "border-t border-line bg-paper"} onClick={event => event.stopPropagation()}>
+    <div className={cn("flex flex-wrap items-center justify-between gap-3", !embedded && "border-b border-line bg-wash px-4 py-2")}>
       <div className="flex items-center gap-2">
         <span className="text-xs font-medium text-foreground/60">Language:</span>
         <Segmented label="Message language" value={language} onChange={onLanguageChange} options={[
@@ -49,7 +50,7 @@ export function FeeMessageContent({
           { value: "en", label: "English", disabled: busy },
         ]} />
       </div>
-      <div className="flex items-center gap-3">
+      {(!embedded || onLessonsChange) && <div className="flex items-center gap-3">
         <div className="flex items-center gap-2">
           <span className="text-xs text-foreground/60">Lessons:</span>
           <Input type="number" inputMode="numeric" size="sm" min={1} max={52} value={lessons}
@@ -58,18 +59,18 @@ export function FeeMessageContent({
             aria-label="Lessons" className="w-16 text-center" />
         </div>
         <IconButton label={closeLabel} icon={X} size="sm" disabled={busy} onClick={onClose} />
-      </div>
+      </div>}
     </div>
-    <div className="p-4">
+    <div className={embedded ? "py-2.5" : "p-4"}>
       {loading ? <div className="flex items-center justify-center py-8" role="status">
         <Loader2 className="h-5 w-5 animate-spin text-foreground/40" aria-hidden="true" />
         <span className="ml-2 text-sm text-foreground/60">Generating message...</span>
       </div> : error ? <div role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</div> : <Textarea
         value={message} onChange={event => { if (editable) onMessageChange?.(event.target.value); }}
         readOnly={!editable || !onMessageChange} disabled={busy} aria-label="Fee message"
-        className={cn("h-64 resize-none p-3 font-mono transition-colors", !editable && "cursor-default bg-tint")} />}
+        className={cn("resize-none p-3 transition-colors", embedded ? "min-h-20 max-h-60 [field-sizing:content]" : "h-64 font-mono", !editable && "cursor-default bg-tint")} />}
     </div>
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-paper px-4 py-3">
+    <div className={cn("flex flex-wrap items-center justify-between gap-3 bg-paper", !embedded && "border-t border-line px-4 py-3")}>
       {onEditableChange ? <div className="flex items-center gap-2">
         <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground/70">
           <input type="checkbox" checked={editable} disabled={busy} onChange={event => onEditableChange(event.target.checked)} className="rounded border-field text-accent-ink focus:ring-primary" />

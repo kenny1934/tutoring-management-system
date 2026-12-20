@@ -1,19 +1,30 @@
 'use client';
+import draftStyles from './BillingSavedDrafts.module.css';
+import { CalendarPlus, FileClock, Pencil, Trash2, History, NotebookPen, Ellipsis, Mail, CheckCircle, AlertTriangle, ChevronRight } from 'lucide-react';
+import { PaymentSection } from './JourneyPaymentSections';
+import styles from './JourneyPaymentSections.module.css';
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import useSWR from 'swr';
-import { CalendarPlus, FileClock, Pencil, Trash2 } from 'lucide-react';
-import { Badge, Button, Select, buttonClasses } from '@/components/controls';
+import { Badge, Button, buttonClasses } from '@/components/controls';
 import { Modal } from '@/components/ui/modal';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { useAuth } from '@/contexts/AuthContext';
 import { billingAPI } from '@/lib/billing-api';
 import { invalidateRenewalQueueCache } from '@/lib/renewal-queue';
-import { formatShortDate } from '@/lib/formatters';
-import { BillingCopyFeedbackNotice, BillingDraftFocus, BillingDraftMessage, BillingDraftSummaryContent, billingDraftAuthScope, billingDraftTutorId, type BillingCopyFeedback } from './BillingDraftReview';
-import type { BillingDraftDetail, BillingPaymentDetail } from '@/types/billing';
+import { formatMOP, plural, formatShortDate } from '@/lib/formatters';
+import {
+  BillingCopyFeedbackNotice,
+  BillingDraftFocus,
+  BillingDraftMessage,
+  BillingDraftSummaryContent,
+  billingDraftAuthScope,
+  billingDraftTutorId,
+  type BillingCopyFeedback,
+} from './BillingDraftReview';
+import type { BillingDraftSummary, BillingDraftDetail, BillingPaymentDetail } from '@/types/billing';
 import { BillingConfirmDraft } from './BillingConfirmDraft';
 
 export function BillingSavedDrafts({ studentId, scope, refreshKey, initialDraftId, savedRevision, onDraftClosed, onDiscarded, onRevise, workflowAvailable = false, workflowWritesAvailable = false, onConfirmed, onOpenPayment, inline = false, onBusyChange }: {
@@ -33,21 +44,40 @@ export function BillingSavedDrafts({ studentId, scope, refreshKey, initialDraftI
   onOpenPayment?: (id: string) => void;
 }) {
   const auth = useAuth();
+  const canManage = auth.isAdmin && !auth.isReadOnly;
   const tutorId = billingDraftTutorId(auth);
   const identity = JSON.stringify([studentId, scope, billingDraftAuthScope(auth), refreshKey]);
   const initialToken = JSON.stringify([studentId, scope, billingDraftAuthScope(auth), initialDraftId, savedRevision]);
   const [dismissedInitial, setDismissedInitial] = useState<string | null>(null);
-  const [selection, setSelection] = useState<{ identity: string; id: string; revision?: number } | null>(null);
-  const selected = selection?.identity === identity ? selection : initialDraftId && dismissedInitial !== initialToken ? { identity, id: initialDraftId, revision: undefined } : null;
-  const [showDiscarded, setShowDiscarded] = useState(false);
-  const list = useSWR(['billing-saved-drafts', identity, showDiscarded], () => showDiscarded ? billingAPI.studentDrafts(studentId, undefined, tutorId, true) : billingAPI.studentDrafts(studentId, undefined, tutorId), { keepPreviousData: false });
+  const [selection, setSelection] = useState<{
+    identity: string;
+    id: string;
+    revision?: number;
+    history?: BillingDraftDetail['history'];
+  } | null>(null);
+  const selected =
+    selection?.identity === identity
+      ? selection
+      : initialDraftId && dismissedInitial !== initialToken
+        ? { identity, id: initialDraftId, revision: undefined, history: undefined }
+        : null;
+  const list = useSWR(['billing-saved-drafts', identity, true], () => billingAPI.studentDrafts(studentId, undefined, tutorId, true), {
+    keepPreviousData: false,
+  });
   const detailKey = selected ? JSON.stringify([identity, selected.id, selected.revision]) : null;
-  const details = useSWR(detailKey ? ['billing-draft-detail', detailKey] : null, () => billingAPI.draft(selected!.id, selected!.revision, undefined, tutorId), { keepPreviousData: false });
+  const details = useSWR(
+    detailKey ? ['billing-draft-detail', detailKey] : null,
+    () => billingAPI.draft(selected!.id, selected!.revision, undefined, tutorId),
+    { keepPreviousData: false },
+  );
   const detail = selected && details.data?.student_id === studentId && details.data.id === selected.id ? details.data : null;
-  const discarded = detail?.state === 'discarded' || list.data?.some(item => item.id === selected?.id && item.state === 'discarded') === true;
-  const currentRevision = detail?.current_revision ?? list.data?.find(item => item.id === selected?.id)?.current_revision ?? selected?.revision ?? 1;
-  const viewedRevision = selected?.revision ?? detail?.revision ?? currentRevision;
-  const revisionNumbers = [...new Set([...Array.from({ length: currentRevision }, (_, index) => index + 1), viewedRevision])].sort((a, b) => b - a);
+  const summary = list.data?.find((item) => item.student_id === studentId && item.id === selected?.id);
+  const discarded = detail?.state === 'discarded' || summary?.state === 'discarded';
+  const paymentId = detail?.confirmed_payment_id || summary?.confirmed_payment_id;
+  const currentRevision = Math.max(detail?.current_revision ?? 0, summary?.current_revision ?? 0);
+  const viewedRevision = detail?.revision ?? selected?.revision;
+  // Keep the revision buttons mounted and focused while loading, never the previous fee message.
+  const history = detail?.history ?? selected?.history;
   const trigger = useRef<HTMLButtonElement | null>(null);
   const section = useRef<HTMLElement>(null);
   const listNotice = useRef<HTMLParagraphElement>(null);
@@ -81,12 +111,12 @@ export function BillingSavedDrafts({ studentId, scope, refreshKey, initialDraftI
   };
 
   function askDiscard(id: string, revision: number) {
-    if (!auth.isAdmin || discarding || copying) return;
+    if (!canManage || discarding || copying) return;
     setDiscardTarget({ identity, id, revision }); setDiscardError(null);
   }
 
   async function discard() {
-    if (!target || !auth.isAdmin || discarding) return;
+    if (!target || !canManage || discarding) return;
     const content = JSON.stringify(target);
     if (discardRetry.current?.content !== content) discardRetry.current = { content, token: crypto.randomUUID() };
     const abort = new AbortController(); operation.current = abort; setDiscardingKey(identity); setDiscardError(null);
@@ -95,7 +125,13 @@ export function BillingSavedDrafts({ studentId, scope, refreshKey, initialDraftI
       if (abort.signal.aborted || currentIdentity.current !== identity) return;
       if (selected?.id === target.id && selected.revision === undefined) await details.mutate(result, false);
       if (abort.signal.aborted || currentIdentity.current !== identity) return;
-      await list.mutate(items => items?.flatMap(item => item.id !== target.id ? [item] : showDiscarded ? [{ ...item, state: 'discarded' as const, current_revision: result.current_revision }] : []), false);
+      await list.mutate(
+        (items) =>
+          items?.map((item) =>
+            item.id !== target.id ? item : { ...item, state: 'discarded' as const, current_revision: result.current_revision },
+          ),
+        false,
+      );
       if (abort.signal.aborted || currentIdentity.current !== identity) return;
       discardRetry.current = null;
       setDiscardTarget(null); setSelection(null); setDismissedInitial(initialToken);
@@ -113,7 +149,7 @@ export function BillingSavedDrafts({ studentId, scope, refreshKey, initialDraftI
   }
 
   async function copy(language: 'zh' | 'en') {
-    if (!detail || discarded || detail.confirmed_payment_id || !detailKey || current.current !== detailKey || !detail.can_copy || detail.stale_reasons.length || detail.revision !== detail.current_revision || copying || discarding) return;
+    if (!detail || !canCopy || !detailKey || current.current !== detailKey || busy) return;
     const key = detailKey;
     const abort = new AbortController(); operation.current = abort; setCopyingKey(key); setCopyFeedback(null);
     try {
@@ -135,55 +171,367 @@ export function BillingSavedDrafts({ studentId, scope, refreshKey, initialDraftI
     } finally { if (current.current === key) setCopyingKey(null); }
   }
 
-  const canCopy = !!detail && !discarded && !detail.confirmed_payment_id && unverifiedKey !== detailKey && detail.can_copy && !detail.stale_reasons.length && detail.revision === detail.current_revision;
-  const messageReview = detail && !canCopy ? { ...detail.review, message: { ...detail.review.message, zh: null, en: null, blocked_reasons: unverifiedKey === detailKey ? ['Retry this revision to confirm its payment details.'] : detail.stale_reasons.length ? detail.stale_reasons : detail.review.message.blocked_reasons.length ? detail.review.message.blocked_reasons : ['Open and review the latest revision before copying.'] } } : detail?.review;
-  const currentUnconfirmed = !!detail && !discarded && !detail.confirmed_payment_id && detail.revision === detail.current_revision;
-  const visibleDrafts = list.data?.filter(draft => draft.student_id === studentId && (showDiscarded || draft.state !== 'discarded'));
+  const currentUnconfirmed = !!detail && !discarded && !paymentId && detail.revision === currentRevision;
+  const reasons = [...new Set([...(detail?.stale_reasons ?? []), ...(detail?.review.message.blocked_reasons ?? [])])];
+  const stale = currentUnconfirmed && (!detail.can_copy || reasons.length > 0);
+  const canCopy = currentUnconfirmed && !stale && unverifiedKey !== detailKey;
+  const messageReview = detail && unverifiedKey === detailKey
+    ? { ...detail.review, message: { ...detail.review.message, zh: null, en: null, blocked_reasons: ['Retry this revision to confirm its payment details.'] } }
+    : detail?.review;
+  const visibleDrafts = list.data?.filter((draft) => draft.student_id === studentId);
   const activeCopyFeedback = copyFeedback?.key === detailKey ? copyFeedback.value : null;
 
-  const detailBody = <div className="space-y-5">
-      {selected && <div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-center gap-2 text-xs"><span>Revision</span><Select aria-label="Draft revision" value={viewedRevision} disabled={discarding} onChange={event => setSelection({ identity, id: selected.id, revision: Number(event.target.value) })}>{revisionNumbers.map(revision => <option key={revision} value={revision}>Revision {revision}</option>)}</Select></div>{discarded ? <Badge>Discarded</Badge> : detail && detail.stale_reasons.length > 0 && <Badge tone="warning">Needs review</Badge>}</div>}
-      {details.error && <div role="alert" className="space-y-2 text-sm text-red-700 dark:text-red-300"><p>Could not load this revision.</p><Button size="sm" onClick={() => details.mutate()}>Retry revision</Button></div>}
-      {!detail && !details.error && <p role="status" className="text-sm text-ink-subtle">Loading revision…</p>}
-      {detail && !details.error && <>
-        {initialDraftId === detail.id && savedRevision === detail.revision && !discarded && <p role="status" className="text-sm">Draft saved. Revision {detail.revision}.</p>}
-        <BillingDraftSummaryContent review={detail.review} />
-        {currentUnconfirmed && auth.isAdmin && <>
-          {workflowAvailable && workflowWritesAvailable && onConfirmed ? <BillingConfirmDraft canWrite onBusyChange={setConfirming} draft={detail} onConfirmed={payment => { close(false); onConfirmed(payment); }} /> : <div className="space-y-2"><Button icon={CalendarPlus} disabled>Create enrollment</Button><p className="text-xs text-ink-subtle">Enrollment creation is not enabled yet.</p></div>}
-        </>}
-        {messageReview && !discarded && !detail.confirmed_payment_id ? <div className="space-y-2">
-          <BillingDraftMessage review={messageReview} canCopy={canCopy} onCopy={copy} busy={copying || discarding} feedback={activeCopyFeedback} onLanguageChange={() => setCopyFeedback(null)} />
-          {unverifiedKey === detailKey && <Button size="sm" onClick={async () => { const key = detailKey; try { await details.mutate(); if (current.current === key) { setUnverifiedKey(null); setCopyFeedback(null); } } catch { /* SWR exposes the revision error above. */ } }}>Retry revision</Button>}
-        </div> : activeCopyFeedback && <BillingCopyFeedbackNotice feedback={activeCopyFeedback} />}
-        {detail.note && <div><h3 className="text-xs font-semibold">Draft note</h3><p className="mt-1 whitespace-pre-wrap text-sm">{detail.note}</p></div>}
-        <details className="rounded border border-line p-3"><summary className="cursor-pointer text-sm">Revision history</summary><ol className="mt-3 space-y-2 text-xs">{detail.history.map(item => <li key={item.revision}><span className="font-medium">{item.action === 'discarded' ? 'Discarded' : `Revision ${item.revision}`}</span> · {item.created_by_name} · {formatShortDate(item.created_at)}{item.note && <p className="mt-1 text-ink-subtle">{item.note}</p>}</li>)}</ol></details>
-        {detail.confirmed_payment_id ? onOpenPayment ? <Button onClick={() => { close(false); onOpenPayment(detail.confirmed_payment_id!); }}>Open payment</Button> : <Link className="text-sm font-medium text-accent-ink hover:underline" href={`/billing/students/${studentId}?view=payments&payment=${encodeURIComponent(detail.confirmed_payment_id)}`}>Open payment</Link> : currentUnconfirmed && auth.isAdmin && <div className="flex flex-wrap gap-2">
-          {onRevise && <Button icon={Pencil} disabled={discarding} onClick={() => { close(false); onRevise(detail); }}>Revise draft</Button>}
-          <Button variant="quiet" icon={Trash2} disabled={copying || discarding} onClick={() => askDiscard(detail.id, detail.current_revision)}>Discard draft</Button>
-        </div>}
-      </>}
-    </div>;
+  const active = (visibleDrafts ?? []).filter((d) => d.state !== 'discarded' && !d.confirmed_payment_id);
+  const past = (visibleDrafts ?? []).filter((d) => d.state === 'discarded' || d.confirmed_payment_id);
+  const [expanded, setExpanded] = useState<boolean | null>(null);
+  function openPayment(id: string, fromModal = false) {
+    if (!onOpenPayment)
+      return (
+        <Link
+          className={buttonClasses({ size: 'sm' })}
+          href={`/billing/students/${studentId}?view=payments&payment=${encodeURIComponent(id)}`}
+        >
+          Open payment
+        </Link>
+      );
+    return (
+      <Button
+        size={fromModal ? undefined : 'sm'}
+        variant={fromModal ? 'primary' : 'secondary'}
+        onClick={() => {
+          if (fromModal) close(false);
+          onOpenPayment(id);
+        }}
+      >
+        Open payment
+        <ChevronRight size={15} />
+      </Button>
+    );
+  }
+  const row = (draft: BillingDraftSummary, history: boolean) => {
+    const done = !!draft.confirmed_payment_id;
+    const inspect = (event: React.MouseEvent<HTMLButtonElement>) => {
+      trigger.current = event.currentTarget;
+      setSelection({ identity, id: draft.id });
+    };
+    return (
+      <article key={draft.id} className={draftStyles.row}>
+        <div className={draftStyles.pair}>
+          <b>
+            {formatShortDate(draft.coverage_from)} – {formatShortDate(draft.coverage_through)}
+          </b>
+          <strong>{draft.total_fee == null ? 'Fee to confirm' : formatMOP(draft.total_fee, 0)}</strong>
+        </div>
+        <div className={draftStyles.facts}>
+          <PaymentMethodBadge method={draft.payment_method} />
+          <span>{plural(draft.lesson_count, 'session')}</span>
+          {history && <Badge tone={done ? 'success' : 'neutral'}>{done ? 'Enrollment created' : 'Discarded'}</Badge>}
+        </div>
+        <div className={draftStyles.pair}>
+          <span className={draftStyles.facts}>Updated {formatShortDate(draft.updated_at)}</span>
+          <div className={draftStyles.links}>
+            <Button
+              size="sm"
+              variant={history && done ? 'quiet' : active.length === 1 && !history ? 'primary' : 'secondary'}
+              onClick={inspect}
+            >
+              {history || !canManage ? 'View draft' : 'Review draft'}
+              {!history && <ChevronRight size={15} />}
+            </Button>
+            {draft.confirmed_payment_id && openPayment(draft.confirmed_payment_id)}
+          </div>
+        </div>
+      </article>
+    );
+  };
+  const changeRevision = (revision: number) => {
+    if (!busy && selected) setSelection({ identity, id: selected.id, revision, history });
+  };
+  const older = viewedRevision !== undefined && viewedRevision < currentRevision;
+  const status = discarded
+    ? 'Discarded'
+    : older
+      ? 'Earlier revision'
+      : paymentId
+        ? 'Enrollment created'
+        : stale
+          ? 'Needs review'
+          : 'Draft';
+  const revise = () => {
+    if (detail && onRevise && !busy) {
+      close(false);
+      onRevise(detail);
+    }
+  };
+  const detailBody = (
+    <div className={styles.review} key={JSON.stringify([identity, selected?.id])}>
+      {details.error && (
+        <div role="alert" className="space-y-2 text-sm text-red-700 dark:text-red-300">
+          <p>Could not load this revision.</p>
+          <Button size="sm" onClick={() => details.mutate()}>
+            Retry revision
+          </Button>
+        </div>
+      )}
+      {!detail && !details.error && (
+        <p role="status" className="text-sm text-ink-subtle">
+          Loading revision…
+        </p>
+      )}
+      {detail && !details.error && (
+        <>
+          {initialDraftId === detail.id && savedRevision === detail.revision && !discarded && (
+            <p role="status" className="text-sm">
+              Draft saved. Revision {detail.revision}.
+            </p>
+          )}
+          <section className={styles.bill}>
+            <div className={draftStyles.pair}>
+              <strong>
+                {detail.review.period.total_fee == null ? 'Fee to confirm' : formatMOP(detail.review.period.total_fee, 0)}
+              </strong>
+              <Badge tone={discarded || older ? 'neutral' : paymentId ? 'success' : stale ? 'warning' : 'info'}>{status}</Badge>
+            </div>
+            <div className={draftStyles.pair}>
+              <b>
+                {formatShortDate(detail.review.period.first_lesson_date)} – {formatShortDate(detail.review.period.last_lesson_date)}
+              </b>
+              <span>{plural(detail.review.period.lesson_count, 'session')}</span>
+            </div>
+            <div className={draftStyles.pair}>
+              <PaymentMethodBadge method={detail.review.period.collection.method} />
+              <span>Revision {detail.revision}</span>
+            </div>
+            {detail.note && (
+              <div className={draftStyles.note}>
+                <NotebookPen size={16} />
+                {detail.note}
+              </div>
+            )}
+          </section>
+          {older && (
+            <Button icon={History} onClick={() => changeRevision(currentRevision)}>
+              View latest revision
+            </Button>
+          )}
+          {paymentId && !older && openPayment(paymentId, true)}
+          {stale && (
+            <div className={draftStyles.warn}>
+              <div className={draftStyles.facts}>
+                <AlertTriangle size={17} />
+                {reasons.join(' ').replace(' Review this draft again.', '') || 'Check the current enrollment and fee.'}
+              </div>
+              {canManage && onRevise && (
+                <Button variant="primary" icon={Pencil} onClick={revise}>
+                  Revise draft
+                </Button>
+              )}
+            </div>
+          )}
+          <BillingDraftSummaryContent review={detail.review} compact presentation="renewal" />
+          {currentUnconfirmed &&
+            !stale &&
+            canManage &&
+            (workflowAvailable && workflowWritesAvailable && onConfirmed ? (
+              <BillingConfirmDraft
+                canWrite
+                onBusyChange={setConfirming}
+                draft={detail}
+                onConfirmed={(payment) => {
+                  close(false);
+                  onConfirmed(payment);
+                }}
+              />
+            ) : (
+              <div>
+                <Button icon={CalendarPlus} disabled>
+                  Create enrollment
+                </Button>
+                <p className="mt-1 text-sm text-ink-subtle">Enrollment creation is not enabled yet.</p>
+              </div>
+            ))}
+          {currentUnconfirmed && !stale && messageReview ? (
+            <PaymentSection label="Fee message" icon={Mail}>
+              <BillingDraftMessage
+                review={messageReview}
+                canCopy={canCopy}
+                onCopy={copy}
+                busy={busy}
+                feedback={activeCopyFeedback}
+                onLanguageChange={() => setCopyFeedback(null)}
+              />
+              {unverifiedKey === detailKey && (
+                <Button
+                  size="sm"
+                  onClick={async () => {
+                    const key = detailKey;
+                    try {
+                      await details.mutate();
+                      if (current.current === key) {
+                        setUnverifiedKey(null);
+                        setCopyFeedback(null);
+                      }
+                    } catch {
+                      /* SWR exposes the revision error above. */
+                    }
+                  }}
+                >
+                  Retry revision
+                </Button>
+              )}
+            </PaymentSection>
+          ) : (
+            activeCopyFeedback && <BillingCopyFeedbackNotice feedback={activeCopyFeedback} />
+          )}
+        </>
+      )}
+      {history && (
+        <PaymentSection label="Revision history" icon={History} value={plural(history.length, 'entry', 'entries')}>
+          <div className={draftStyles.versions}>
+            {history.map((item) => (
+              <button
+                type="button"
+                key={item.revision}
+                aria-label={item.action === 'discarded' ? 'Discarded' : `Revision ${item.revision}`}
+                aria-current={item.revision === viewedRevision}
+                aria-disabled={busy || item.revision === viewedRevision}
+                onClick={() => {
+                  if (item.revision !== viewedRevision) changeRevision(item.revision);
+                }}
+              >
+                <span className={draftStyles.pair}>
+                  <b>{item.action === 'discarded' ? 'Discarded' : 'Revision ' + item.revision}</b>
+                  {item.revision === viewedRevision ? <CheckCircle size={16} /> : <ChevronRight size={16} />}
+                </span>
+                <span className={draftStyles.pair}>
+                  {item.created_by_name}
+                  <span>{formatShortDate(item.created_at)}</span>
+                </span>
+                {item.note && <span>{item.note}</span>}
+              </button>
+            ))}
+          </div>
+        </PaymentSection>
+      )}
+      {!details.error && currentUnconfirmed && canManage && (
+        <PaymentSection label="More actions" icon={Ellipsis}>
+          <div className={draftStyles.links}>
+            {!stale && onRevise && (
+              <Button size="sm" icon={Pencil} disabled={busy} onClick={revise}>
+                Revise draft
+              </Button>
+            )}
+            <Button size="sm" icon={Trash2} disabled={busy} onClick={() => askDiscard(detail.id, detail.current_revision)}>
+              Discard draft
+            </Button>
+          </div>
+        </PaymentSection>
+      )}
+    </div>
+  );
 
-  return <section ref={section} aria-label="Saved payment drafts" className="space-y-3">
-    {!inline && <><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="flex items-center gap-2 font-semibold"><FileClock className="h-4 w-4 text-ink-subtle" aria-hidden="true" />Saved drafts</h2><label className="flex items-center gap-2 text-xs text-ink-subtle"><input type="checkbox" checked={showDiscarded} onChange={event => setShowDiscarded(event.target.checked)} />Show discarded</label></div>
-    {listStatus?.identity === identity && <p ref={listNotice} role="status" tabIndex={-1} className="text-sm outline-none">{listStatus.text}</p>}
-    {list.error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-700 dark:text-red-300"><span>Could not load saved drafts.</span><Button size="sm" onClick={() => list.mutate()}>Retry</Button></div>}
-    {!list.data && !list.error && <p role="status" className="text-sm text-ink-subtle">Loading drafts…</p>}
-    {visibleDrafts?.length === 0 && <p className="text-sm text-ink-subtle">No saved drafts yet.</p>}
-    <div className="grid gap-2 sm:grid-cols-2">{visibleDrafts?.map(draft => <article key={draft.id} className="rounded-md border border-line bg-paper p-3">
-      <div className="flex items-center justify-between gap-2"><span className="text-sm font-medium">Payment {draft.period_number}</span><PaymentMethodBadge method={draft.payment_method} /></div>
-      <p className="mt-2 text-sm">{draft.lesson_count} sessions · {draft.total_fee === null ? 'Fee to confirm' : `$${draft.total_fee.toLocaleString('en-US')}`}</p>
-      <p className="mt-1 text-xs text-ink-subtle">{formatShortDate(draft.coverage_from)} to {formatShortDate(draft.coverage_through)} · Revision {draft.current_revision}</p>
-      {draft.state === 'discarded' ? <Badge className="mt-2">Discarded</Badge> : draft.confirmed_payment_id && <Badge tone="success" className="mt-2">Enrollment created</Badge>}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        {draft.confirmed_payment_id && (onOpenPayment ? <Button size="sm" onClick={() => onOpenPayment(draft.confirmed_payment_id!)}>Open payment</Button> : <Link className={buttonClasses({ size: 'sm' })} href={`/billing/students/${studentId}?view=payments&payment=${encodeURIComponent(draft.confirmed_payment_id)}`}>Open payment</Link>)}
-        <Button size="sm" variant={draft.confirmed_payment_id ? 'quiet' : 'secondary'} onClick={event => { trigger.current = event.currentTarget; setSelection({ identity, id: draft.id }); }}>{draft.state === 'discarded' ? 'View history' : draft.confirmed_payment_id ? 'View draft' : auth.isAdmin && workflowAvailable && workflowWritesAvailable ? 'Review & create enrollment' : 'View draft'}</Button>
-        {auth.isAdmin && draft.state !== 'discarded' && !draft.confirmed_payment_id && <Button size="sm" variant="quiet" icon={Trash2} disabled={discarding} onClick={() => askDiscard(draft.id, draft.current_revision)}>Discard draft</Button>}
-      </div>
-    </article>)}</div>
-    </>}
-    {inline && listStatus?.identity === identity && <p ref={listNotice} role="status" tabIndex={-1} className="text-sm outline-none">{listStatus.text}</p>}
-    {inline ? selected && detailBody : <Modal key={identity} isOpen={!!selected} onClose={() => close()} title="Saved payment draft" size="xl" className="min-w-0"><BillingDraftFocus trigger={trigger} suspended={!!target}>{detailBody}</BillingDraftFocus></Modal>}
-    <ConfirmDialog isOpen={!!target} title="Discard draft?" message={<><p>The draft will leave the list. Its history stays available.</p>{discardError && <p role="alert" className="mt-2 text-red-700 dark:text-red-300">{discardError}</p>}</>} confirmText="Discard draft" cancelText="Keep draft" variant="danger" loading={discarding} onConfirm={() => { void discard(); }} onCancel={() => setDiscardTarget(null)} />
-  </section>;
+  return (
+    <section ref={section} aria-label="Saved payment drafts" className="space-y-3">
+      {!inline && (
+        <>
+          {listStatus?.identity === identity && (
+            <p ref={listNotice} role="status" tabIndex={-1} className="text-sm outline-none">
+              {listStatus.text}
+            </p>
+          )}
+          {list.error && (
+            <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-700 dark:text-red-300">
+              <span>Could not load saved drafts.</span>
+              <Button size="sm" onClick={() => list.mutate()}>
+                Retry
+              </Button>
+            </div>
+          )}
+          {!list.data && !list.error && (
+            <p role="status" className="text-sm text-ink-subtle">
+              Loading drafts…
+            </p>
+          )}
+          {visibleDrafts && !list.error && (
+            <div className={styles.review}>
+              {active.length > 0 && (
+                <section className={draftStyles.group}>
+                  <h2>
+                    <FileClock size={17} />
+                    Saved drafts<Badge>{active.length}</Badge>
+                  </h2>
+                  {active.map((d) => row(d, false))}
+                </section>
+              )}
+              {!active.length && (
+                <div className={draftStyles.empty}>
+                  <CheckCircle size={18} />
+                  {past.length ? 'No drafts to review' : 'No saved drafts'}
+                </div>
+              )}
+              {!!past.length && (
+                <PaymentSection
+                  label="Draft history"
+                  icon={History}
+                  value={plural(past.length, 'record')}
+                  open={expanded ?? !active.length}
+                  onToggle={setExpanded}
+                >
+                  <div className={draftStyles.past}>{past.map((d) => row(d, true))}</div>
+                </PaymentSection>
+              )}
+            </div>
+          )}
+        </>
+      )}
+      {inline && listStatus?.identity === identity && (
+        <p ref={listNotice} role="status" tabIndex={-1} className="text-sm outline-none">
+          {listStatus.text}
+        </p>
+      )}
+      {inline ? (
+        selected && detailBody
+      ) : (
+        <Modal
+          key={identity}
+          isOpen={!!selected}
+          closeDisabled={confirming || discarding}
+          onClose={() => close()}
+          title={
+            detail
+              ? (older ? 'Revision ' + detail.revision : 'Draft') + ' / ' + detail.review.student.student_name
+              : 'Saved payment draft'
+          }
+          size="xl"
+          className={styles.modal}
+        >
+          <BillingDraftFocus trigger={trigger} suspended={!!target}>
+            {detailBody}
+          </BillingDraftFocus>
+        </Modal>
+      )}
+      <ConfirmDialog
+        isOpen={!!target}
+        title="Discard draft?"
+        message={
+          <>
+            <p>The draft will move to Draft history.</p>
+            {discardError && (
+              <p role="alert" className="mt-2 text-red-700 dark:text-red-300">
+                {discardError}
+              </p>
+            )}
+          </>
+        }
+        confirmText="Discard draft"
+        cancelText="Keep draft"
+        variant="danger"
+        loading={discarding}
+        onConfirm={() => {
+          void discard();
+        }}
+        onCancel={() => setDiscardTarget(null)}
+      />
+    </section>
+  );
 }
