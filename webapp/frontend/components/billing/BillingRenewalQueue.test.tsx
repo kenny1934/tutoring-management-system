@@ -898,14 +898,19 @@ describe('enrollment renewal queue', () => {
     expect(within(card).getByRole('button', { name: 'Fee message' })).toBeInTheDocument();
     expect(within(card).queryByText('3 sessions', { exact: true })).not.toBeInTheDocument();
     expect(within(card).queryByText('Payment:')).not.toBeInTheDocument();
-    const load = vi.spyOn(enrollmentsAPI, 'getById').mockResolvedValue({id:7,student_id:4} as Enrollment);
+    const load = vi.spyOn(enrollmentsAPI, 'getById').mockResolvedValue({ id: 7, student_id: 4 } as Enrollment);
     fireEvent.click(within(card).getByRole('button', { name: 'Fee message' }));
+    const message = screen.getByRole('region', { name: 'Card fee message' });
+    // The opening animation runs independently of focus returning from the popover.
+    await waitFor(() => expect(message).toBeVisible());
     fireEvent.click(inspect);
     expect(await screen.findByRole('dialog')).toHaveTextContent('Enrollment 7');
     expect(load).toHaveBeenCalledWith(7);
     fireEvent.click(screen.getByText('Close details'));
     await waitFor(() => expect(inspect).toHaveFocus());
-    expect(screen.getByRole('region', { name: 'Card fee message' })).toBeVisible();
+    expect(within(card).getByRole('button', { name: 'Fee message' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('region', { name: 'Card fee message' })).toBe(message);
+    expect(message).toBeVisible();
     load.mockRestore();
     expect(mocks.workspace).not.toHaveBeenCalled();
   });
