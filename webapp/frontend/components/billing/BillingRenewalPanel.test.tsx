@@ -38,10 +38,17 @@ beforeEach(() => {
 });
 
 describe('renewal panel handoffs', () => {
+  it('keeps the inline payment review read-only for an impersonated viewer', async () => {
+    mocks.auth.mockReturnValue({ user: { id: 1 }, effectiveRole: 'Supervisor', isAdmin: true, isReadOnly: true });
+    show({ kind: 'payment', id: 'existing-payment' });
+    await screen.findByText('Payment detail existing-payment');
+    expect(mocks.payments.mock.lastCall![0]).toMatchObject({ presentation: 'journey', canWrite: false });
+  });
+
   it('does not provide a creation snapshot when opening an existing payment', async () => {
     show({ kind: 'payment', id: 'existing-payment' });
     await screen.findByText('Payment detail existing-payment');
-    expect(mocks.payments).toHaveBeenLastCalledWith(expect.objectContaining({ presentation: 'renewal', initialDetail: undefined }));
+    expect(mocks.payments).toHaveBeenLastCalledWith(expect.objectContaining({ presentation: 'journey', initialDetail: undefined }));
     expect(mocks.created).not.toHaveBeenCalled();
   });
 
@@ -87,7 +94,7 @@ describe('renewal panel handoffs', () => {
     expect(mocks.action).toHaveBeenLastCalledWith({ kind: 'draft', id: 'exact-draft' });
     fireEvent.click(screen.getByRole('button', { name: 'Complete confirmation' }));
     await screen.findByText('Payment detail created-payment');
-    expect(mocks.payments).toHaveBeenLastCalledWith(expect.objectContaining({ inline: true, presentation: 'renewal', initialPaymentId: 'created-payment', initialDetail: { id: 'created-payment' } }));
+    expect(mocks.payments).toHaveBeenLastCalledWith(expect.objectContaining({ inline: true, presentation: 'journey', initialPaymentId: 'created-payment', initialDetail: { id: 'created-payment' } }));
     expect(mocks.action).toHaveBeenLastCalledWith({ kind: 'payment', id: 'created-payment' });
     expect(mocks.created).toHaveBeenCalledExactlyOnceWith({ id: 'created-payment' });
     expect(mocks.invalidate).toHaveBeenCalledWith('enrollments', { studentId: 4 });
@@ -105,7 +112,7 @@ describe('renewal panel handoffs', () => {
     expect(mocks.drafts).not.toHaveBeenCalled();
     expect(mocks.action).toHaveBeenLastCalledWith({ kind: 'payment', id: 'direct-payment' });
     expect(mocks.created).toHaveBeenCalledExactlyOnceWith({ id: 'direct-payment' });
-    expect(mocks.payments).toHaveBeenLastCalledWith(expect.objectContaining({ presentation: 'renewal', initialDetail: { id: 'direct-payment' } }));
+    expect(mocks.payments).toHaveBeenLastCalledWith(expect.objectContaining({ presentation: 'journey', initialDetail: { id: 'direct-payment' } }));
     expect(mocks.invalidate).toHaveBeenCalledWith('enrollments', { studentId: 4 });
   });
 

@@ -1,3 +1,5 @@
+import { enrollmentsAPI } from '@/lib/api';
+import type { Enrollment } from '@/types';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SWRConfig, useSWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -5,6 +7,11 @@ import { BillingRenewalQueue } from './BillingRenewalQueue';
 import type { BillingDraftDetail, BillingQueueCounts, BillingQueueResponse, BillingQueueRow } from '@/types/billing';
 import { emptyBillingBatchItem, type BillingBatchItem } from '@/lib/billing-batch';
 import type { BillingCardMessageTarget } from './BillingCardFeeMessage';
+
+vi.mock('@/components/enrollments/EnrollmentDetailPopover', () => ({
+  EnrollmentDetailPopover: ({ enrollment, onClose }: { enrollment: Enrollment; onClose: () => void }) =>
+    <div role="dialog">Enrollment {enrollment.id}<button onClick={onClose}>Close details</button></div>,
+}));
 
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), location: vi.fn(), queue: vi.fn(), queueCounts: vi.fn(), options: vi.fn(), workspace: vi.fn(), batch: vi.fn(), feePanel: vi.fn(), invalidate: vi.fn(), receiptCount: vi.fn(), receipts: vi.fn(), settings: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
@@ -52,6 +59,8 @@ function show(props: Partial<Parameters<typeof BillingRenewalQueue>[0]> = {}) {
   return { ...render(<BillingRenewalQueue onShowLegacy={vi.fn()} onShowTaught={vi.fn()} {...props} />, { wrapper: TestWrapper }), refreshCounts: () => refreshCounts(), refreshQueue: () => refreshQueue() };
 }
 beforeEach(() => {
+  // DropdownMenu closes when its trigger has no layout box in jsdom.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 10, 100, 30));
   mocks.auth.mockReturnValue({ user: { id: 1 }, canViewAdminPages: true, isAdmin: true, effectiveRole: 'Admin', isLoading: false });
   mocks.location.mockReturnValue({ selectedLocation: 'MSA' });
   mocks.receiptCount.mockReset().mockResolvedValue({ storage_available: false, writes_available: false, count: 0 });
@@ -91,7 +100,6 @@ describe('enrollment renewal queue', () => {
   it('groups mobile related-page links in a keyboard-accessible menu', async () => {
     show({ initialCollectionMonth: '2026-12' }); await screen.findByRole('article');
     expect(screen.queryByRole('link', { name: 'Autopay list' })).not.toBeInTheDocument();
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 100, height: 30, bottom: 40, left: 0, right: 100 } as DOMRect);
     fireEvent.click(screen.getByRole('button', { name: 'Related pages' }));
     const autopay = screen.getByRole('menuitem', { name: 'Autopay list' });
     expect(autopay).toHaveAttribute('href', '/admin/autopay?collection_month=2026-12');
@@ -163,9 +171,9 @@ describe('enrollment renewal queue', () => {
     vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ ...original(query), matches: true }));
     show(); await screen.findByRole('article');
     expect(screen.getByRole('button', { name: 'Compact' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText('Next period & fee')).toBeInTheDocument();
+    expect(screen.getByText('Fee & dates')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cards' }));
-    expect(screen.queryByText('Next period & fee')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fee & dates')).not.toBeInTheDocument();
     expect(screen.getByRole('article')).toBeVisible();
   });
 
@@ -197,8 +205,8 @@ describe('enrollment renewal queue', () => {
     expect(await screen.findAllByRole('article')).toHaveLength(2);
     expect(screen.queryByRole('tab', { name: /Needs attention/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Needs checking' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByText('Current enrollment unpaid', { selector: 'summary span' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Renew' })).toBeEnabled();
+    expect(screen.getByText('Current enrollment unpaid.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Check enrollment' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Needs checking' }));
     await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
     expect(mocks.queue).toHaveBeenLastCalledWith(expect.objectContaining({ stage: 'prepare', needs_checking: true, offset: 0 }));
@@ -227,13 +235,13 @@ describe('enrollment renewal queue', () => {
     show();
     const cards = await screen.findAllByRole('article');
     expect(cards).toHaveLength(3);
-    expect(screen.getByText('3 tasks · MSA')).toBeVisible();
+    expect(screen.getByText('3 tasks / MSA')).toBeVisible();
     expect(screen.getByText('1–3 of 3 tasks')).toBeVisible();
     fireEvent.click(within(cards[0]).getByRole('checkbox', { name: 'Select Synthetic Student' }));
     await waitFor(() => expect(screen.getByText('1 selected')).toBeVisible());
     expect(within(cards[1]).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(within(cards[2]).queryByRole('checkbox')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Batch renew' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewals' }));
     expect(mocks.batch.mock.lastCall![0].rows).toEqual([renewal]);
     fireEvent.click(screen.getByRole('button', { name: 'Close batch' }));
     await waitFor(() => expect(screen.getByText('1 selected')).toBeVisible());
@@ -381,10 +389,11 @@ describe('enrollment renewal queue', () => {
 
   it('restores the card Fee toggle and expands the exact saved message without opening a popup', async () => {
     show();
-    const fee = await screen.findByRole('button', { name: 'Copy fee message' });
+    const fee = await screen.findByRole('button', { name: 'More actions for Synthetic Student' });
     expect(fee).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(fee);
-    expect(fee).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Fee message' }));
+    expect(fee).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('region', { name: 'Card fee message' })).toHaveTextContent('draft:draft-1');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(mocks.workspace).not.toHaveBeenCalled();
@@ -407,7 +416,8 @@ describe('enrollment renewal queue', () => {
 
   it('does not resurrect an expanded message after changing branch', async () => {
     const view = show();
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy fee message' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions for Synthetic Student' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Fee message' }));
     expect(screen.getByRole('region', { name: 'Card fee message' })).toBeInTheDocument();
     mocks.location.mockReturnValue({ selectedLocation: 'MSB' });
     view.rerender(<BillingRenewalQueue onShowLegacy={vi.fn()} onShowTaught={vi.fn()} />);
@@ -416,7 +426,7 @@ describe('enrollment renewal queue', () => {
     mocks.location.mockReturnValue({ selectedLocation: 'MSA' });
     view.rerender(<BillingRenewalQueue onShowLegacy={vi.fn()} onShowTaught={vi.fn()} />);
     await screen.findByRole('article');
-    expect(screen.getByRole('button', { name: 'Copy fee message' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: 'More actions for Synthetic Student' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('selects renewal students without opening their workspace and excludes existing payments and skipped collections', async () => {
@@ -427,20 +437,20 @@ describe('enrollment renewal queue', () => {
     const select = await screen.findByRole('checkbox', { name: 'Select Synthetic Student' });
     expect(screen.queryByRole('checkbox', { name: 'Select Unpaid Student' })).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: 'Select Prepaid Student' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Batch renew' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review renewals' })).not.toBeInTheDocument();
     expect(screen.queryByText('Select this page')).not.toBeInTheDocument();
     fireEvent.click(select);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Batch renew' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewals' }));
     expect(screen.getByRole('dialog', { name: 'Batch renewal' })).toHaveTextContent('Synthetic Student');
     expect(mocks.batch.mock.lastCall![0].rows).toEqual([row()]);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Batch changed' })));
     expect(mocks.invalidate).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Close batch' }));
-    expect(screen.getByRole('button', { name: 'Batch renew' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Review renewals' })).toBeEnabled();
     expect(select).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Batch renew' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Review renewals' })).not.toBeInTheDocument());
   });
 
   it('selects only the displayed page while retaining students explicitly selected on another page', async () => {
@@ -450,10 +460,10 @@ describe('enrollment renewal queue', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Synthetic Student' }));
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await screen.findByRole('checkbox', { name: 'Select Second Page Student' });
-    expect(screen.getByRole('checkbox', { name: 'Select Check dates' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Second Page Student' })).not.toBeChecked();
     expect(screen.getByText('1 selected')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Check dates' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Batch renew' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Second Page Student' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewals' }));
     expect(mocks.batch.mock.lastCall![0].rows.map((value: BillingQueueRow) => value.student.id)).toEqual([4, 5]);
   });
 
@@ -472,7 +482,7 @@ describe('enrollment renewal queue', () => {
     fireEvent.change(search, { target: { value: 'Nobody' } });
     await screen.findByText('No students match this search.');
     expect(screen.getByText('2 selected')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Review selection' }));
+    fireEvent.click(screen.getByRole('button', { name: /Review selection/ }));
     const review = await screen.findByRole('dialog', { name: 'Selected students' });
     fireEvent.click(within(review).getByRole('button', { name: 'Remove Alice from selection' }));
     expect(screen.getByText('1 selected')).toBeInTheDocument();
@@ -481,7 +491,7 @@ describe('enrollment renewal queue', () => {
     fireEvent.change(search, { target: { value: '' } });
     expect(await screen.findByRole('checkbox', { name: 'Select Beatrice' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Select Alice' })).not.toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Batch renew' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewals' }));
     expect(mocks.batch.mock.lastCall![0].rows.map((value: BillingQueueRow) => value.student.id)).toEqual([5]);
     fireEvent.click(screen.getByRole('button', { name: 'Complete batch' }));
     await waitFor(() => expect(screen.queryByText('1 selected')).not.toBeInTheDocument());
@@ -495,25 +505,25 @@ describe('enrollment renewal queue', () => {
     expect(screen.getByText('1 selected')).toBeInTheDocument();
     await waitFor(() => expect(mocks.queue.mock.lastCall![0].search).toBe('Synthetic'));
     expect((await screen.findByRole('checkbox', { name: 'Select Synthetic Student' }))).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Batch renew' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewals' }));
     mocks.location.mockReturnValue({ selectedLocation: 'MSB' });
     view.rerender(<BillingRenewalQueue onShowLegacy={vi.fn()} onShowTaught={vi.fn()} />);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await screen.findByRole('article');
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Batch renew' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Review renewals' })).not.toBeInTheDocument());
     mocks.location.mockReturnValue({ selectedLocation: 'MSA' });
     view.rerender(<BillingRenewalQueue onShowLegacy={vi.fn()} onShowTaught={vi.fn()} />);
     await screen.findByRole('article');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Batch renew' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review renewals' })).not.toBeInTheDocument();
   });
 
-  it('uses the original section checkbox to select or clear the displayed group without collapsing it', async () => {
+  it('uses the compatible group checkbox to select or clear the displayed group without collapsing it', async () => {
     const other = { ...row(), key: 'student-5', student: { ...row().student, id: 5, student_name: 'Other Student' } };
     mocks.queue.mockResolvedValue(response([row(), other]));
     show();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Synthetic Student' }));
-    const group = screen.getByRole('checkbox', { name: 'Select Check dates' });
+    const group = screen.getByRole('checkbox', { name: /Select Check dates/ });
     expect(group).toBePartiallyChecked();
     fireEvent.click(group);
     expect(group).toBeChecked();
@@ -523,7 +533,7 @@ describe('enrollment renewal queue', () => {
     fireEvent.click(group);
     expect(screen.getByRole('checkbox', { name: 'Select Synthetic Student' })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Select Other Student' })).not.toBeChecked();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Batch renew' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Review renewals' })).not.toBeInTheDocument());
   });
 
   it('does not expose batch selection to read-only staff', async () => {
@@ -531,16 +541,16 @@ describe('enrollment renewal queue', () => {
     show();
     await screen.findByRole('article');
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Batch renew/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Review renewals/ })).not.toBeInTheDocument();
   });
 
   it('clears successful creations when closing the batch and returns focus to the renewal list', async () => {
     show();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Synthetic Student' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Batch renew' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewals' }));
     fireEvent.click(screen.getByRole('button', { name: 'Complete batch' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Batch renew' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Review renewals' })).not.toBeInTheDocument());
     expect(screen.getByRole('checkbox', { name: 'Select Synthetic Student' })).not.toBeChecked();
     await waitFor(() => expect(screen.getByRole('tabpanel')).toHaveFocus());
   });
@@ -549,11 +559,11 @@ describe('enrollment renewal queue', () => {
     mocks.queue.mockResolvedValue(response([{ ...row(), origin: 'projection', draft_id: null }]));
     show();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Synthetic Student' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Batch renew' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewals' }));
     const saved = { ...emptyBillingBatchItem(row()), draft: { id: 'new-reviewed-draft', confirmed_payment_id: null } as BillingDraftDetail };
     act(() => mocks.batch.mock.lastCall![0].onClose([saved]));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Batch renew' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewals' }));
     expect(mocks.batch.mock.lastCall![0].rows[0]).toMatchObject({ origin: 'draft', draft_id: 'new-reviewed-draft' });
   });
 
@@ -565,11 +575,11 @@ describe('enrollment renewal queue', () => {
     mocks.queue.mockResolvedValue({ ...response([urgent, soon, unknown, later]), total: 30, urgency_counts: { now: 20, week: 5, check_dates: 3, later: 2 } });
     show();
     await screen.findByRole('article', { name: 'Synthetic Student renewal' });
-    const labels = screen.getAllByRole('button').filter(button => button.getAttribute('aria-controls')?.includes('-urgency-')).map(button => button.textContent);
+    const labels = screen.getAllByRole('button').filter(button => button.getAttribute('aria-controls')?.includes('-urgency-')).map(button => button.getAttribute('aria-label'));
     expect(labels).toEqual(['Needs action now (20)', 'This week (5)', 'Check dates (3)', 'Later (2)']);
     expect(screen.getAllByRole('article').map(card => card.getAttribute('aria-label'))).toEqual(['Synthetic Student renewal', 'Soon Student renewal', 'Check Student renewal', 'Later Student renewal']);
-    expect(screen.getByText('Renew before Nov 14, 2026')).toHaveClass('text-red-700');
-    expect(screen.getByText('Notice by Nov 18, 2026')).toHaveClass('text-orange-700');
+    expect(screen.getByText('Renew today')).toBeVisible();
+    expect(screen.getByText('Notice by Nov 18, 2026')).toHaveClass('soon');
     expect(screen.queryByText('Overdue')).not.toBeInTheDocument();
     const section = screen.getByRole('button', { name: 'Needs action now (20)' });
     await act(async () => fireEvent.click(section));
@@ -614,7 +624,7 @@ describe('enrollment renewal queue', () => {
     const legacy = { ...row(), key: 'student-5', student: { ...row().student, id: 5, student_name: 'Legacy Student' }, draft_id: null, origin: 'legacy' as const, amount_basis: 'unknown' as const, total_fee: 9999, action_url: '/enrollments/12' };
     mocks.queue.mockResolvedValue(response([projected, legacy]));
     show();
-    expect(await screen.findByText('tuition estimate')).toBeInTheDocument();
+    expect(await screen.findByText('Tuition estimate')).toBeInTheDocument();
     const card = screen.getByRole('article', { name: 'Legacy Student renewal' });
     expect(within(card).queryByText('Fee to confirm')).not.toBeInTheDocument();
     expect(within(card).queryByText(/9,999/)).not.toBeInTheDocument();
@@ -626,7 +636,7 @@ describe('enrollment renewal queue', () => {
     mocks.queue.mockResolvedValue(response([data]));
     show({ initialStage: 'awaiting_payment' });
     const card = await screen.findByRole('article', { name: 'Synthetic Student renewal' });
-    expect(within(card).getByText('Overdue')).toBeInTheDocument();
+    expect(within(card).getByText('Payment overdue')).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: 'Review enrollments' })).toBeInTheDocument();
     fireEvent.click(within(card).getByText('Linked payments and enrollments'));
     fireEvent.click(within(card).getByRole('button', { name: 'Payment 2' }));
@@ -635,7 +645,7 @@ describe('enrollment renewal queue', () => {
     expect(screen.queryByRole('button', { name: /Mark sent|Record payment|Mark paid/ })).not.toBeInTheDocument();
   });
 
-  it('expands a confirmed fee message directly with one action and keeps View for enrollment details', async () => {
+  it('expands a confirmed fee message directly with one action and keeps payment access in More actions', async () => {
     mocks.queue.mockResolvedValue(response([{ ...row(), stage: 'send', origin: 'payment', payment_id: 'confirmed-1', payment_ids: ['confirmed-1'], action_url: '/billing/students/4?view=payments&payment=confirmed-1' }]));
     show({ initialStage: 'send' });
     const card = await screen.findByRole('article');
@@ -643,8 +653,9 @@ describe('enrollment renewal queue', () => {
     expect(await screen.findByRole('region', { name: 'Card fee message' })).toHaveTextContent('payment:confirmed-1');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Copy fee message' })).not.toBeInTheDocument();
-    fireEvent.click(within(card).getByRole('button', { name: 'View' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent('Enrollment details');
+    fireEvent.click(within(card).getByRole('button', { name: /More actions/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Open payment' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('payment:confirmed-1');
     expect(within(card).queryByText('Draft saved')).not.toBeInTheDocument();
     expect(within(card).queryByRole('link', { name: 'Review draft' })).not.toBeInTheDocument();
   });
@@ -725,7 +736,6 @@ describe('enrollment renewal queue', () => {
     const onShowLegacy = vi.fn(); const onShowTaught = vi.fn();
     show({ onShowLegacy, onShowTaught });
     await screen.findByRole('article');
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 100, height: 30, bottom: 40, left: 0, right: 100 } as DOMRect);
     expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Earlier enrollments' }));
@@ -824,7 +834,15 @@ describe('enrollment renewal queue', () => {
     expect(within(card).getByText('2 sessions remaining')).toBeInTheDocument();
     expect(within(card).getByText('1 session remaining')).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: 'Payment method' })).toBeInTheDocument();
-    fireEvent.click(within(card).getByText(/Mon 16:45/));
+    const load = vi.spyOn(enrollmentsAPI, 'getById').mockResolvedValue({ id: 8, student_id: 4 } as Enrollment);
+    fireEvent.click(within(card).getByRole('button', { name: /View enrollment for Synthetic Student Thu.*#8/ }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Enrollment 8');
+    expect(load).toHaveBeenCalledWith(8);
+    fireEvent.click(screen.getByText('Close details'));
+    load.mockRestore();
+    fireEvent.click(within(card).getByRole('button', { name: /More actions/ }));
+    expect(await screen.findByRole('menuitem', { name: 'Payment journey' })).toHaveAttribute('href', '/billing/students/4');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'View details' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Enrollment details');
     fireEvent.click(screen.getByRole('button', { name: 'Close workspace' }));
     fireEvent.click(within(card).getByRole('button', { name: 'Renew' }));
@@ -850,7 +868,7 @@ describe('enrollment renewal queue', () => {
     show();
     const card = await screen.findByRole('article');
     expect(within(card).getByText('Last paid session: Nov 6, 2026')).toBeInTheDocument();
-    expect(within(card).getByText('Expires Nov 27, 2026')).toBeInTheDocument();
+    expect(within(card).getByRole('button', {name: /View enrollment/})).toHaveTextContent('Expires Nov 27, 2026');
     expect(within(card).getByRole('button', { name: 'Payment method' })).toHaveTextContent('Autopay');
     expect(within(card).getByText('Collection')).toHaveTextContent('Collection Manual');
   });
@@ -871,17 +889,30 @@ describe('enrollment renewal queue', () => {
     expect(within(card).queryByText(/Pay before/)).not.toBeInTheDocument();
   });
 
-  it('shows inline Fee message and one View action without repeated coverage/count for an existing unpaid enrollment', async () => {
+  it('shows inline Fee message and direct enrollment access without repeated coverage/count for an existing unpaid enrollment', async () => {
     const current = { enrollment_id: 7, tutor_id: 2, tutor_name: 'Tutor A', weekday: 'Fri', time_slot: '16:00 - 17:30', location: 'MSA', first_lesson_date: '2026-12-04', effective_end_date: '2026-12-31', last_original_date: '2026-12-31', last_paid_original_date: null, payment_status: 'Pending Payment', lesson_count: 3, sessions_remaining: 3, fee_message_marked_sent: false };
     mocks.queue.mockResolvedValue(response([{ ...row(), origin: 'legacy', stage: 'send', draft_id: null, current_enrollments: [current] }]));
     show();
     const card = await screen.findByRole('article');
-    expect(within(card).getByRole('button', { name: 'View' })).toBeInTheDocument();
+    const inspect = within(card).getByRole('button', { name: /View enrollment for Synthetic Student Fri.*#7/ });
     expect(within(card).getByRole('button', { name: 'Fee message' })).toBeInTheDocument();
     expect(within(card).queryByText('3 sessions', { exact: true })).not.toBeInTheDocument();
     expect(within(card).queryByText('Payment:')).not.toBeInTheDocument();
-    fireEvent.click(within(card).getByRole('button', { name: 'View' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent('Enrollment details');
+    const load = vi.spyOn(enrollmentsAPI, 'getById').mockResolvedValue({ id: 7, student_id: 4 } as Enrollment);
+    fireEvent.click(within(card).getByRole('button', { name: 'Fee message' }));
+    const message = screen.getByRole('region', { name: 'Card fee message' });
+    // The opening animation runs independently of focus returning from the popover.
+    await waitFor(() => expect(message).toBeVisible());
+    fireEvent.click(inspect);
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Enrollment 7');
+    expect(load).toHaveBeenCalledWith(7);
+    fireEvent.click(screen.getByText('Close details'));
+    await waitFor(() => expect(inspect).toHaveFocus());
+    expect(within(card).getByRole('button', { name: 'Fee message' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('region', { name: 'Card fee message' })).toBe(message);
+    expect(message).toBeVisible();
+    load.mockRestore();
+    expect(mocks.workspace).not.toHaveBeenCalled();
   });
 
   it('does not fetch renewals without administrative viewing access', () => {
