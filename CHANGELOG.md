@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.42](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.41...v2.4.42) (2026-12-22)
+
+### Improvements
+
+* **Renewals**: See which students need attention first and select compatible tasks for review together.
+* **Enrolment details**: Open a class from its expiry date without losing your place in the renewals list.
+* **Renewal payments**: Check the enrolment while recording a payment without losing what you have entered.
+
 ## [2.4.41](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.40...v2.4.41) (2026-12-20)
 
 ### Improvements
