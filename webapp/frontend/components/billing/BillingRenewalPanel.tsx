@@ -132,6 +132,6 @@ export function BillingRenewalPanel({ row, initialAction, onChanged, onCreated, 
       workflowAvailable={!!options.workflow_available} workflowWritesAvailable={!!options.workflow_writes_available} onRevise={revise}
       onDiscarded={() => { resetRevision(); setAction({ kind: 'renew' }); onChanged(); }}
       onOpenPayment={id => setAction({ kind: 'payment', id })} onConfirmed={created} />}
-    {action.kind === 'payment' && options?.workflow_available && <BillingPayments inline presentation="renewal" initialDetail={createdPayment?.scope === scope && createdPayment.payment.id === action.id ? createdPayment.payment : undefined} onBusyChange={setFormBusy} key={action.id} studentId={studentId} initialPaymentId={action.id} canWrite={!!options.workflow_writes_available} onChanged={changed} onOpenEnrollment={onOpenEnrollment} />}
+    {action.kind === 'payment' && options?.workflow_available && <BillingPayments inline presentation="journey" initialDetail={createdPayment?.scope === scope && createdPayment.payment.id === action.id ? createdPayment.payment : undefined} onBusyChange={setFormBusy} key={action.id} studentId={studentId} initialPaymentId={action.id} canWrite={!auth.isReadOnly && !!options.workflow_writes_available} onChanged={changed} onOpenEnrollment={onOpenEnrollment} />}
   </fieldset></div>;
 }

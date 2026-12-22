@@ -38,6 +38,8 @@ interface EnrollmentDetailModalProps {
   hideCloseButton?: boolean;
   /** Optional label to prefix the header (e.g., "Original" or "Renewal") */
   headerLabel?: string;
+  renewalWorkspace?: boolean;
+  activePaymentId?: string;
   /** Show renewal workflow actions (Mark as Sent, Copy Fee, Mark as Paid) */
   showRenewalActions?: boolean;
   /** Callback when renewal status changes (to refresh parent data) */
@@ -55,6 +57,8 @@ export function EnrollmentDetailModal({
   standalone = true,
   hideCloseButton = false,
   headerLabel,
+  renewalWorkspace = false,
+  activePaymentId,
   showRenewalActions = false,
   onStatusChange,
 }: EnrollmentDetailModalProps) {
@@ -234,18 +238,19 @@ export function EnrollmentDetailModal({
       exit={standalone ? { opacity: 0, scale: 0.95 } : undefined}
       transition={{ duration: 0.2, ease: "easeOut" }}
       className={cn(
-        "relative rounded-lg shadow-2xl overflow-hidden flex flex-col",
+        "relative rounded-lg overflow-hidden flex flex-col",
+        !renewalWorkspace && "shadow-2xl",
         // Width: compact for side-by-side (responsive), normal for single view
-        compact ? "w-full max-w-[22rem]" : "w-full max-w-[32rem]",
+        renewalWorkspace ? "w-full" : compact ? "w-full max-w-[22rem]" : "w-full max-w-[32rem]",
         // In standalone mode, use max-h; in side-by-side, fill parent height
         standalone ? "max-h-[90vh]" : "h-full",
         "bg-paper",
-        "border-2 border-line-strong",
+        renewalWorkspace ? "border border-line" : "border-2 border-line-strong",
         "paper-texture"
       )}
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-line">
+      {(!renewalWorkspace || headerLabel) && <div className="flex items-center justify-between px-4 py-3 border-b border-line">
         <h2 className={cn(
           "font-semibold text-gray-900 dark:text-gray-100 truncate",
           compact ? "text-base" : "text-lg"
@@ -259,10 +264,10 @@ export function EnrollmentDetailModal({
         {!hideCloseButton && (
           <IconButton label="Close" icon={X} size="sm" onClick={onClose} />
         )}
-      </div>
+      </div>}
 
       {/* Content */}
-      <div className={cn("flex-1 overflow-y-auto", compact ? "p-3 sm:p-4" : "p-4 sm:p-6")}>
+      <div className={cn("flex-1 overflow-y-auto", renewalWorkspace || compact ? "p-3 sm:p-4" : "p-4 sm:p-6")}>
         {loading ? (
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
@@ -325,6 +330,7 @@ export function EnrollmentDetailModal({
               </div>
             </div>
 
+            <div className={renewalWorkspace && !compact ? "grid gap-3 min-[380px]:grid-cols-[1fr_auto]" : "contents"}>
             {/* Tutor & Schedule */}
             <div className="flex items-start gap-3">
               <div className={cn("p-1.5 bg-purple-100 dark:bg-purple-900/30 rounded-lg", compact && "p-1")}>
@@ -350,6 +356,8 @@ export function EnrollmentDetailModal({
                 <div className="text-xs text-gray-600 dark:text-gray-400">Location</div>
                 <div className={cn("font-medium text-gray-900 dark:text-gray-100", compact && "text-sm")}>{detail.location}</div>
               </div>
+            </div>
+
             </div>
 
             {/* Dates & Status */}
@@ -404,7 +412,7 @@ export function EnrollmentDetailModal({
                       ? "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
                       : "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400"
                 )}>
-                  {detail.payment_status}
+                  {renewalWorkspace && detail.payment_status === "Pending Payment" ? "Unpaid" : detail.payment_status}
                 </span>
               </div>
               {detail.is_new_student && detail.enrollment_type !== 'Trial' && (
@@ -549,14 +557,15 @@ export function EnrollmentDetailModal({
       {/* Footer Actions */}
       {detail && (
         <div className={cn(
-          "flex flex-wrap items-center gap-2 border-t border-line bg-wash rounded-b-lg",
+          "flex flex-wrap items-center gap-2 border-t border-line rounded-b-lg",
+          renewalWorkspace ? "bg-paper has-[>div:empty]:hidden" : "bg-wash",
           compact ? "justify-end px-2 py-2 sm:px-3" : "justify-end px-3 py-2 sm:px-4 sm:py-3"
         )}>
           {/* Right side actions - buttons expand on hover (desktop), wrap on mobile */}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {/* Renewal workflow actions */}
             {detail.billing_payment_id && detail.payment_status === "Partially Paid" && <BillingSupplementPaymentButton paymentId={detail.billing_payment_id} studentId={detail.student_id} enrollmentId={detail.id} onChanged={() => { void mutate(); onStatusChange?.(); }} />}
-            {detail.billing_payment_id && (onOpenBillingPayment ? <Button size="sm" onClick={() => onOpenBillingPayment(detail.billing_payment_id!)}>Open payment</Button> : <BillingWorkflowLink studentId={detail.student_id} paymentId={detail.billing_payment_id} method={detail.billing_payment_method} onClick={onClose} />)}
+            {detail.billing_payment_id && detail.billing_payment_id !== activePaymentId && (onOpenBillingPayment ? <Button size="sm" onClick={() => onOpenBillingPayment(detail.billing_payment_id!)}>Open payment</Button> : <BillingWorkflowLink studentId={detail.student_id} paymentId={detail.billing_payment_id} method={detail.billing_payment_method} onClick={onClose} />)}
             {showRenewalActions && !detail.billing_payment_id && (
               <>
                 {/* Copy Fee - subtle icon button. Hidden for waived
