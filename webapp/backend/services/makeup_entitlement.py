@@ -91,20 +91,25 @@ def academic_policy_applies(db, student_id, source_date=None):
 
 
 def participation_states_for_students(db, student_ids, *, as_of=None):
+    # A recorded stop still holds renewals when a billing account is inactive.
+    # Bank-file eligibility continues to use the active cohort only.
+    if not storage_enabled():
+        return {}
     when = as_of or _today()
     return {sid: status for (sid, _), status in participation_states_for_targets(
-        db, ((sid, when) for sid in student_ids),
+        db, ((sid, when) for sid in student_ids), include_inactive=True,
     ).items()}
 
 
-def participation_states_for_targets(db, targets):
+def participation_states_for_targets(db, targets, *, include_inactive=False):
     """Read participation for several dates without repeating database queries.
 
     A collection can precede a recorded pause, while the lessons it pays for
     fall during that pause. Read the same dated history for both decisions.
     """
     targets = set(targets)
-    active = academic_policy_students(db, {sid for sid, _ in targets})
+    ids = {sid for sid, _ in targets}
+    active = ids if include_inactive else academic_policy_students(db, ids)
     if not active:
         return {}
     headers = db.query(MakeupParticipation.id, MakeupParticipation.student_id).filter(
@@ -474,7 +479,7 @@ def _eligibility(facts, session, *, as_of, target_date=None, existing_booking=Fa
     if blocked_state:
         return block('paused' if blocked_state.status == 'Paused' else 'left', 'MAKEUP_PARTICIPATION_REQUIRED',
                      'This student is paused. Confirm their paid return before booking.' if blocked_state.status == 'Paused'
-                     else 'This student has left. Confirm their paid return before booking.')
+                     else 'Participation is terminated. Confirm their paid return before booking.')
     if existing_booking:
         return result
     advance_continuation = False
@@ -563,12 +568,23 @@ def assert_extension_not_required(db, student_id, source_date=None):
             'message': 'This student uses academic-year makeup validity. An enrollment extension is no longer required.'})
 
 
-def participation_detail(db, student_id, *, as_of=None, can_manage=False, facts=None):
+def participation_detail(db, student_id, *, as_of=None, can_manage=False, facts=None,
+                         include_report=False, tutor_id=None):
     as_of = as_of or _today()
     if db.query(Student.id).filter(Student.id == student_id).first() is None:
         raise DraftNotFound('Student not found.')
+    from services.renewal_participation import continuations, participation_report
+    decision = continuations(db, [student_id], as_of, confirmed_only=True).get(student_id)
+    # Only the scoped read endpoint requests report notes. Keep them out of
+    # participation change snapshots and idempotency replays.
+    report = (participation_report(db, student_id, decision, tutor_id)
+              if include_report and decision and decision.terminated else None)
     active = academic_policy_applies(db, student_id)
     if not storage_enabled():
+        if decision and decision.terminated:
+            return ParticipationDetail(student_id=student_id, enabled=True, policy_active=False,
+                academic_start=POLICY.academic_start, status='Left', report_terminated=True, termination_report=report,
+                effective_on=decision.expiry + timedelta(days=1))
         return ParticipationDetail(student_id=student_id, enabled=False, policy_active=False,
                                    academic_start=POLICY.academic_start)
     facts = facts or _facts(db, [student_id])
@@ -578,9 +594,14 @@ def participation_detail(db, student_id, *, as_of=None, can_manage=False, facts=
     scheduled = sorted([e for e in events if e.effective_on > as_of], key=lambda e: (e.effective_on, -e.version))
     next_state = scheduled[0] if scheduled else None
     paid_through, _, intervals, _ = _paid(facts, student_id, as_of)
-    return ParticipationDetail(student_id=student_id, enabled=entitlement_enabled(), can_manage=bool(can_manage and active),
+    linked = bool(decision and decision.terminated and (not state or state.status == 'Active'))
+    conflict = decision.conflict if decision and decision.counted else None
+    return ParticipationDetail(student_id=student_id, enabled=bool(entitlement_enabled() or linked or conflict),
+        can_manage=bool(can_manage and active and not linked), report_terminated=linked, report_conflict=conflict,
+        termination_report=report if linked else None,
         policy_active=active, academic_start=POLICY.academic_start,
-        status=state.status if state else 'Active', effective_on=state.effective_on if state else None,
+        status='Left' if linked else state.status if state else 'Active',
+        effective_on=decision.expiry + timedelta(days=1) if linked else state.effective_on if state else None,
         scheduled_status=next_state.status if next_state else None,
         scheduled_effective_on=next_state.effective_on if next_state else None,
         version=header.version if header else 0, paid_through=paid_through,

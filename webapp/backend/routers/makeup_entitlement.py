@@ -64,6 +64,7 @@ def read_participation(student_id: int, request: Request, tutor_id: int | None =
                        user: Tutor = Depends(get_current_user), db: Session = Depends(get_db)):
     _authorise(db, student_id, request, user, tutor_id)
     return translated(lambda: service.participation_detail(db, student_id, as_of=today(),
+        include_report=True, tutor_id=source_scope(request, user, tutor_id),
         can_manage=get_effective_role(request, user) in {'Admin', 'Super Admin'}))
 
 

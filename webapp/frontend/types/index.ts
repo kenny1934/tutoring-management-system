@@ -1077,6 +1077,7 @@ export interface PageSelection {
 
 // Termination types
 export interface TerminatedStudent {
+  participation_effect?: 'terminate' | 'historical' | 'booking' | 'participation';
   student_id: number;
   student_name: string;
   school_student_id?: string;

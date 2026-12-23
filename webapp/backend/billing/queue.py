@@ -18,7 +18,7 @@ from .drafts import ADVISORY_RENEWAL_SOURCE, CONFIRMABLE, INFORMATIONAL_CALCULAT
 from .evidence import academic_source_filter, load_contexts
 from .models import BillingAccount, BillingDraft, BillingDraftRevision, BillingPayment, BillingPaymentLine
 from .schemas import (
-    BillingDraftReview, BillingQueueCounts, BillingQueueEnrollment, BillingQueueRow, BillingSourceBlock,
+    ContinuationReview, BillingDraftReview, BillingQueueCounts, BillingQueueEnrollment, BillingQueueRow, BillingSourceBlock,
     CollectionWindow, PreviewIssue, RecordedOriginalLesson,
 )
 from .workflow import workflow_enabled, workflow_storage_enabled
@@ -624,19 +624,44 @@ def build_queue(db, *, as_of, collection_month, holidays, tutor_id=None, locatio
     # remain collection tasks and are never cancelled by a participation action.
     from services.makeup_entitlement import participation_states_for_students
     participation = participation_states_for_students(db, ids, as_of=as_of)
+    from services.renewal_participation import continuations
+    attach_current_enrollments(db, rows, contexts, linked_ids, as_of)
+    candidates = {r.student.id for r in rows if r.origin in {'projection', 'draft'}
+                  and not any(e.effective_end_date and e.effective_end_date >= as_of
+                              for e in r.current_enrollments)}
+    decisions = continuations(db, candidates, as_of, policy=policy)
+    debt_students = {r.student.id for r in rows if r.origin in {'payment', 'legacy'}}
     for row in rows:
         status = participation.get(row.student.id)
+        decision = decisions.get(row.student.id)
+        if decision and decision.terminated and status != 'Paused':
+            status = 'Left'
+        if (row.stage == 'prepare' and row.origin == 'projection' and row.student.id not in debt_students
+                and decision and decision.expiry <= as_of - timedelta(days=30)
+                and not decision.terminated and status not in {'Paused', 'Left'}
+                and any(i.code == 'CONTINUATION_UNCONFIRMED' for i in row.issues)
+                and any(e.enrollment_id == decision.enrollment_id and e.effective_end_date == decision.expiry
+                        for e in row.current_enrollments)):
+            row.stage = 'continuation'
+            row.continuation = ContinuationReview(**vars(decision))
+            row.ready_now = row.overdue = False
+            row.urgency = 'later'
+            row.action_from = row.action_by = None
+            row.action_kind = None
+
         row.renewal_available = renewal_available.get(row.student.id, False) and status not in {'Paused', 'Left'}
         if status in {'Paused', 'Left'} and row.origin in {'projection', 'draft'} and not row.payment_ids:
             row.stage = 'no_payment'
-            row.ready_now = False
-            row.note = 'Student paused' if status == 'Paused' else 'Student has left'
+            row.ready_now = row.overdue = row.needs_checking = False
+            row.total_fee = row.lesson_count = row.first_lesson_date = row.coverage_through = None
+            row.action_from = row.action_by = row.action_kind = None
+            row.urgency = 'later'
+            row.issues = []
+            row.note = 'Student paused' if status == 'Paused' else 'Terminated'
     # Debt remains visible when participation stops, but a held renewal must
     # not add another no-payment card for the same student.
-    debt_students = {r.student.id for r in rows if r.origin in {'payment', 'legacy'}}
     rows = [r for r in rows if not (r.student.id in debt_students
             and r.origin in {'projection', 'draft'} and r.stage == 'no_payment')]
-    attach_current_enrollments(db, rows, contexts, linked_ids, as_of)
     return rows
 
 

@@ -382,10 +382,11 @@ export interface BillingPreferenceCounts {
   setup_pending: number;
 }
 
-export type BillingQueueStage = 'prepare' | 'send' | 'awaiting_payment' | 'attention' | 'no_payment';
+export type BillingQueueStage = 'continuation' | 'prepare' | 'send' | 'awaiting_payment' | 'attention' | 'no_payment';
 export type BillingQueueUrgency = 'now' | 'week' | 'check_dates' | 'later';
 
 export interface BillingQueueStageCounts {
+  continuation?: number;
   prepare: number;
   send: number;
   awaiting_payment: number;
@@ -419,6 +420,14 @@ export interface BillingQueueEnrollment {
 }
 
 export interface BillingQueueRow {
+  continuation?: {
+    enrollment_id: number;
+    expiry: string;
+    year: number;
+    quarter: number;
+    counted: boolean;
+    conflict: 'booking' | 'participation' | null;
+  };
   supplementary_payment?: boolean;
   key: string;
   needs_checking?: boolean;

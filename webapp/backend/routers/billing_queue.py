@@ -1,15 +1,15 @@
-"""Scoped, read-only renewal worklist and its canonical reminder counts."""
-from datetime import date
+"""Scoped renewal worklist, continuation decisions and canonical reminder counts."""
+from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
-from auth.dependencies import get_current_user
+from auth.dependencies import get_current_user, require_admin_write
 from billing.queue import URGENCY_ORDER, build_queue, queue_available, queue_counts
-from billing.schemas import BillingQueueCountResponse, BillingQueueResponse, BillingQueueUrgencyCounts, QueueStage
+from billing.schemas import ContinuationReview, BillingQueueCountResponse, BillingQueueResponse, BillingQueueUrgencyCounts, QueueStage
 from database import get_db
-from models import Tutor
+from models import Student, TerminationRecord, Tutor
 from utils.time_slots import same_time_slot, time_slot_key
 from routers.billing import POLICY, holiday_dates, source_scope, student_number_order, today
 
@@ -109,7 +109,7 @@ def get_queue(
         term = search.strip().casefold()
         rows = [r for r in rows if term in r.student.student_name.casefold()
                 or term in (r.student.school_student_id or '').casefold()]
-    if stage == 'prepare' and sort == 'expiry':
+    if stage in {"prepare", "continuation"} and sort == 'expiry':
         # Keep the urgency sections, then show the first class that expires.
         rows.sort(key=lambda row: (URGENCY_ORDER[row.urgency],
             min((enrollment.effective_end_date for enrollment in row.current_enrollments
@@ -124,3 +124,33 @@ def get_queue(
     page_rows = [row for row in rows if row.key == row_key] if row_key else rows[offset:offset + limit]
     return BillingQueueResponse(time_slots=slots, navigation=navigation, as_of=as_of, collection_month=month, counts=counts, urgency_counts=urgency_counts,
                                 total=len(rows), offset=offset, limit=limit, rows=page_rows)
+
+
+@router.post('/billing/queue/{student_id}/terminate')
+def terminate_renewal(student_id: int, expected: ContinuationReview,
+                      user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
+    """Set the report flag without replacing a tutor's reason or touching bookings."""
+    from services.renewal_participation import continuations
+    if not queue_available():
+        raise HTTPException(503, 'The renewal queue is not available yet.')
+    if not db.query(Student.id).filter_by(id=student_id).with_for_update().first():
+        raise HTTPException(404, 'Student not found.')
+    as_of = today()
+    decision = continuations(db, [student_id], as_of).get(student_id)
+    if (not decision or decision.expiry > as_of - timedelta(days=30)
+            or (decision.enrollment_id, decision.expiry, decision.year, decision.quarter, decision.conflict)
+            != (expected.enrollment_id, expected.expiry, expected.year, expected.quarter, expected.conflict)):
+        raise HTTPException(409, 'The enrollment or bookings changed. Refresh renewals and review again.')
+    record = db.query(TerminationRecord).filter_by(student_id=student_id, year=decision.year,
+                                                  quarter=decision.quarter).with_for_update().first()
+    if record is None:
+        record = TerminationRecord(student_id=student_id, year=decision.year, quarter=decision.quarter)
+        db.add(record)
+    if record.count_as_terminated and not decision.counted:
+        raise HTTPException(409, 'An earlier report decision exists. Review the termination report.')
+    if not record.count_as_terminated:
+        record.tutor_id = decision.tutor_id
+        record.updated_by = user.user_email
+        record.count_as_terminated = True
+        db.commit()
+    return {'count_as_terminated': True}

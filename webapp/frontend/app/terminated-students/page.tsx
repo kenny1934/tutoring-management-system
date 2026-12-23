@@ -23,6 +23,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { formatDayFirstDate } from "@/lib/formatters";
 import { mutate } from "swr";
+import { invalidateRenewalQueueCache } from "@/lib/renewal-queue";
 import type { TerminatedStudent, TutorTerminationStats, StatDetailStudent, SummerPauseScope } from "@/types";
 import { getTutorSortName } from "@/components/zen/utils/sessionSorting";
 import { CategoryDropdown } from "@/components/terminations/CategoryDropdown";
@@ -544,6 +545,11 @@ export default function TerminatedStudentsPage() {
       });
       mutateStudents(optimisticStudents, { revalidate: true });
       mutate(['termination-stats', selectedQuarter, selectedYear, effectiveLocation || 'all', effectiveTutorId || 'all']);
+
+      if (successCount) {
+        void invalidateRenewalQueueCache();
+        void mutate(key => Array.isArray(key) && key[0] === 'student-participation');
+      }
 
       // Clear pending changes
       setPendingChanges(new Map());
@@ -1981,6 +1987,9 @@ const TerminatedStudentRow = React.memo(function TerminatedStudentRow({
       {/* Checkbox */}
       <td className="px-4 py-3">
         <button
+          role="checkbox"
+          aria-label={`Count ${student.student_name} as terminated`}
+          aria-checked={effectiveCountAsTerminated}
           onClick={() => !readOnly && onCheckboxToggle(student)}
           disabled={readOnly}
           className={cn(
@@ -2008,8 +2017,15 @@ const TerminatedStudentRow = React.memo(function TerminatedStudentRow({
         >
           {student.student_name}
         </Link>
-        {hasPendingChanges && (
-          <span className="ml-2 text-xs text-accent-ink">•</span>
+        {hasPendingChanges && <span className="ml-2 text-xs font-medium text-accent-ink">Unsaved</span>}
+        {effectiveCountAsTerminated && student.participation_effect && (
+          <span className={cn("mt-1 flex items-center gap-1 text-xs font-medium",
+            student.participation_effect === 'historical' ? 'text-ink-subtle' : 'text-amber-800 dark:text-amber-300')}>
+            {student.participation_effect === 'historical' ? 'Report only'
+              : student.participation_effect === 'booking' ? 'Admin review needed. Make-ups stay booked.'
+              : student.participation_effect === 'participation' ? 'Review participation'
+              : student.count_as_terminated ? 'Terminated' : 'Terminates participation on save'}
+          </span>
         )}
       </td>
       {/* Grade */}

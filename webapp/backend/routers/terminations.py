@@ -263,9 +263,21 @@ def get_terminated_students(
         "tutor_id": tutor_id
     })
     rows = result.fetchall()
+    from billing.clock import today
+    from services.renewal_participation import continuations
+    candidates = continuations(db, [row.student_id for row in rows], today())
+
+    def effect(row):
+        match = candidates.get(row.student_id)
+        if not match or (match.year, match.quarter, match.expiry) != (year, quarter, as_date(row.termination_date)):
+            return 'historical'
+        if row.count_as_terminated and not match.counted:
+            return 'historical'
+        return match.conflict or 'terminate'
 
     return [
         TerminatedStudentResponse(
+            participation_effect=effect(row),
             student_id=row.student_id,
             student_name=row.student_name,
             school_student_id=row.school_student_id,

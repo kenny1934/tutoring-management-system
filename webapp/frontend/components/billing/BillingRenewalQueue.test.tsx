@@ -13,11 +13,11 @@ vi.mock('@/components/enrollments/EnrollmentDetailPopover', () => ({
     <div role="dialog">Enrollment {enrollment.id}<button onClick={onClose}>Close details</button></div>,
 }));
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), location: vi.fn(), queue: vi.fn(), queueCounts: vi.fn(), options: vi.fn(), workspace: vi.fn(), batch: vi.fn(), feePanel: vi.fn(), invalidate: vi.fn(), receiptCount: vi.fn(), receipts: vi.fn(), settings: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), location: vi.fn(), terminate: vi.fn(), queue: vi.fn(), queueCounts: vi.fn(), options: vi.fn(), workspace: vi.fn(), batch: vi.fn(), feePanel: vi.fn(), invalidate: vi.fn(), receiptCount: vi.fn(), receipts: vi.fn(), settings: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
 vi.mock('@/lib/hooks/useSummerPreGradeWindow', () => ({ useSummerPreGradeWindow: () => ({ start: null, end: null }) }));
 vi.mock('@/contexts/LocationContext', () => ({ useLocation: mocks.location }));
-vi.mock('@/lib/billing-api', () => ({ billingAPI: { queue: mocks.queue, queueCounts: mocks.queueCounts, options: mocks.options, receiptCount: mocks.receiptCount, receipts: mocks.receipts } }));
+vi.mock('@/lib/billing-api', () => ({ billingAPI: { terminateRenewal: mocks.terminate, queue: mocks.queue, queueCounts: mocks.queueCounts, options: mocks.options, receiptCount: mocks.receiptCount, receipts: mocks.receipts } }));
 vi.mock('@/lib/renewal-queue', () => ({ invalidateRenewalQueueCache: mocks.invalidate }));
 vi.mock('@/lib/hooks', async importOriginal => ({ ...await importOriginal<typeof import('@/lib/hooks')>(), usePageTitle: vi.fn(), useVisibilityAwareInterval: () => 0, useUnlistedWaitingCount: () => ({ data: { count: 3 } }) }));
 vi.mock('@/components/layout/PageSurface', () => ({ PageSurface: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
@@ -109,6 +109,23 @@ describe('enrollment renewal queue', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Related pages' })).toHaveFocus();
+  });
+
+  it('requires an explicit report decision and keeps continuation out of bulk renewals', async () => {
+    const continuation = { enrollment_id: 11, expiry: '2026-10-02', quarter: 3, year: 2026, counted: false, conflict: null };
+    mocks.queue.mockResolvedValue(response([{ ...row(), origin: 'projection', draft_id: null, stage: 'continuation', needs_checking: true, continuation }]));
+    mocks.terminate.mockReset().mockRejectedValueOnce(new Error('Enrollment changed')).mockResolvedValueOnce({});
+    show({ initialStage: 'continuation' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+    expect(screen.queryByRole('checkbox', { name: /Select Synthetic/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Review renewal' })).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Count as terminated'));
+    expect(mocks.terminate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save termination' }));
+    expect(await screen.findByText('Enrollment changed')).toBeInTheDocument();
+    expect(mocks.terminate).toHaveBeenCalledWith(4, continuation);
+    fireEvent.click(screen.getByRole('button', { name: 'Save termination' }));
+    await waitFor(() => expect(screen.queryByLabelText('Count as terminated')).not.toBeInTheDocument());
   });
 
   it('applies class filters to counts and all result pages, then clears them together', async () => {

@@ -406,7 +406,7 @@ class BillingRosterResponse(BaseModel):
     rows: list[BillingRosterRow]
 
 
-QueueStage = Literal['prepare', 'send', 'awaiting_payment', 'attention', 'no_payment']
+QueueStage = Literal['prepare', 'continuation', 'send', 'awaiting_payment', 'attention', 'no_payment']
 
 
 QueueUrgency = Literal['now', 'week', 'check_dates', 'later']
@@ -421,6 +421,7 @@ class BillingQueueUrgencyCounts(BaseModel):
 
 class BillingQueueCounts(BaseModel):
     prepare: int = 0
+    continuation: int = 0
     send: int = 0
     awaiting_payment: int = 0
     attention: int = 0
@@ -447,7 +448,17 @@ class BillingQueueEnrollment(BaseModel):
     fee_message_marked_sent: bool
 
 
+class ContinuationReview(BaseModel):
+    enrollment_id: int
+    expiry: date
+    quarter: int
+    year: int
+    conflict: Literal['booking', 'participation'] | None = None
+    counted: bool = False
+
+
 class BillingQueueRow(BaseModel):
+    continuation: ContinuationReview | None = Field(default=None, exclude_if=lambda value: value is None)
     supplementary_payment: bool = Field(default=False, exclude_if=lambda value: not value)
     key: str
     student: BillingStudent

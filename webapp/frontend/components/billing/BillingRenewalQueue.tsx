@@ -24,6 +24,7 @@ import { useDebouncedValue, usePageTitle, useUnlistedWaitingCount, useVisibility
 import { invalidateRenewalQueueCache } from '@/lib/renewal-queue';
 import { cn } from '@/lib/utils';
 import type { BillingPreferences, BillingQueueCounts, BillingQueueRow, BillingQueueStage, BillingQueueUrgency, BillingQueueFilters, BillingWeekday } from '@/types/billing';
+import { ContinuationReview } from './ContinuationReview';
 import { BillingChecks } from './BillingChecks';
 import { billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview';
 import { BillingPaymentSettings } from './BillingPaymentSettings';
@@ -41,6 +42,7 @@ import type { BillingRenewalAction } from './BillingRenewalPanel';
 
 const STAGES = [
   { value: 'prepare', label: 'To prepare', icon: FilePenLine, colour: 'text-ink-subtle' },
+  { value: 'continuation', label: 'Check continuation', icon: AlertTriangle, colour: 'text-amber-700 dark:text-amber-300' },
   { value: 'send', label: 'To send', icon: Send, colour: 'text-blue-700 dark:text-blue-300' },
   { value: 'awaiting_payment', label: 'Awaiting payment', icon: CreditCard, colour: 'text-amber-800 dark:text-amber-300' },
 ] as const;
@@ -55,6 +57,7 @@ const URGENCY_GROUPS = [
 ] as const;
 
 const EMPTY: Record<BillingQueueView, string> = {
+  continuation: 'No students need a continuation check.',
   receipts: 'No coupon receipts need checking.',
   all: 'There are no enrollment tasks for this collection month.',
   prepare: 'No enrollments need preparing for this collection month.',
@@ -170,10 +173,10 @@ function QueueCard({
   const note = row.stage === 'no_payment' || (row.stage === 'attention' && !row.issues.length) ? row.note : '';
   const status = STAGES.find((stage) => stage.value === row.stage);
   const action = worklistAction(row);
-  const check = row.stage === 'prepare' && row.needs_checking && row.origin !== 'draft';
+  const check = (row.stage === 'prepare' || row.stage === 'continuation') && row.needs_checking && row.origin !== 'draft';
   const pending = row.stage === 'awaiting_payment';
   const none = row.stage === 'no_payment';
-  const label = check ? 'Check enrollment' : primaryMessage ? 'Fee message' : actionLabel(row);
+  const label = row.continuation ? 'Review' : check ? 'Check enrollment' : primaryMessage ? 'Fee message' : actionLabel(row);
   const actionIcon = action?.kind === 'draft' ? FilePenLine : action?.kind === 'renew' ? RefreshCw : pending ? CreditCard : Eye;
   const icon = check ? AlertTriangle : primaryMessage ? Mail : actionIcon;
   const menu = useRef<HTMLButtonElement>(null);
@@ -183,7 +186,9 @@ function QueueCard({
       ? `${formatShortDate(row.first_lesson_date)} to ${formatShortDate(row.coverage_through)}`
       : null;
   const extra = !!feeTarget && !primaryMessage;
-  const reason = check ? row.issues[0]?.message || row.note : note;
+  const reason = row.continuation?.conflict ? 'Admin review needed'
+    : check && row.issues[0]?.code === 'CONTINUATION_UNCONFIRMED' ? 'No upcoming lessons'
+    : check ? row.issues[0]?.message || row.note : note;
   const remainingIssues = check && row.issues[0]?.message ? row.issues.slice(1) : row.issues;
   const journeyUrl = firstEnrollment && !enrollments.length ? row.action_url : `/billing/students/${row.student.id}`;
   const reviewAction = primaryMessage ? action : undefined;
@@ -238,7 +243,8 @@ function QueueCard({
                 </Badge>
               )}
               {row.origin === 'draft' && <Badge tone="info">Draft</Badge>}
-              {showStage && status && !check && !pending && row.origin !== 'draft' && <Badge>{status.label}</Badge>}
+              {none && row.note === 'Terminated' && <Badge tone="warning">Terminated</Badge>}
+              {showStage && status && (!check || row.continuation) && !pending && row.origin !== 'draft' && <Badge>{status.label}</Badge>}
             </div>
           </div>
         </div>
@@ -313,7 +319,7 @@ function QueueCard({
             </>
           )}
         </div>
-        {!updatingPreference && reason && (
+        {!updatingPreference && reason && reason !== 'Terminated' && (
           <div className="reason">
             {none ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
             {reason}
@@ -328,7 +334,7 @@ function QueueCard({
               ref={feeButton}
               aria-controls={primaryMessage && feeExpanded ? feeId : undefined}
               aria-expanded={primaryMessage ? feeExpanded : undefined}
-              onClick={primaryMessage ? onToggleFee : (e) => onOpen(row, e.currentTarget, check ? undefined : action)}
+              onClick={primaryMessage ? onToggleFee : (e) => onOpen(row, e.currentTarget, check || row.continuation ? undefined : action)}
               disabled={controlsStale}
             >
               {label}
@@ -465,7 +471,7 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
   const [collapsed, setCollapsed] = useState<Set<BillingQueueUrgency>>(journey.saved?.collapsed ?? new Set<BillingQueueUrgency>());
   const [month, setMonth] = useState(journey.saved?.month ?? initialCollectionMonth);
   const [sort, setSort] = useState<'expiry' | 'student_id'>(journey.saved?.sort ?? 'expiry');
-  const queueSort = stage === 'prepare' ? sort : undefined;
+  const queueSort = stage === 'prepare' || stage === 'continuation' ? sort : undefined;
   const needsChecking = stage === 'prepare' && preparationFilter === 'checking' ? true : undefined;
   const [weekday, setWeekday] = useState<BillingWeekday | ''>(journey.saved?.weekday ?? '');
   const [timeSlot, setTimeSlot] = useState(journey.saved?.timeSlot ?? '');
@@ -489,6 +495,7 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
   const debouncedSearch = useDebouncedValue(search, 250).trim();
   const searchPending = search.trim() !== debouncedSearch;
   const scope = JSON.stringify([billingDraftAuthScope(auth), location, tutorId, month, stage, debouncedSearch, queueSort, needsChecking, filters]);
+  const [review, setReview] = useState<{ scope: string; row: BillingQueueRow; trigger: HTMLButtonElement | null } | null>(null);
   const workspaceTrigger = useRef<HTMLButtonElement | null>(null);
   type NavigationItem = { key: string; student_id: number };
   const [workspace, setWorkspace] = useState<{ scope: string; row: BillingQueueRow; action?: BillingRenewalAction; navigation: NavigationItem[]; index: number; collectionMonth: string } | null>(null);
@@ -615,7 +622,7 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
       const action = target.action;
       const valid = action?.kind === 'draft' ? row.draft_id === action.id
         : action?.kind === 'payment' ? row.payment_ids.includes(action.id) || row.payment_id === action.id
-        : row.stage === 'prepare';
+        : row.stage === 'prepare' || row.stage === 'continuation';
       openWorkspace(row, null, valid ? action : undefined);
     }
     const visible = current.rows.find(item => item.key === target.key);
@@ -768,7 +775,7 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
           {stage === 'prepare' && <Button size="sm" variant="quiet" aria-pressed={preparationFilter === 'checking'} className={cn(preparationFilter === 'checking' && 'bg-tint ring-1 ring-line-strong')} onClick={() => setPreparationFilter(value => value === 'all' ? 'checking' : 'all')}>Needs checking</Button>}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {stage === 'prepare' && <div className="flex items-center gap-2"><label htmlFor={`${tabId}-sort`} className="shrink-0 text-xs text-ink-subtle">Sort by</label><Select id={`${tabId}-sort`} size="sm" className="w-32" value={sort} onChange={event => setSort(event.target.value as 'expiry' | 'student_id')}><option value="expiry">Expiry date</option><option value="student_id">Student ID</option></Select></div>}
+          {(stage === 'prepare' || stage === 'continuation') && <div className="flex items-center gap-2"><label htmlFor={`${tabId}-sort`} className="shrink-0 text-xs text-ink-subtle">Sort by</label><Select id={`${tabId}-sort`} size="sm" className="w-32" value={sort} onChange={event => setSort(event.target.value as 'expiry' | 'student_id')}><option value="expiry">Expiry date</option><option value="student_id">Student ID</option></Select></div>}
           {desktop && <Segmented appearance="expressive" label="Renewal display" value={display} onChange={setDisplay} options={[{ value: 'compact', label: 'Compact', icon: List }, { value: 'cards', label: 'Cards', icon: LayoutGrid }]} />}
         </div>
       </div>}
@@ -810,7 +817,7 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
                   }
                 >
                   <ChevronDown size={17} />
-                  {group.label}
+                  {stage === 'continuation' ? 'Expired 30+ days ago' : group.label}
                   <Badge>{groupCount}</Badge>
                 </button>
                 {compatible && !folded && (
@@ -862,7 +869,10 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
                         previous?.scope === feeScope && previous.key === row.key ? null : { scope: feeScope, key: row.key },
                       )
                     }
-                    onOpen={openWorkspace}
+                    onOpen={(target, trigger, action) => {
+                      if (target.continuation && !action) setReview({ scope, row: target, trigger });
+                      else openWorkspace(target, trigger, action);
+                    }}
                   />
                 ))}
               </div>
@@ -889,6 +899,14 @@ export function BillingRenewalQueue({ initialStage = 'all', initialCollectionMon
         <IconButton icon={X} label="Clear selection" onClick={() => setSelection({ scope: batchScope, rows: [] })} />
       </div>
     </motion.div>}</AnimatePresence>
+    {review?.scope === scope && <ContinuationReview key={review.row.key} row={review.row} writable={auth.isAdmin && !auth.isReadOnly}
+      onClose={() => { setReview(null); review.trigger?.focus(); }}
+      onRenew={() => { setReview(null); openWorkspace(review.row, review.trigger, { kind: 'renew' }); }}
+      onSaved={() => {
+        setReview(null);
+        refreshQueue();
+        void refreshCache(key => Array.isArray(key) && ['student-participation', 'terminated-students', 'termination-stats', 'termination-trends', 'termination-review-count'].includes(key[0]));
+      }} />}
     {selectedWorkspace && <BillingRenewalWorkspace key={scope} row={selectedWorkspace.row} initialAction={selectedWorkspace.action} trigger={workspaceTrigger} onClose={closeWorkspace} onChanged={() => refreshQueue()}
       onNext={nextStudent} nextAvailable={!navigationEnd && selectedWorkspace.index + 1 < selectedWorkspace.navigation.length} navigating={navigationBusy} navigationError={navigationError}
       position={selectedWorkspace.index + 1} worklistSize={selectedWorkspace.navigation.length} />}

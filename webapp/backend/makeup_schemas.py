@@ -52,7 +52,22 @@ class ParticipationHistory(BaseModel):
     created_at: datetime
 
 
+class ParticipationReport(BaseModel):
+    quarter: int
+    year: int
+    period_start: date
+    period_end: date
+    enrollment_end: date
+    updated_on: date | None = None
+    category: str | None = None
+    reason: str | None = None
+    can_open: bool
+
+
 class ParticipationDetail(BaseModel):
+    termination_report: ParticipationReport | None = None
+    report_terminated: bool = False
+    report_conflict: str | None = None
     student_id: int
     enabled: bool
     can_manage: bool = False
