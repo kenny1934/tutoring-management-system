@@ -38,6 +38,14 @@ describe('student participation', () => {
     expect(mocks.preview).not.toHaveBeenCalled();
   });
 
+  it('shows the linked report decision without a second participation change', () => {
+    mocks.source = { ...detail(), status: 'Left', report_terminated: true, can_manage: false };
+    render(<StudentParticipation studentId={4} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Participation: Terminated' }));
+    expect(screen.getByText(/Terminated in the termination report/)).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
   it('uses a clickable status and retains a scheduled change beside it', () => {
     mocks.source = { ...detail(), scheduled_status: 'Paused', scheduled_effective_on: '2027-04-01' };
     render(<StudentParticipation studentId={4} />);
@@ -129,5 +137,35 @@ describe('student participation', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Refresh participation' }));
     await waitFor(() => expect(mocks.mutate).toHaveBeenCalledOnce());
     expect(screen.getByRole('button', { name: 'Review change' })).toBeInTheDocument();
+  });
+});
+
+describe('termination report details', () => {
+  const report = {
+    year: 2026, quarter: 4, enrollment_end: '2026-10-31', period_start: '2026-10-22',
+    period_end: '2027-01-21', updated_on: '2027-02-03', category: 'Other',
+    reason: 'Family relocated', can_open: true,
+  };
+  it('distinguishes enrollment end, effective date, report window and update date', () => {
+    mocks.source = { ...detail(), effective_on: '2026-11-01', paid_through: null, status: 'Left',
+      report_terminated: true, termination_report: report, can_manage: false };
+    render(<StudentParticipation studentId={4} studentName="Jamie Chan" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Participation: Terminated' }));
+    expect(screen.getByText('Jamie Chan')).toBeInTheDocument();
+    expect(screen.getByText('Oct 31, 2026')).toBeInTheDocument();
+    expect(screen.getByText('Nov 1, 2026')).toBeInTheDocument();
+    expect(screen.getByText('Q4 2026')).toBeInTheDocument();
+    expect(screen.getByText('Oct 22, 2026 – Jan 21, 2027')).toBeInTheDocument();
+    expect(screen.getByText('Last updated Feb 3, 2027')).toBeInTheDocument();
+    expect(screen.getByText('Family relocated')).toBeInTheDocument();
+    expect(screen.getByText('Open report')).toHaveAttribute('href', '/terminated-students?year=2026&quarter=4');
+  });
+  it('shows an empty reason and omits the link for a quarter still in progress', () => {
+    mocks.source = { ...detail(), status: 'Left', report_terminated: true, can_manage: false,
+      termination_report: { ...report, can_open: false, category: null, reason: null } };
+    render(<StudentParticipation studentId={4} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Participation: Terminated' }));
+    expect(screen.getByText('No reason recorded')).toBeInTheDocument();
+    expect(screen.queryByText('Open report')).not.toBeInTheDocument();
   });
 });

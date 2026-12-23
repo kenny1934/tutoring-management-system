@@ -24,7 +24,7 @@ export function StudentRecordHeader({ student, enrollments, journeyTab, progress
       <div className={styles.materialRecordMeta}>
         <span>{student.school_student_id || `#${student.id}`}</span>
       <span className="flex items-center gap-1.5 text-xs text-ink-subtle"><BookOpen size={14} />{enrollments} enrollment{enrollments !== 1 ? "s" : ""}</span>
-        <StudentParticipation studentId={student.id} />
+        <StudentParticipation studentId={student.id} studentName={student.student_name} />
       </div>
     </div>
     <div className={styles.materialRecordActions}>

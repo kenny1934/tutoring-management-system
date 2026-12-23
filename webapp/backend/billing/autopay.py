@@ -507,7 +507,7 @@ def build_autopay_run(db, *, as_of, month, holidays, tutor_id=None, location=Non
             row.reasons = [r for r in row.reasons if r.code != 'READY']
             status = 'Left' if 'Left' in statuses else 'Paused'
             row.reasons.insert(0, reason('STUDENT_PAUSED' if status == 'Paused' else 'STUDENT_LEFT',
-                                        'Student paused' if status == 'Paused' else 'Student has left'))
+                                        'Student paused' if status == 'Paused' else 'Terminated'))
     return rows
 
 

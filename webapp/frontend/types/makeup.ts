@@ -6,6 +6,19 @@ export interface ParticipationChange {
   return_enrollment_id: number | null;
 }
 export interface ParticipationDetail {
+  termination_report?: {
+    quarter: number;
+    year: number;
+    period_start: string;
+    period_end: string;
+    enrollment_end: string;
+    updated_on: string | null;
+    category: string | null;
+    reason: string | null;
+    can_open: boolean;
+  } | null;
+  report_terminated?: boolean;
+  report_conflict?: 'booking' | 'participation' | null;
   student_id: number;
   enabled: boolean;
   can_manage: boolean;

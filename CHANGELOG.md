@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.43](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.42...v2.4.43) (2026-12-23)
+
+### Improvements
+
+* **Renewals**: Use Check continuation to review enrolments that expired at least 30 days ago and have no upcoming lessons.
+* **Termination report**: Mark a student as terminated once to update participation and stop renewal reminders while keeping unpaid fees visible.
+* **Student details**: Open the Terminated badge to see the report period, enrolment end date and reason for leaving.
+
 ## [2.4.42](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.41...v2.4.42) (2026-12-22)
 
 ### Improvements

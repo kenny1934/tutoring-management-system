@@ -1323,6 +1323,7 @@ class LocationSettingsUpdate(BaseModel):
 
 class TerminatedStudentResponse(BaseModel):
     """Terminated student with editable record fields"""
+    participation_effect: str = 'historical'
     student_id: int = Field(..., gt=0)
     student_name: str = Field(..., max_length=255)
     school_student_id: Optional[str] = Field(None, max_length=100)

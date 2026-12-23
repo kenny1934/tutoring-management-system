@@ -1,5 +1,5 @@
 import { fetchAPI, fetchResponse } from '@/lib/api';
-import type { BillingContextBasis, BillingDraftDetail, BillingDraftReview, BillingDraftReviewRequest, BillingDraftSaveRequest, BillingDraftSummary, BillingOptions, BillingPreviewRequest, BillingPreviewResponse, BillingRosterResponse, StudentBillingContext, BillingPreferences, BillingPaymentDetail, BillingRecordPaymentRequest, BillingQueueCounts, BillingQueueResponse, BillingQueueStage, BillingQueueFilters } from '@/types/billing';
+import type { BillingContextBasis, BillingDraftDetail, BillingDraftReview, BillingDraftReviewRequest, BillingDraftSaveRequest, BillingDraftSummary, BillingOptions, BillingPreviewRequest, BillingPreviewResponse, BillingRosterResponse, StudentBillingContext, BillingPreferences, BillingPaymentDetail, BillingRecordPaymentRequest, BillingQueueCounts, BillingQueueResponse, BillingQueueStage, BillingQueueFilters, BillingQueueRow } from '@/types/billing';
 import type { BankSelection, BillingIntakeContext, BillingAutopayResponse, BillingAutopayStage, BillingAutopayExportScope, BillingAutopayExportPreview, BillingBankRunList, BillingBankRunDetail, BillingBankResultReview } from '@/types/billing';
 import type { BillingSettings, BillingReceiptTasks, BillingReceiptCount } from '@/types/billing';
 import type { BillingCouponBalance, BillingCouponVerification, BillingCouponReview, BillingCouponImport, BillingBankBranch } from '@/types/billing';
@@ -14,6 +14,8 @@ function queryString(values: Record<string, string | number | boolean | number[]
 }
 
 export const billingAPI = {
+  terminateRenewal: (id: number, review: NonNullable<BillingQueueRow['continuation']>) =>
+    fetchAPI<{ count_as_terminated: boolean }>(`/billing/queue/${id}/terminate`, { method: 'POST', body: JSON.stringify(review) }),
   supplementPaid: (id: string, data: { expected_version: number; idempotency_key: string; supplement_id: string; enrollment_id: number; amount: number; payment_date: string; method: 'cash' | 'bank_transfer'; receipt_reference?: string | null }, signal?: AbortSignal) =>
     fetchAPI<BillingPaymentDetail>(`/billing/payments/${encodeURIComponent(id)}/supplement-paid`, { method: 'POST', body: JSON.stringify(data), signal }),
   couponBalance: (id: number, tutorId?: number, signal?: AbortSignal) => fetchAPI<BillingCouponBalance>(`/billing/students/${id}/coupons?${queryString({ tutor_id: tutorId })}`, { signal }),

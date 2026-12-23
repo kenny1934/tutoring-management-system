@@ -450,7 +450,8 @@ def test_missing_past_sessions_require_review_but_are_not_recorded_overdue_debt(
     on_day(monkeypatch, as_of)
     month = as_of.strftime('%Y-%m')
     row = only_row(client, month)
-    assert row['stage'] == 'prepare' and row['needs_checking'] and not row['overdue']
+    expected = 'continuation' if as_of == date(2027, 3, 1) else 'prepare'
+    assert row['stage'] == expected and row['needs_checking'] and not row['overdue']
     assert queue(client, month)['counts']['overdue'] == 0
 
 
@@ -489,7 +490,7 @@ def test_queue_counts_are_scope_based_and_not_changed_by_search_stage_or_paginat
     on_day(monkeypatch, date(2026, 11, 12))
     all_rows = queue(client)
     assert [row['student']['id'] for row in all_rows['rows']] == [102, 103, 101]
-    assert all_rows['counts'] == {'prepare': 1, 'send': 1, 'awaiting_payment': 1, 'attention': 0,
+    assert all_rows['counts'] == {'prepare': 1, 'continuation': 0, 'send': 1, 'awaiting_payment': 1, 'attention': 0,
                                   'no_payment': 1, 'total': 4, 'actionable': 2, 'overdue': 0}
     for params in [{'search': 'Another'}, {'stage': 'send'}, {'limit': 1, 'offset': 1}]:
         filtered = queue(client, **params)
@@ -905,3 +906,101 @@ def test_unpaid_full_year_does_not_offer_another_renewal(workflow_env, monkeypat
     row = only_row(client)
     assert row['origin'] == 'legacy' and not row['renewal_available']
     assert queue(client, stage='prepare')['rows'] == []
+
+
+def test_report_link_without_billing_account_and_reversal(env, monkeypatch):
+    from models import TerminationRecord
+    from services.makeup_entitlement import participation_detail
+    client, db, user = env
+    on_day(monkeypatch, date(2026, 12, 5))
+    assert queue(client, '2026-12')['counts']['prepare'] == 1
+    day = date(2026, 12, 6)
+    on_day(monkeypatch, day)
+    result = queue(client, '2026-12', stage='continuation')
+    assert result['counts']['continuation'] == result['total'] == 1
+    assert result['counts']['prepare'] == 0
+    review = result['rows'][0]['continuation']
+    assert review['expiry'] == '2026-11-06' and review['quarter'] == 4
+    record = TerminationRecord(student_id=101, year=2026, quarter=4, reason='Existing note')
+    db.add(record)
+    db.commit()
+    url = '/api/billing/queue/101/terminate'
+    user.role = 'Tutor'
+    assert client.post(url, json=review).status_code == 403
+    user.role = 'Admin'
+    assert client.post(url, json={**review, 'enrollment_id': 99}).status_code == 409
+    for _ in range(2):
+        assert client.post(url, json=review).status_code == 200
+    assert db.query(TerminationRecord).one().reason == 'Existing note'
+    assert queue(client, '2026-12', stage='no_payment')['rows'][0]['note'] == 'Terminated'
+    snapshot = participation_detail(db, 101, as_of=day)
+    assert snapshot.report_terminated and snapshot.termination_report is None
+    detail = participation_detail(db, 101, as_of=day, include_report=True, tutor_id=1)
+    report = detail.termination_report
+    assert (report.year, report.quarter, report.reason) == (2026, 4, 'Existing note')
+    assert report.period_start == date(2026, 10, 22)
+    assert report.period_end == date(2027, 1, 21)
+    assert report.enrollment_end == date(2026, 11, 6)
+    assert report.updated_on == record.updated_at.date()
+    assert participation_detail(db, 101, as_of=day, include_report=True, tutor_id=2).termination_report is None
+    record.count_as_terminated = False
+    db.commit()
+    assert not participation_detail(db, 101, as_of=day).report_terminated
+    assert queue(client, '2026-12')['counts']['continuation'] == 1
+
+
+def test_future_makeup_conflict_and_return_do_not_inherit_report(env, monkeypatch):
+    from models import TerminationRecord
+    from services.renewal_participation import continuations
+    client, db, _ = env
+    day = date(2026, 12, 12)
+    on_day(monkeypatch, day)
+    review = queue(client, '2026-12')['rows'][0]['continuation']
+    booking = SessionLog(student_id=101, tutor_id=1, enrollment_id=11, make_up_for_id=110,
+                         session_date=date(2026, 12, 18), session_status='Make-up Class',
+                         time_slot='16:00 - 17:30', location='MSA')
+    db.add(booking)
+    db.commit()
+    assert client.post('/api/billing/queue/101/terminate', json=review).status_code == 409
+    db.add(TerminationRecord(student_id=101, year=2026, quarter=4, count_as_terminated=True))
+    db.commit()
+    assert queue(client, '2026-12', stage='continuation')['rows'][0]['continuation']['conflict'] == 'booking'
+    assert booking.session_status == 'Make-up Class'
+    db.add(Enrollment(student_id=101, tutor_id=1, location='MSB', enrollment_type='Regular',
+                      first_lesson_date=date(2027, 3, 1), payment_status='Paid', lessons_paid=8))
+    db.commit()
+    assert not continuations(db, [101], day)
+
+
+def test_report_does_not_override_explicit_pause(workflow_env, monkeypatch):
+    from makeup_models import MakeupParticipation, MakeupParticipationEvent
+    from models import TerminationRecord
+    from services.makeup_entitlement import participation_detail
+    client, db, _ = workflow_env
+    monkeypatch.setenv('MAKEUP_ENTITLEMENT_ENABLED', 'true')
+    choose_method(client)
+    day = date(2026, 12, 6)
+    on_day(monkeypatch, day)
+    header = MakeupParticipation(student_id=101, academic_start=date(2026, 9, 1), version=1)
+    db.add(header)
+    db.flush()
+    db.add(MakeupParticipationEvent(id='pause', participation_id=header.id, status='Paused',
+        version=1, effective_on=date(2026, 11, 1), reason='Pause', actor_name='Admin',
+        idempotency_key='pause', payload_hash='x', review_hash='x', snapshot={}, result={}))
+    db.add(TerminationRecord(student_id=101, year=2026, quarter=4, count_as_terminated=True))
+    db.commit()
+    detail = participation_detail(db, 101, as_of=day)
+    assert detail.status == 'Paused' and detail.report_conflict == 'participation'
+    assert queue(client, '2026-12', stage='no_payment')['rows'][0]['note'] == 'Student paused'
+
+
+def test_current_report_never_hides_unpaid_enrollment(env, monkeypatch):
+    from models import TerminationRecord
+    client, db, _ = env
+    legacy_pending(db, sent=True)
+    on_day(monkeypatch, date(2027, 1, 20))
+    db.add(TerminationRecord(student_id=101, year=2026, quarter=4, count_as_terminated=True))
+    db.commit()
+    rows = queue(client, '2027-01')['rows']
+    assert len(rows) == 1 and rows[0]['stage'] == 'awaiting_payment'
+    assert not rows[0]['renewal_available']

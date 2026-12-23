@@ -9,7 +9,7 @@ export function makeupBookingIssue(eligibility: MakeupEligibility | null | undef
   if (!eligibility || eligibility.policy !== 'academic_year') return null;
   if (!eligibility.can_book) return eligibility.reason || 'Check makeup eligibility before booking.';
   const block = targetDate && eligibility.participation_blocks?.find(period => targetDate >= period.from_date && targetDate <= period.through_date);
-  if (block) return `The student is ${block.status.toLowerCase()} on this date.`;
+  if (block) return `The student is ${block.status === 'Left' ? 'terminated' : 'paused'} on this date.`;
   if (targetDate && eligibility.valid_until && targetDate > eligibility.valid_until) return `Makeups must be completed by ${eligibility.valid_until}.`;
   return null;
 }
