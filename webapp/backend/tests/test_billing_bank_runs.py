@@ -394,6 +394,27 @@ def test_selective_export_and_manual_transfer_preserve_mandate(env):
     assert preference.mandate_ready and preference.payment_method == 'autopay'
 
 
+@pytest.mark.parametrize('method', ['cash', 'bank_transfer'])
+def test_manual_receipt_without_current_mandate_does_not_change_plan(env, method):
+    client, db, _, payment = env
+    preference = db.query(BillingPreference).filter_by(account_id=payment.account_id).one()
+    preference.mandate_ready = False
+    db.commit()
+    body = dict(expected_version=payment.version, amount=payment.snapshot['review']['period']['total_fee'],
+                method=method, payment_date='2026-11-16', idempotency_key='manual-receipt',
+                note='Received at desk', receipt_reference='TEST-001')
+    url = f'/api/billing/autopay/manual/101/{payment.id}'
+    response = client.post(url, json=body)
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    assert detail['status'] == 'Paid' and detail['received_method'] == method
+    assert detail['note'] == body['note'] and detail['receipt_reference'] == body['receipt_reference']
+    assert detail['review']['period']['collection']['method'] == 'autopay'
+    assert client.post(url, json=body).json() == detail
+    db.refresh(preference)
+    assert not preference.mandate_ready and preference.payment_method == 'autopay'
+
+
 def test_reconcile_partial_reports_retry_and_close(env, monkeypatch):
     client, db, _, payment = env
     other = clone_payment_for_student(db, payment, 201)

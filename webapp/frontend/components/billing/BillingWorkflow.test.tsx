@@ -6,7 +6,7 @@ import { BillingConfirmDraft } from './BillingConfirmDraft';
 import { BillingPayments } from './BillingPayments';
 import type { BillingDraftDetail, BillingPaymentDetail, BillingPreferences } from '@/types/billing';
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn(), confirmDraft: vi.fn(), payments: vi.fn(), payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordReceipt: vi.fn(), undoPayment: vi.fn(), cancelPayment: vi.fn(), editCharges: vi.fn(), options: vi.fn(), copy: vi.fn() }));
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn(), confirmDraft: vi.fn(), payments: vi.fn(), payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordAutopayTransfer: vi.fn(), recordReceipt: vi.fn(), undoPayment: vi.fn(), cancelPayment: vi.fn(), editCharges: vi.fn(), options: vi.fn(), copy: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
 vi.mock('@/lib/billing-api', () => ({ billingAPI: mocks }));
 vi.mock('@/lib/billing-clock', async importOriginal => ({
@@ -265,9 +265,12 @@ describe('combined payment collection', () => {
     expect(await screen.findByRole('link', { name: 'Enrollment #20' })).toHaveAttribute('href', '/enrollments/20');
     expect(screen.getByRole('link', { name: 'Enrollment #21' })).toHaveAttribute('href', '/enrollments/21');
     fireEvent.click(screen.getByRole('button', { name: 'Record payment' }));
-    expect(screen.queryByRole('option', { name: 'Autopay' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Received by')).toHaveValue('bank_transfer');
-    fireEvent.change(screen.getByLabelText('Received by'), { target: { value: 'cash' } });
+    const methods = within(screen.getByRole('group', { name: 'Received by' }));
+    expect(methods.queryByRole('button', { name: 'Autopay' })).toBeNull();
+    expect(methods.getByRole('button', { name: 'Bank transfer' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText('This payment only.')).toBeNull();
+    fireEvent.click(methods.getByRole('button', { name: 'Cash' }));
+    expect(screen.queryByText('This payment only.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Confirm payment' })).toBeEnabled();
     fireEvent.change(screen.getByLabelText('Payment date'), { target: { value: '2026-10-18' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm payment' }));
@@ -419,13 +422,42 @@ describe('combined payment collection', () => {
     expect(screen.queryByRole('button', { name: 'Record payment' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Mark .*message sent/ })).not.toBeInTheDocument();
   });
-  it('records actual autopay only as a bank debit', async () => {
+  it.each([['Bank transfer', 'bank_transfer'], ['Cash', 'cash']])('records %s for one Autopay fee and retries the same receipt', async (label, method) => {
     const autopay = payment(); autopay.review.period.collection.method = 'autopay';
     mocks.payment.mockResolvedValue(autopay);
+    mocks.recordAutopayTransfer.mockRejectedValueOnce(new Error('Lost response')).mockImplementationOnce(async (_student, _id, body) =>
+      ({ ...autopay, version: 2, status: 'Paid', received_method: body.method, payment_date: body.payment_date, note: body.note }));
     show(); fireEvent.click(await screen.findByRole('button', { name: 'Record payment' }));
-    expect(screen.getByLabelText('Received by')).toHaveValue('autopay');
-    expect(screen.getAllByRole('option')).toHaveLength(1);
-    expect(screen.getByRole('option', { name: 'Autopay' })).toBeInTheDocument();
+    const methods = within(screen.getByRole('group', { name: 'Received by' }));
+    expect(methods.getByRole('button', { name: 'Autopay' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText('This payment only.')).toBeNull();
+    fireEvent.click(methods.getByRole('button', { name: label }));
+    await waitFor(() => expect(screen.getByText(/Future Autopay stays unchanged/)).toBeVisible());
+    fireEvent.click(methods.getByRole('button', { name: 'Autopay' }));
+    await waitFor(() => expect(screen.queryByText(/Future Autopay stays unchanged/)).toBeNull());
+    fireEvent.click(methods.getByRole('button', { name: label }));
+    fireEvent.change(screen.getByLabelText('Payment note (optional)'), { target: { value: 'Paid at desk' } });
+    expect(mocks.recordAutopayTransfer).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm payment' }));
+    const retry = await screen.findByRole('button', { name: 'Retry payment' });
+    expect(methods.getByRole('button', { name: 'Autopay' })).toBeDisabled();
+    fireEvent.click(retry);
+    await waitFor(() => expect(mocks.recordAutopayTransfer).toHaveBeenCalledTimes(2));
+    expect(mocks.recordAutopayTransfer).toHaveBeenCalledWith(4, 'payment-1', expect.objectContaining({
+      method, note: 'Paid at desk', amount: autopay.review.period.total_fee, expected_version: 1,
+    }), expect.any(AbortSignal));
+    expect(mocks.recordAutopayTransfer.mock.calls[1][2]).toBe(mocks.recordAutopayTransfer.mock.calls[0][2]);
+    expect(mocks.recordPayment).not.toHaveBeenCalled();
+    expect(mocks.savePreferences).not.toHaveBeenCalled();
+  });
+
+  it('withholds manual receipt options for a claimed Autopay payment', async () => {
+    const autopay = payment(); autopay.review.period.collection.method = 'autopay';
+    autopay.batch_action_issue = 'This payment is included in an Autopay bank file.';
+    mocks.payment.mockResolvedValue(autopay);
+    show();
+    expect(await screen.findByRole('button', { name: 'Record payment' })).toBeDisabled();
+    expect(screen.queryByRole('group', { name: 'Received by' })).toBeNull();
   });
   it('requires a reason and explicit confirmation to cancel all linked enrollments', async () => {
     show(); fireEvent.click(await screen.findByRole('button', { name: 'Cancel enrollments' }));

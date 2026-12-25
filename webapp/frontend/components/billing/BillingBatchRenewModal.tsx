@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { BatchGroup } from './BillingBatchGroup';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, ArrowLeft, CheckCircle2, Loader2, RefreshCcw, Save } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CalendarDays, Loader2 } from 'lucide-react';
 import { Badge, Button, buttonClasses } from '@/components/controls';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { Modal } from '@/components/ui/modal';
@@ -11,7 +12,7 @@ import { StudentInfoBadges } from '@/components/ui/student-info-badges';
 import { useAuth } from '@/contexts/AuthContext';
 import { useOverlayLayer } from '@/hooks/useOverlayLayer';
 import { BillingBatchRunner, billingBatchReady, emptyBillingBatchItem, loadBillingBatch, loadBillingBatchItem, type BillingBatchAction, type BillingBatchItem } from '@/lib/billing-batch';
-import { formatShortDate } from '@/lib/formatters';
+import { formatMOP, formatShortDate, plural } from '@/lib/formatters';
 import type { BillingDraftDetail, BillingDraftReview, BillingOptions, BillingQueueRow } from '@/types/billing';
 import { BillingDraftFocus, BillingDraftSummaryContent, billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview';
 import { BillingRenewalPanel, type BillingRenewalAction } from './BillingRenewalPanel';
@@ -48,6 +49,7 @@ function BatchRenewContent({ rows, options, trigger, onClose, onChanged, auth }:
   const [items, setItems] = useState(() => initialRows.map(emptyBillingBatchItem));
   const itemsRef = useRef(items); itemsRef.current = items;
   const [loaded, setLoaded] = useState<Set<number>>(new Set());
+  const [expanded, setExpanded] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [checking, setChecking] = useState(true);
   const [rechecking, setRechecking] = useState<Set<number>>(new Set());
@@ -128,6 +130,8 @@ function BatchRenewContent({ rows, options, trigger, onClose, onChanged, auth }:
 
   const ready = items.filter(billingBatchReady);
   const needsReview = items.filter(item => loaded.has(item.row.student.id) && !billingBatchReady(item) && item.outcome?.kind !== 'created');
+  // Remount a folded review group when a new failed write needs attention.
+  const errorKey = needsReview.filter(item => item.outcome?.kind === 'error').map(item => item.row.student.id).join(',');
   const completed = items.filter(item => item.outcome?.kind === 'created');
   const chosen = ready.filter(item => selected.has(item.row.student.id));
   const reviewKey = JSON.stringify(chosen.map(item => [item.row.student.id, item.review?.review_hash, item.draft?.id, item.draft?.revision, item.preferences?.version]));
@@ -185,6 +189,7 @@ function BatchRenewContent({ rows, options, trigger, onClose, onChanged, auth }:
 
   function toggle(id: number) {
     if (busy) return;
+    setAcknowledged(null);
     setSelected(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   }
 
@@ -197,42 +202,101 @@ function BatchRenewContent({ rows, options, trigger, onClose, onChanged, auth }:
     return <Button size="sm" variant="quiet" disabled={busy} onClick={() => void reload(item)}>Recheck</Button>;
   }
 
+  const total = chosen.reduce((sum, item) => sum + (item.review?.period.total_fee ?? 0), 0);
+  // Each non-empty timetable slot creates an enrollment on the student's payment.
+  const enrollmentCount = chosen.reduce((sum, item) => sum + (item.review ? classCount(item.review) : 0), 0);
+
   function comparisonRow(item: BillingBatchItem) {
-    const id = item.row.student.id;
+    const { row, review, draft, outcome } = item;
+    const id = row.student.id;
+    const period = review?.period;
     const isReady = billingBatchReady(item);
+    const created = outcome?.kind === 'created';
     const pending = processingId === id || rechecking.has(id);
-    return <article key={id} aria-label={`Renewal for ${item.row.student.student_name}`} className="space-y-2 rounded-md border border-line bg-paper p-3">
-      <div className="flex items-start gap-2">
-        {isReady && <input aria-label={`Select ${item.row.student.student_name}`} type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={selected.has(id)} disabled={busy} onChange={() => toggle(id)} />}
-        <div className="min-w-0 flex-1"><BatchStudent row={item.row} /></div>
-        {pending && <Loader2 aria-label="Working" className="h-4 w-4 shrink-0 animate-spin text-ink-subtle" />}
+    const settings = isReady && options.workflow_writes_available ? item.creationReasons : [];
+    const showDates = isReady && !settings.length;
+    const open = expanded === id && showDates;
+    const reasons = [...item.reasons, ...settings];
+    const hasPayment = !!draft?.confirmed_payment_id || created;
+    const showSummary = () => setDetail({ id, mode: 'summary' });
+
+    return <article key={id} aria-label={`Renewal for ${row.student.student_name}`}
+      className="space-y-2 border-t border-line px-3 py-3 text-sm sm:px-4">
+      <div className="flex items-start gap-2 sm:items-center sm:gap-3">
+        {isReady && <input aria-label={`Select ${row.student.student_name}`} type="checkbox"
+          className="mt-0.5 size-4 shrink-0 accent-primary sm:mt-0" checked={selected.has(id)}
+          disabled={busy} onChange={() => toggle(id)} />}
+        <div className="min-w-0 flex-1 break-words"><BatchStudent row={row} /></div>
+        {pending && <Loader2 aria-label="Working" className="size-4 shrink-0 animate-spin text-ink-subtle" />}
+        {period && <strong className="shrink-0 tabular-nums sm:text-base">
+          {period.total_fee == null ? 'Fee to confirm' : formatMOP(period.total_fee, 0)}
+        </strong>}
       </div>
-      {item.review && <BatchComparison review={item.review} />}
-      {item.outcome && <p role={item.outcome.kind === 'error' ? 'alert' : 'status'} className={item.outcome.kind === 'error' ? 'text-xs text-red-700 dark:text-red-300' : 'text-xs font-medium text-green-700 dark:text-green-300'}>{item.outcome.text}</p>}
-      {item.reasons.length > 0 && <p className="text-xs text-amber-800 dark:text-amber-300">{item.reasons[0]}{item.reasons.length > 1 && <span className="ml-2 text-ink-subtle">+{item.reasons.length - 1} {item.reasons.length === 2 ? 'check' : 'checks'}</span>}</p>}
-      {isReady && options.workflow_writes_available && item.creationReasons.length > 0 && <p className="text-xs text-amber-800 dark:text-amber-300">{item.creationReasons[0]}{item.creationReasons.length > 1 && <span className="ml-2 text-ink-subtle">+{item.creationReasons.length - 1} {item.creationReasons.length === 2 ? 'check' : 'checks'}</span>}</p>}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {item.draft && item.draft.state !== 'discarded' && !item.draft.confirmed_payment_id && !item.outcome && <Badge>Draft saved</Badge>}
-        <Button data-batch-details={id} size="sm" disabled={busy} onClick={() => setDetail({ id, mode: 'summary' })}>Details</Button>
-        {(!isReady || item.outcome) && resultActions(item)}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {review && <BatchComparison review={review} />}
+        {created && outcome.payment && <Badge tone={outcome.payment.status === 'Paid' ? 'success' : 'warning'}>
+          {outcome.payment.status === 'Pending Payment' ? 'Unpaid' : outcome.payment.status}
+        </Badge>}
+        {draft && draft.state !== 'discarded' && !hasPayment && outcome?.kind !== 'error' && <Badge>Draft saved</Badge>}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {showDates ? <Button size="sm" disabled={busy} aria-expanded={open}
+            onClick={() => setExpanded(open ? null : id)}>{open ? 'Hide dates' : 'Session dates'}</Button>
+            : !hasPayment && <Button data-batch-details={id} size="sm" disabled={busy} onClick={showSummary}>
+              {outcome?.kind === 'error' ? 'Details' : 'Review'}
+            </Button>}
+          {(hasPayment || outcome?.kind === 'error') && resultActions(item)}
+        </div>
       </div>
+      {reasons.length > 0 && <div className="flex items-start gap-2">
+        <AlertTriangle size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-700 dark:text-amber-400" />
+        <span>{reasons[0].startsWith('No upcoming regular lessons are recorded this teaching year.')
+          ? 'No upcoming lessons. Check if the student is continuing.' : reasons[0]}</span>
+        {reasons.length > 1 && <Badge tone="warning">+{reasons.length - 1} {reasons.length === 2 ? 'check' : 'checks'}</Badge>}
+      </div>}
+      {outcome?.kind === 'error' && <p role="alert" className="text-red-700 dark:text-red-300">{outcome.text}</p>}
+      {open && period && <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3 motion-safe:animate-fade-in">
+        {period.lessons.map((lesson, index) => <span key={index} className="rounded-md border border-line bg-paper px-2 py-1">
+          {formatShortDate(lesson.date)}
+          {classCount(review) > 1 && <span className="ml-2 text-ink-subtle">{lesson.time_slot}</span>}
+          {lesson.holiday_exception && <Badge tone="warning">Holiday</Badge>}
+        </span>)}
+        <Button size="sm" data-batch-details={id} disabled={busy} onClick={showSummary}>Details</Button>
+      </div>}
     </article>;
   }
 
-  const footer = !detail && auth.isAdmin ? <div className="space-y-3">
-    {auth.isReadOnly && <p className="text-xs text-ink-subtle">You have read-only access.</p>}
-    {!options.workflow_writes_available && <p className="text-xs text-ink-subtle">Enrollment creation is not enabled yet.</p>}
-    {!options.draft_storage_available && <p className="text-xs text-ink-subtle">Saving drafts is not available yet.</p>}
-    {!auth.isReadOnly && !!options.workflow_writes_available && chosen.length > 0 && (creationBlocked ? <p className="text-xs text-amber-800 dark:text-amber-300">Check the payment settings for the selected students before creating enrollments.</p> : <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={acknowledged === reviewKey} disabled={busy} onChange={event => setAcknowledged(event.target.checked ? reviewKey : null)} className="mt-1" />I checked the selected session dates and total fees.</label>)}
-    <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-ink-subtle">{chosen.length} selected{chosen.length > 0 ? ` · $${chosen.reduce((total, item) => total + (item.review?.period.total_fee ?? 0), 0).toLocaleString('en-US')}` : ''}</span><div className="flex flex-wrap justify-end gap-2"><Button disabled={working} onClick={close}>Close</Button><Button icon={Save} disabled={!canSave} loading={processing === 'save'} onClick={() => void run('save')}>Save drafts</Button><Button icon={RefreshCcw} variant="primary" disabled={!canCreate} loading={processing === 'create'} onClick={() => void run('create')}>Create selected</Button></div></div>
+  const footer = !detail && auth.isAdmin ? <div className="space-y-3 text-sm">
+    {auth.isReadOnly && <p>You have read-only access.</p>}
+    {!options.workflow_writes_available && <p>Enrollment creation is not enabled yet.</p>}
+    {!options.draft_storage_available && <p>Saving drafts is not available yet.</p>}
+    {!auth.isReadOnly && options.workflow_writes_available && chosen.length > 0 && (creationBlocked
+      ? <p className="text-amber-800 dark:text-amber-300">Check the payment settings for the selected students before creating enrollments.</p>
+      : <label className="flex items-start gap-2">
+        <input type="checkbox" checked={acknowledged === reviewKey} disabled={busy}
+          onChange={event => setAcknowledged(event.target.checked ? reviewKey : null)} className="mt-0.5 size-4 shrink-0 accent-primary" />
+        I checked the session dates and fees.
+      </label>)}
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      {ready.length > 0 ? <>
+        <div aria-live="polite" className="flex w-full items-center justify-between gap-3 sm:w-auto">
+          <span>{chosen.length} selected</span><strong className="text-lg tabular-nums">{formatMOP(total, 0)}</strong>
+        </div>
+        <div className="ml-auto flex flex-wrap justify-end gap-2">
+          <Button disabled={!canSave} loading={processing === 'save'} onClick={() => void run('save')}>Save drafts</Button>
+          <Button variant="primary" disabled={!canCreate} loading={processing === 'create'} onClick={() => void run('create')}>
+            {enrollmentCount ? `Create ${plural(enrollmentCount, 'enrollment')}` : 'Create enrollments'}
+          </Button>
+        </div>
+      </> : !checking && <Button className="ml-auto" disabled={busy} onClick={close}>Done</Button>}
+    </div>
   </div> : undefined;
 
-  return <Modal isOpen title="Batch renewal" size="xl" persistent={working} layer={layer} onClose={close} footer={footer} className="min-w-0 [&>div:not(.overflow-y-auto)]:shrink-0 [&>div.overflow-y-auto]:min-h-0">
+  return <Modal isOpen title="Review renewals" size="xl" closeDisabled={working} layer={layer} onClose={close} footer={footer} className="min-w-0 [&>div:not(.overflow-y-auto)]:shrink-0 [&>div.overflow-y-auto]:min-h-0">
     <BillingDraftFocus trigger={trigger} suspended={!layer.isTopmost}>
       {!auth.isAdmin ? <p className="text-sm">An admin can prepare batch renewals.</p> : <div className="min-w-0 space-y-4">
         {failure && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{failure}</p>}
         {shown ? <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2"><Button icon={ArrowLeft} size="sm" disabled={busy} onClick={() => setDetail(null)}>Back to batch</Button>{detail?.mode === 'summary' && !auth.isReadOnly && !shown.outcome?.retryable && !shown.draft?.confirmed_payment_id && shown.outcome?.kind !== 'created' && <Button size="sm" disabled={busy} onClick={() => setDetail({ id: shown.row.student.id, mode: 'edit' })}>Review renewal</Button>}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><Button icon={ArrowLeft} size="sm" disabled={busy} onClick={() => setDetail(null)}>Back to renewals</Button>{detail?.mode === 'summary' && !auth.isReadOnly && !shown.outcome?.retryable && !shown.draft?.confirmed_payment_id && shown.outcome?.kind !== 'created' && <Button size="sm" disabled={busy} onClick={() => setDetail({ id: shown.row.student.id, mode: 'edit' })}>Review renewal</Button>}</div>
           <h3 ref={heading} tabIndex={-1} className="font-semibold outline-none">{shown.row.student.student_name}</h3>
           {detail?.mode === 'edit' ? <BillingRenewalPanel
             row={shown.draft ? { ...shown.row, draft_id: shown.draft.id, origin: 'draft' } : shown.row}
@@ -248,11 +312,25 @@ function BatchRenewContent({ rows, options, trigger, onClose, onChanged, auth }:
           </>}
         </div> : <>
           <h3 ref={listHeading} tabIndex={-1} className="sr-only outline-none">Batch renewal results</h3>
-          <div className="grid grid-cols-2 gap-2"><div className="flex items-center gap-2 rounded-md border border-green-200 bg-green-50 p-3 text-sm font-medium text-green-800 dark:border-green-900 dark:bg-green-950/40 dark:text-green-300"><CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />{ready.length} ready</div><div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm font-medium text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300"><AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />{needsReview.length} need review</div></div>
           {checking && <p role="status" className="flex items-center gap-2 text-sm text-ink-subtle"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Checking renewals: {loaded.size} of {items.length}</p>}
-          {ready.length > 0 && <section aria-label="Ready renewals" className="space-y-2"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Ready</h3><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={ready.every(item => selected.has(item.row.student.id))} disabled={busy} onChange={event => { setSelected(event.target.checked ? new Set(ready.map(item => item.row.student.id)) : new Set()); }} />Select ready students</label></div>{ready.map(comparisonRow)}</section>}
-          {needsReview.length > 0 && <section aria-label="Renewals needing review" className="space-y-2"><h3 className="text-sm font-semibold">Needs review</h3>{needsReview.map(comparisonRow)}</section>}
-          {completed.length > 0 && <section aria-label="Created renewals" className="space-y-2"><h3 className="text-sm font-semibold">Created</h3>{completed.map(comparisonRow)}</section>}
+          {ready.length > 0 && <BatchGroup title="Ready" label="Ready renewals" count={ready.length}
+            action={<label className="flex cursor-pointer items-center gap-2 py-2">
+              <input type="checkbox" className="size-4 accent-primary" checked={chosen.length === ready.length}
+                ref={el => { if (el) el.indeterminate = chosen.length > 0 && chosen.length < ready.length; }}
+                disabled={busy} onChange={event => {
+                  setAcknowledged(null);
+                  setSelected(new Set(event.target.checked ? ready.map(item => item.row.student.id) : []));
+                }} />
+              Select all
+            </label>}>
+            {ready.map(comparisonRow)}
+          </BatchGroup>}
+          {needsReview.length > 0 && <BatchGroup key={errorKey} title="Needs review" label="Renewals needing review" count={needsReview.length} warning>
+            {needsReview.map(comparisonRow)}
+          </BatchGroup>}
+          {completed.length > 0 && <BatchGroup title="Created" label="Created renewals" count={completed.length}>
+            {completed.map(comparisonRow)}
+          </BatchGroup>}
           {!items.length && <p className="text-sm text-ink-subtle">No students are selected.</p>}
         </>}
       </div>}
@@ -272,12 +350,24 @@ function BatchStudent({ row }: { row: BillingQueueRow }) {
   }} showLocationPrefix />;
 }
 
+function classCount(review: BillingDraftReview) {
+  return review.period.counts_by_slot.filter(count => count > 0).length;
+}
+
 function BatchComparison({ review }: { review: BillingDraftReview }) {
   const period = review.period;
+  const classes = classCount(review);
   const discounts = period.deductions.reduce((total, deduction) => total + deduction.amount, 0);
-  return <div className="grid gap-x-4 gap-y-2 text-xs sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-    <div className="min-w-0"><p>{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.last_lesson_date)}</p><p className="mt-1 text-ink-subtle">{period.lesson_count} sessions{period.counts_by_slot.filter(count => count > 0).length > 1 ? ` · ${period.counts_by_slot.filter(count => count > 0).length} classes` : ''}</p></div>
-    <dl className="flex flex-wrap items-start gap-x-3 gap-y-1 sm:flex-col"><div className="flex items-center gap-2"><dt>Plan</dt><dd><PaymentMethodBadge method={review.scenario.payment_method} /></dd></div>{review.scenario.payment_method !== period.collection.method && <div className="flex items-center gap-2"><dt>This payment</dt><dd><PaymentMethodBadge method={period.collection.method} /></dd></div>}</dl>
-    <div className="sm:text-right"><p className="text-sm font-semibold">{period.total_fee == null ? 'Fee to confirm' : `$${period.total_fee.toLocaleString('en-US')}`}</p>{discounts > 0 && <p className="mt-1 text-ink-subtle">Deductions: ${discounts.toLocaleString('en-US')}</p>}{period.materials_fee !== 0 && <p className="mt-1 text-ink-subtle">Materials: {period.materials_fee == null ? 'To confirm' : `$${period.materials_fee.toLocaleString('en-US')}`}</p>}</div>
-  </div>;
+  const override = review.scenario.payment_method !== period.collection.method;
+  return <>
+    <span className="inline-flex items-center gap-2"><CalendarDays size={15} aria-hidden="true" />
+      {formatShortDate(period.first_lesson_date)} – {formatShortDate(period.last_lesson_date)}
+    </span>
+    <span>{plural(period.lesson_count, 'session')}</span>
+    {classes > 1 && <span>{plural(classes, 'class', 'classes')}</span>}
+    {override && <span className="inline-flex items-center gap-2">Plan <PaymentMethodBadge method={review.scenario.payment_method} /></span>}
+    <span className="inline-flex items-center gap-2">{override && <span>This payment</span>}<PaymentMethodBadge method={period.collection.method} /></span>
+    {discounts > 0 && <span>Deductions {formatMOP(discounts, 0)}</span>}
+    {period.materials_fee !== 0 && <span>Materials {period.materials_fee == null ? 'to confirm' : formatMOP(period.materials_fee, 0)}</span>}
+  </>;
 }
