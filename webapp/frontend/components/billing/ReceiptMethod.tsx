@@ -3,6 +3,12 @@ import { AlertTriangle } from 'lucide-react';
 import { LABEL_CLASS, Segmented } from '@/components/controls';
 import type { BillingReceiptMethod } from '@/types/billing';
 
+export const receiptMethodLabels: Record<BillingReceiptMethod, string> = {
+  autopay: 'Autopay',
+  bank_transfer: 'Bank transfer',
+  cash: 'Cash',
+};
+
 type ReceiptMethodProps = {
   disabled: boolean;
   student?: string;
@@ -24,9 +30,9 @@ export function ReceiptMethod(props: ReceiptMethodProps) {
         }}
         className="flex w-full scroll-mb-3 [&>button]:flex-auto [&>button]:justify-center [&>button]:px-1.5"
         options={[
-          ...(props.autopay ? [{ value: 'autopay' as const, label: 'Autopay', disabled }] : []),
-          { value: 'bank_transfer', label: 'Bank transfer', disabled },
-          { value: 'cash', label: 'Cash', disabled },
+          ...(props.autopay ? [{ value: 'autopay' as const, label: receiptMethodLabels.autopay, disabled }] : []),
+          { value: 'bank_transfer', label: receiptMethodLabels.bank_transfer, disabled },
+          { value: 'cash', label: receiptMethodLabels.cash, disabled },
         ]} />
     </div>
   );

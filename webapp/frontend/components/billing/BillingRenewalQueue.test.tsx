@@ -268,12 +268,12 @@ describe('enrollment renewal queue', () => {
 
   it('puts the counted KMS receipts tab after Awaiting payment and keeps its query independent of month', async () => {
     mocks.receiptCount.mockResolvedValue({ storage_available: true, writes_available: true, count: 9 }); mocks.receipts.mockResolvedValue({ as_of: '2026-10-21', storage_available: true, writes_available: true, total: 0, rows: [], offset: 0, limit: 25 });
-    show({ initialCollectionMonth: '2027-02' }); const receiptTab = await screen.findByRole('tab', { name: 'KMS receipts 9' }); const tabs = screen.getAllByRole('tab'); expect(tabs.indexOf(receiptTab)).toBe(tabs.findIndex(tab => tab.textContent?.includes('Awaiting payment')) + 1); fireEvent.click(receiptTab); await screen.findByText('All outstanding · 0 receipts · MSA'); expect(screen.queryByLabelText('Collection month')).not.toBeInTheDocument(); expect(mocks.receipts).toHaveBeenCalledWith({ location: 'MSA', tutor_id: undefined, search: undefined, offset: 0, limit: 25 }); expect(mocks.queue.mock.calls.every(([query]) => query.stage !== 'receipts')).toBe(true); fireEvent.click(screen.getByRole('tab', { name: /To prepare/ })); expect(await screen.findByLabelText('Collection month')).toHaveValue('2027-02');
+    show({ initialCollectionMonth: '2027-02' }); const receiptTab = await screen.findByRole('tab', { name: 'KMS receipts 9' }); const tabs = screen.getAllByRole('tab'); expect(tabs.indexOf(receiptTab)).toBe(tabs.findIndex(tab => tab.textContent?.includes('Awaiting payment')) + 1); fireEvent.click(receiptTab); await screen.findByText('No receipts to record.'); expect(screen.queryByLabelText('Collection month')).not.toBeInTheDocument(); expect(mocks.receipts).toHaveBeenCalledWith({ location: 'MSA', tutor_id: undefined, search: undefined, offset: 0, limit: 25 }); expect(mocks.queue.mock.calls.every(([query]) => query.stage !== 'receipts')).toBe(true); fireEvent.click(screen.getByRole('tab', { name: /To prepare/ })); expect(await screen.findByLabelText('Collection month')).toHaveValue('2027-02');
   });
   it('loads every renewal count on a direct KMS receipts entry without loading renewal rows', async () => {
     mocks.receiptCount.mockResolvedValue({ storage_available: true, writes_available: true, count: 9 });
     show({ initialStage: 'receipts', initialCollectionMonth: '2027-02' });
-    await screen.findByText('All outstanding · 0 receipts · MSA');
+    await screen.findByText('No receipts to record.');
     expect(await screen.findByRole('tab', { name: 'All tasks 20' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'To prepare 8' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'To send 4' })).toBeInTheDocument();
@@ -302,7 +302,7 @@ describe('enrollment renewal queue', () => {
     expect(screen.getByRole('tab', { name: 'To prepare 8' })).toBeInTheDocument();
     await waitFor(() => expect(mocks.queue.mock.lastCall![0].search).toBe('004'));
     fireEvent.click(screen.getByRole('tab', { name: 'KMS receipts 9' }));
-    await screen.findByText('All outstanding · 0 receipts · MSA');
+    await screen.findByText('No students match this search.');
     expect(screen.getByRole('tab', { name: 'To send 4' })).toBeInTheDocument();
     expect(mocks.queueCounts).toHaveBeenCalledOnce();
     expect(mocks.queueCounts.mock.calls[0][0]).not.toHaveProperty('stage');
@@ -348,7 +348,7 @@ describe('enrollment renewal queue', () => {
     mocks.queueCounts.mockResolvedValue(counts('2026-11', { send: 91 }));
     show({ initialStage: 'receipts', initialCollectionMonth: '2027-02' });
     await waitFor(() => expect(mocks.queueCounts).toHaveBeenCalledOnce());
-    await screen.findByText('All outstanding · 0 receipts · MSA');
+    await screen.findByText('No receipts to record.');
     expect(screen.getByRole('tab', { name: 'To send' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'To send 91' })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'To send 0' })).not.toBeInTheDocument();

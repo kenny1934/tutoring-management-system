@@ -89,14 +89,29 @@ describe('payment plans on the existing student roster', () => {
     show();
     const manual = await card(1), autopay = await card(2);
     expect(screen.getByRole('heading', { name: 'Payment plans' })).toBeVisible();
+    expect(within(manual).getByText('Saved plan')).toBeVisible();
+    expect(within(manual).getByText('Next collection')).toBeVisible();
+    expect(within(manual).getByText('Estimate')).toBeVisible();
+    expect(within(manual).queryByText(/Plan stays on/)).toBeNull();
+    expect(within(autopay).queryByText(/Plan stays on/)).toBeNull();
     expect(within(manual).getByText('MOP 3,200')).toBeVisible();
     expect(within(manual).queryByText('MOP 1,600')).not.toBeInTheDocument();
     expect(within(autopay).getByText('MOP 2,000')).toBeVisible();
     expect(within(autopay).queryByText('MOP 4,000')).not.toBeInTheDocument();
   });
 
+  it('marks unpaid enrollments on the affected student only', async () => {
+    rows[0].pending_bill_count = 1;
+    show();
+    expect(within(await card(1)).getByText('1 unpaid')).toBeVisible();
+    expect(within(await card(2)).queryByText('1 unpaid')).toBeNull();
+    expect(screen.queryByText('Existing unpaid enrollments still need payment.')).toBeNull();
+  });
+
   it('keeps the unknown student comparison side by side without inventing a manual choice', async () => {
     show(); const unknown = await card(3);
+    expect(within(unknown).queryByText('Next collection')).toBeNull();
+    expect(within(unknown).getAllByText('Estimate')).toHaveLength(2);
     expect(within(unknown).getByText('MOP 4,000')).toBeVisible();
     expect(within(unknown).getByText('MOP 2,000')).toBeVisible();
     expect(mocks.savePreferences).not.toHaveBeenCalled();
@@ -108,6 +123,9 @@ describe('payment plans on the existing student roster', () => {
 
   it('retains Autopay as the saved choice when its next transition collection is manual', async () => {
     show(); const transition = await card(4);
+    expect(within(transition).getByText('Plan stays on Autopay')).toBeVisible();
+    expect(within(transition).getByRole('combobox')).toHaveValue('autopay');
+    expect(within(transition).getByRole('button', { name: 'Edit authorisation for Synthetic plan 4' })).toBeVisible();
     expect(within(transition).getByText('MOP 2,400')).toBeVisible();
     expect(within(transition).queryByText('MOP 4,000')).not.toBeInTheDocument();
     expect(within(transition).getByText(/Due before Nov 13, 2026/)).toBeVisible();
@@ -136,6 +154,9 @@ describe('payment plans on the existing student roster', () => {
       isReadOnly: true, canViewAdminPages: true, effectiveRole: 'Supervisor', isImpersonating: false });
     show(); const manual = await card(1);
     expect(within(manual).getByText('MOP 3,200')).toBeVisible();
+    const pending = await card(2);
+    expect(within(pending).getByText('Authorisation needed')).toBeVisible();
+    expect(within(pending).queryByRole('button', { name: /Record authorisation/ })).toBeNull();
     expect(within(manual).queryAllByRole('combobox').every(control => control.hasAttribute('disabled'))).toBe(true);
     expect(mocks.savePreferences).not.toHaveBeenCalled();
   });
@@ -174,7 +195,7 @@ describe('payment plans on the existing student roster', () => {
     await waitFor(() => expect(within(screen.getByRole('article', { name: /Synthetic plan 3\b/ })).queryByText('MOP 4,000')).not.toBeInTheDocument());
     const updated = screen.getByRole('article', { name: /Synthetic plan 3\b/ });
     expect(within(updated).getByText('MOP 2,000')).toBeVisible();
-    expect(within(updated).getByText('Authorisation needed')).toBeVisible();
+    expect(within(updated).getByText('Record authorisation')).toBeVisible();
     expect(mocks.savePreferences).toHaveBeenCalledWith(3, expect.objectContaining({ payment_method: 'autopay', mandate_ready: false, expected_version: 0 }), expect.any(AbortSignal));
     expect(mocks.confirmDraft).not.toHaveBeenCalled(); expect(mocks.recordPayment).not.toHaveBeenCalled();
     expect(mocks.recordManualPayment).not.toHaveBeenCalled(); expect(mocks.markPaymentSent).not.toHaveBeenCalled();
@@ -213,7 +234,7 @@ describe('payment plans on the existing student roster', () => {
     fireEvent.click(within(student).getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm bank authorisation' }));
     await screen.findByRole('dialog', { name: 'Confirm bank authorisation' });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Bank authorisation has been verified for these students.' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'I verified bank authorisation for these students.' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm authorisation' }));
     await screen.findByText('1 confirmed');
     expect(mocks.savePreferences).toHaveBeenCalledOnce();
@@ -221,7 +242,7 @@ describe('payment plans on the existing student roster', () => {
     expect(within(view.container).queryByText('Synthetic plan 2')).not.toBeInTheDocument();
     const pendingTab = [...view.container.querySelectorAll('[role="tab"]')].find(tab => tab.textContent?.startsWith('Setup pending'))!;
     expect(pendingTab).toHaveTextContent('Setup pending 0');
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.getByText('No students match these filters.')).toBeVisible());
     expect(mocks.confirmDraft).not.toHaveBeenCalled(); expect(mocks.recordPayment).not.toHaveBeenCalled();
   });
@@ -245,7 +266,7 @@ describe('payment plans on the existing student roster', () => {
     fireEvent.click(within(pending).getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm bank authorisation' }));
     await screen.findByRole('dialog', { name: 'Confirm bank authorisation' });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Bank authorisation has been verified for these students.' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'I verified bank authorisation for these students.' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm authorisation' }));
     await waitFor(() => expect(mocks.savePreferences).toHaveBeenCalledOnce());
     const signal = mocks.savePreferences.mock.calls[0][2] as AbortSignal;
@@ -260,10 +281,10 @@ describe('payment plans on the existing student roster', () => {
   it('clears selection when the preference filter changes', async () => {
     show(); const manual = await card(1);
     fireEvent.click(within(manual).getByRole('checkbox', { name: 'Select Synthetic plan 1' }));
-    expect(await screen.findByRole('button', { name: 'Set payment method' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Change payment plan' })).toBeEnabled();
     fireEvent.click(screen.getByRole('tab', { name: /^Autopay 2$/ }));
     await waitFor(() => expect(mocks.students).toHaveBeenLastCalledWith(expect.objectContaining({ preference_filter: 'autopay' })));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Set payment method' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Change payment plan' })).not.toBeInTheDocument());
     expect(mocks.savePreferences).not.toHaveBeenCalled();
   });
 
@@ -288,16 +309,16 @@ describe('payment plans on the existing student roster', () => {
     mocks.students.mockImplementation(async ({ search }: { search?: string } = {}) => response(search ? [] : rows));
     show(); const manual = await card(1);
     fireEvent.click(within(manual).getByRole('checkbox', { name: 'Select Synthetic plan 1' }));
-    await screen.findByRole('button', { name: 'Set payment method' });
+    await screen.findByRole('button', { name: 'Change payment plan' });
     fireEvent.change(screen.getByPlaceholderText('Name or student number'), { target: { value: 'new lookup' } });
-    const outgoing = screen.queryByRole('button', { name: 'Set payment method' });
+    const outgoing = screen.queryByRole('button', { name: 'Change payment plan' });
     if (outgoing) fireEvent.click(outgoing);
-    expect(screen.queryByRole('dialog', { name: 'Set payment method' })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Set payment method' })).not.toBeInTheDocument());
+    expect(screen.queryByRole('dialog', { name: 'Change payment plan' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Change payment plan' })).not.toBeInTheDocument());
     await waitFor(() => expect(mocks.students).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'new lookup', offset: 0 })));
     fireEvent.change(screen.getByPlaceholderText('Name or student number'), { target: { value: '' } });
     await card(1);
-    expect(screen.queryByRole('dialog', { name: 'Set payment method' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Change payment plan' })).not.toBeInTheDocument();
     expect(mocks.savePreferences).not.toHaveBeenCalled();
   });
 
@@ -416,10 +437,13 @@ it('provides a direct authorisation editor for saved Autopay choices on Payment 
   show();
   const autopay = await card(2), manual = await card(1);
   expect(within(manual).queryByRole('button', { name: /Bank authorisation/ })).not.toBeInTheDocument();
-  expect(within(autopay).getByText('Authorisation needed')).toBeVisible();
-  fireEvent.click(within(autopay).getByRole('button', { name: 'Bank authorisation for Synthetic plan 2' }));
+  expect(within(autopay).getByText('Record authorisation')).toBeVisible();
+  fireEvent.click(within(autopay).getByRole('button', { name: 'Record authorisation for Synthetic plan 2' }));
   const dialog = await screen.findByRole('dialog', { name: 'Bank authorisation' });
-  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Save authorisation' })).toBeEnabled());
+  await waitFor(() => expect(within(dialog).getByText('Synthetic plan 2')).toBeVisible());
+  expect(within(dialog).getByText('0002')).toBeVisible();
+  await waitFor(() => expect(within(dialog).getByRole('checkbox')).toBeEnabled());
+  expect(within(dialog).getByRole('button', { name: 'Save authorisation' })).toBeDisabled();
   expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Bank authorisation is ready.' }));
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save authorisation' }));

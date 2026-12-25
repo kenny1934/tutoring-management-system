@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.45](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.44...v2.4.45) (2026-12-25)
+
+### Improvements
+
+* **KMS receipts**: Compare payment amounts in Renewals and skip payments that need review when recording receipts.
+* **Payment plans**: See the saved plan beside the next collection and record bank authorisation for the named student.
+* **Bulk changes**: Check which students will change plans before saving and retry unsuccessful changes separately.
+
 ## [2.4.44](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.43...v2.4.44) (2026-12-25)
 
 ### Improvements

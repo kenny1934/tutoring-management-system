@@ -31,7 +31,7 @@ function Wrapper({ children }: { children: React.ReactNode }) { return <SWRConfi
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(complete => { resolve = complete; }); return { promise, resolve }; }
 async function openFirst() {
   const buttons = await screen.findAllByRole('button', { name: 'Record receipt' }); fireEvent.click(buttons[0]);
-  const dialog = await screen.findByRole('dialog', { name: 'Payment' }); await within(dialog).findByLabelText('Issued KMS receipt reference'); return dialog;
+  const dialog = await screen.findByRole('dialog', { name: 'Record receipt' }); await within(dialog).findByLabelText('Issued KMS receipt reference'); return dialog;
 }
 function fillReceipt(dialog: HTMLElement, value = 'KMS-ONE') {
   fireEvent.change(within(dialog).getByLabelText('Issued KMS receipt reference'), { target: { value } });
@@ -137,5 +137,52 @@ describe('focused receipt entry in the outstanding queue', () => {
     expect(signal.aborted).toBe(true);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByText('KMS receipt reference saved.')).not.toBeInTheDocument();
+  });
+});
+
+describe('payments needing review', () => {
+  const flagged = { ...task('flagged'), received_amount: 2500, needs_checking: true,
+    issues: [{ code: 'RECEIPT_AMOUNT_REVIEW', message: 'Check the received amount.', period: null }] };
+
+  it('compares amounts in place and skips flagged rows after saving', async () => {
+    remaining.unshift(flagged);
+    render(<BillingReceiptsQueue search="" searchPending={false} />, { wrapper: Wrapper });
+    const review = await screen.findByRole('region', { name: 'Needs review' });
+    expect(within(review).queryByRole('button', { name: 'Record receipt' })).toBeNull();
+    const toggle = within(review).getByRole('button', { name: 'Check payment' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(review).getByText('MOP 400')).toBeVisible();
+    expect(within(review).getByRole('link', { name: 'Open payment journey' })).toHaveAttribute('href', '/billing/students/4?view=payments&payment=flagged');
+    const dialog = await openFirst();
+    await waitFor(() => expect(within(dialog).getByText(/Bank transfer on/)).toBeVisible());
+    fillReceipt(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Record KMS receipt' }));
+    const next = await within(dialog).findByRole('button', { name: 'Next receipt' });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+    await waitFor(() => expect(mocks.payment).toHaveBeenLastCalledWith('payment-two', undefined));
+  });
+
+  it('stops when the remaining payments on this page need review', async () => {
+    remaining = [task(), flagged];
+    render(<BillingReceiptsQueue search="" searchPending={false} />, { wrapper: Wrapper });
+    const dialog = await openFirst();
+    fillReceipt(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Record KMS receipt' }));
+    await within(dialog).findByText('No more ready receipts on this page.');
+    expect(within(dialog).queryByRole('button', { name: 'Next receipt' })).toBeNull();
+    expect(remaining).toEqual([flagged]);
+  });
+
+  it('shows missing enrollment evidence without inventing an amount comparison', async () => {
+    remaining = [{ ...flagged, total_amount: null, issues: [
+      { code: 'RECEIPT_LINK_REVIEW', message: 'Check the linked enrollments.', period: null },
+    ] }];
+    render(<BillingReceiptsQueue search="" searchPending={false} />, { wrapper: Wrapper });
+    await screen.findByText('Check the linked enrollments.');
+    expect(screen.queryByText('Difference')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Check payment' })).toHaveAttribute('href', '/billing/students/4?view=payments&payment=flagged');
   });
 });

@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { CheckCircle2, AlertCircle, Landmark, Pencil, Settings2 } from 'lucide-react';
 import { Badge, Button, Field, Select } from '@/components/controls';
+import { StudentInfoBadges } from '@/components/ui/student-info-badges';
 import { Modal } from '@/components/ui/modal';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { useAuth } from '@/contexts/AuthContext';
@@ -16,12 +17,13 @@ interface BillingPaymentSettingsProps {
   studentId: number;
   onSaved: (value: BillingPreferences) => void;
   studentName?: string;
+  studentNumber?: string;
   initialAuthorisationOpen?: boolean;
   authorisationBlocked?: boolean;
   onAuthorisationOpenChange?: (open: boolean) => void;
   storageAvailable?: boolean;
   canWrite?: boolean;
-  presentation?: 'compact' | 'inline' | 'badge' | 'authorisation' | 'authorisation-inline';
+  presentation?: 'compact' | 'inline' | 'badge' | 'authorisation' | 'authorisation-inline' | 'authorisation-roster';
   recordedMethod?: BillingMethod | null;
   mandateReady?: boolean | null;
   previewMethod?: BillingMethod | null;
@@ -36,9 +38,10 @@ export function BillingPaymentSettings(props: BillingPaymentSettingsProps) {
   return <PaymentSettingsContent key={`${scope}:${!!props.storageAvailable}`} {...props} auth={auth} scope={scope} />;
 }
 
-function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOpen = false, authorisationBlocked, onAuthorisationOpenChange, onSaved, storageAvailable = false, canWrite = false, presentation = 'compact', recordedMethod, mandateReady, previewMethod, onPreviewMethod, onBusyChange, auth, scope }: BillingPaymentSettingsProps & { auth: ReturnType<typeof useAuth>; scope: string }) {
+function PaymentSettingsContent({ studentId, studentName, studentNumber, initialAuthorisationOpen = false, authorisationBlocked, onAuthorisationOpenChange, onSaved, storageAvailable = false, canWrite = false, presentation = 'compact', recordedMethod, mandateReady, previewMethod, onPreviewMethod, onBusyChange, auth, scope }: BillingPaymentSettingsProps & { auth: ReturnType<typeof useAuth>; scope: string }) {
   const [open, setOpen] = useState(initialAuthorisationOpen && presentation === 'authorisation-inline');
-  const authorisation = presentation === 'authorisation' || presentation === 'authorisation-inline';
+  const roster = presentation === 'authorisation-roster';
+  const authorisation = roster || presentation === 'authorisation' || presentation === 'authorisation-inline';
   const inline = presentation === 'inline' || presentation === 'authorisation-inline';
   // A card needs no individual request until staff open its editor.
   const preferences = useSWR(storageAvailable && (open || (inline && !authorisation)) ? ['billing-preferences', scope] : null,
@@ -68,7 +71,7 @@ function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOp
   const writable = auth.isAdmin && !auth.isReadOnly && storageAvailable && canWrite && !!loaded && !preferences.error
     && (!authorisation || (!preferences.isValidating && loaded.payment_method === 'autopay'));
   const inlineAuthorisation = presentation === 'authorisation-inline';
-  const unchanged = inlineAuthorisation && value.mandate_ready === loaded?.mandate_ready;
+  const unchanged = (inlineAuthorisation || roster) && value.mandate_ready === loaded?.mandate_ready;
   useLayoutEffect(() => { onAuthorisationOpenChange?.(open); }, [onAuthorisationOpenChange, open]);
   const unavailable = !auth.isAdmin ? 'An admin can save the parent’s payment method.'
     : !storageAvailable || !canWrite ? 'Saving payment methods is not enabled yet.' : null;
@@ -132,10 +135,11 @@ function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOp
   }
 
   const form = <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save(); }}>
+    {roster && studentName && <StudentInfoBadges student={{ student_name: studentName, school_student_id: studentNumber }} />}
     {loading && <p role="status" className="text-xs text-ink-subtle">{authorisation ? 'Loading bank authorisation…' : 'Loading the saved payment method…'}</p>}
     {preferences.error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm"><span>{authorisation ? 'Could not load bank authorisation.' : 'Could not load the saved payment method.'}</span><Button size="sm" onClick={() => { setEditor(null); void preferences.mutate(); }}>Retry</Button></div>}
     {!authorisation && <Field label={inline ? "Payment plan" : "Parent’s payment preference"} id={fieldId}><Select id={fieldId} value={value.payment_method ?? ''} disabled={busy || loading || !editable} onChange={event => change({ ...value, payment_method: event.target.value as BillingMethod || null }, true)}><option value="">Not recorded</option><option value="autopay">Autopay</option><option value="manual">Manual</option></Select></Field>}
-    {value.payment_method === 'autopay' && <label className={inlineAuthorisation ? 'flex min-h-11 items-center gap-2 rounded-md border border-line bg-paper px-3 py-2 text-sm font-medium' : 'flex items-start gap-2 text-sm'}><input type="checkbox" className={inlineAuthorisation ? 'size-4 shrink-0' : 'mt-1'} checked={value.mandate_ready} disabled={busy || !writable} onChange={event => change({ ...value, mandate_ready: event.target.checked })} />Bank authorisation is ready.</label>}
+    {value.payment_method === 'autopay' && <label className={inlineAuthorisation || roster ? 'flex min-h-11 items-center gap-2 rounded-md border border-line bg-paper px-3 py-2 text-sm font-medium' : 'flex items-start gap-2 text-sm'}><input type="checkbox" className={inlineAuthorisation ? 'size-4 shrink-0' : 'mt-1'} checked={value.mandate_ready} disabled={busy || !writable} onChange={event => change({ ...value, mandate_ready: event.target.checked })} />Bank authorisation is ready.</label>}
     {error?.scope === actionScope && <div role="alert" className="space-y-2 text-sm text-red-700 dark:text-red-300"><p>{error.text}</p>{error.reload && <Button size="sm" disabled={busy || preferences.isValidating} onClick={async () => {
       try {
         const fresh = await preferences.mutate();
@@ -182,7 +186,17 @@ function PaymentSettingsContent({ studentId, studentName, initialAuthorisationOp
       </div>}
       {open ? form : authorisationHint && <p role="status" className="text-xs text-ink-subtle">{authorisationHint}</p>}
     </section> : <div className="space-y-1">
-      {canEditAuthorisation ? <Button ref={trigger} size="sm" variant="quiet" className="h-auto gap-1.5 px-0 py-0" aria-label={studentName ? `Bank authorisation for ${studentName}` : 'Bank authorisation'} onClick={beginEditing}>{status}<Settings2 className="h-3 w-3 text-ink-subtle" aria-hidden="true" /></Button> : status}
+      {canEditAuthorisation ? <Button ref={trigger} size="sm" onClick={beginEditing}
+        variant={roster ? 'secondary' : 'quiet'}
+        className={!roster ? 'h-auto gap-1.5 px-0 py-0' : savedMandate ? 'h-auto min-h-9 gap-2 whitespace-normal'
+          : 'h-auto min-h-9 whitespace-normal border-amber-600 bg-amber-500/10 font-semibold text-amber-900 hover:bg-amber-500/20 dark:text-amber-200'}
+        aria-label={roster
+          ? `${savedMandate ? 'Edit authorisation' : 'Record authorisation'} for ${studentName ?? 'student'}`
+          : studentName ? `Bank authorisation for ${studentName}` : 'Bank authorisation'}>
+        {!roster ? <>{status}<Settings2 className="h-3 w-3 text-ink-subtle" aria-hidden /></>
+          : savedMandate ? <>{status}<Pencil size={14} aria-hidden /></>
+          : <><Landmark size={16} aria-hidden />Record authorisation</>}
+      </Button> : status}
       {notice && <p role="status" className="text-xs text-ink-subtle">{notice}</p>}
       {settingsModal}
     </div>;
