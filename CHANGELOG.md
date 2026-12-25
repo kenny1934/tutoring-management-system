@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.4.44](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.43...v2.4.44) (2026-12-25)
+
+### Improvements
+
+* **Renewals**: Check session dates and fees together and see which enrolments need review.
+* **Fee messages**: Preview and copy each message in Chinese or English before marking selected messages as sent.
+* **Payments**: Set a shared payment date, adjust individual dates and retry failed payments separately.
+* **Autopay**: Record cash or a bank transfer for one fee without changing future Autopay arrangements.
+
 ## [2.4.43](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.42...v2.4.43) (2026-12-23)
 
 ### Improvements
