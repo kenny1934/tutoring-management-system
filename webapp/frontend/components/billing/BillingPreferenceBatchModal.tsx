@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Check, Loader2 } from 'lucide-react';
-import { Button, Field, Select } from '@/components/controls';
+import { ArrowRight, Check, Landmark, Loader2 } from 'lucide-react';
+import { Badge, Button, Field, Select } from '@/components/controls';
 import { Modal } from '@/components/ui/modal';
 import { StudentInfoBadges } from '@/components/ui/student-info-badges';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
@@ -12,7 +12,7 @@ import { plural } from '@/lib/formatters';
 import type { BillingMethod, BillingPreferences, BillingRosterRow } from '@/types/billing';
 import { BillingDraftFocus } from './BillingDraftReview';
 
-interface Item { row: BillingRosterRow; done?: boolean; error?: string; attempted?: BillingMethod; }
+interface Item { row: BillingRosterRow; done?: boolean; skipped?: boolean; error?: string; attempted?: BillingMethod; }
 
 export function BillingPreferenceBatchModal({ mode = 'preference', rows, tutorId, trigger, onSaved, onClose }: {
   mode?: 'preference' | 'authorisation'; rows: BillingRosterRow[]; tutorId?: number; trigger: RefObject<HTMLButtonElement | null>;
@@ -31,13 +31,35 @@ export function BillingPreferenceBatchModal({ mode = 'preference', rows, tutorId
   const resultHeading = useRef<HTMLParagraphElement>(null);
   const saved = useRef(onSaved); saved.current = onSaved;
   useEffect(() => { active.current = true; const pending = operations.current; return () => { active.current = false; for (const operation of pending) operation.abort(); pending.clear(); }; }, []);
-  const completed = items.filter(item => item.done).map(item => item.row.student.id);
-  const ready = items.filter(item => !item.done && !item.error && (!authorisation || (item.row.recorded_payment_method === 'autopay' && !item.row.mandate_ready)));
+  const completed = items.filter(item => item.done);
+  const errors = items.filter(item => item.error);
+  const pending = items.filter(item => !item.done && !item.error);
+  const needsChange = ({ row, skipped }: Item) => !skipped && (authorisation
+    ? row.recorded_payment_method === 'autopay' && !row.mandate_ready
+    : !!method && row.recorded_payment_method !== method);
+  const ready = pending.filter(needsChange);
+  const unchanged = pending.filter(item => !needsChange(item));
+  const busy = working !== null;
+  const choosing = !authorisation && !method;
+  const finished = !!completed.length && !ready.length && !errors.length;
+
+  function close() {
+    if (running.current) return;
+    // Clear matching selections only after the user has applied the batch.
+    onClose(items.filter(item => item.done || (completed.length && !item.error && !needsChange(item)))
+      .map(item => item.row.student.id));
+  }
+
   function replace(next: Item) { setItems(current => current.map(item => item.row.student.id === next.row.student.id ? next : item)); }
 
   async function run(retry?: Item) {
     if (running.current || (!retry && ((!authorisation && !method) || !checked || !ready.length))) return;
     running.current = true; setChecked(false);
+    // Keep the original exclusions if staff choose a different plan after a recheck.
+    if (!retry && unchanged.length) {
+      const excluded = new Set(unchanged.map(item => item.row.student.id));
+      setItems(current => current.map(item => excluded.has(item.row.student.id) ? { ...item, skipped: true } : item));
+    }
     const abort = new AbortController(); operations.current.add(abort);
     try {
       for (const item of retry ? [retry] : ready) {
@@ -76,17 +98,76 @@ export function BillingPreferenceBatchModal({ mode = 'preference', rows, tutorId
     } finally { operations.current.delete(abort); running.current = false; if (active.current) setWorking(null); }
   }
 
-  return <Modal isOpen title={authorisation ? 'Confirm bank authorisation' : 'Set payment method'} size="lg" persistent={working !== null} onClose={() => { if (!running.current) onClose(completed); }}
-    footer={<div className="flex flex-wrap items-center justify-between gap-3"><p ref={resultHeading} tabIndex={-1} className="text-sm outline-none">{completed.length ? `${completed.length} ${authorisation ? 'confirmed' : 'saved'}` : plural(ready.length, 'student')}</p><div className="flex gap-2"><Button disabled={working !== null} onClick={() => onClose(completed)}>Close</Button><Button variant="primary" disabled={working !== null || (!authorisation && !method) || !checked || !ready.length} onClick={() => { void run(); }}>{authorisation ? 'Confirm authorisation' : 'Save preferences'}</Button></div></div>}>
-    <BillingDraftFocus trigger={trigger}><div className="space-y-4">
-      {!authorisation && <Field label="Payment method" id="batch-preference-method"><Select value={method} disabled={working !== null || !ready.length} onChange={event => { setMethod(event.target.value as BillingMethod); setChecked(false); }}><option value="">Choose method</option><option value="autopay">Autopay</option><option value="manual">Manual</option></Select></Field>}
-      <div className="space-y-2">{items.map(item => <article key={item.row.student.id} aria-label={`${authorisation ? 'Authorisation' : 'Preference'} for ${item.row.student.student_name}`} className="space-y-2 rounded-md border border-line p-3">
-        <div className="flex items-center justify-between gap-2"><div className="min-w-0"><StudentInfoBadges student={{ ...item.row.student, school_student_id: item.row.student.school_student_id ?? undefined, grade: item.row.student.grade ?? undefined, home_location: item.row.student.home_location ?? undefined, lang_stream: item.row.student.lang_stream ?? undefined, school: item.row.student.school ?? undefined }} showLocationPrefix /></div>{working === item.row.student.id ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-label={authorisation ? 'Confirming authorisation' : 'Saving preference'} /> : item.done && <Check className="h-4 w-4 shrink-0 text-green-700 dark:text-green-400" aria-label={authorisation ? 'Confirmed' : 'Saved'} />}</div>
-        {item.error && updater.hasPending(item.row.student.id) ? <span className="inline-flex items-center gap-2 text-xs text-ink-subtle">Unconfirmed <PaymentMethodBadge method={item.attempted ?? null} /></span> : <PaymentMethodBadge method={item.row.recorded_payment_method ?? null} />}
-        {authorisation && !item.error && !item.done && (item.row.recorded_payment_method !== 'autopay' || item.row.mandate_ready) && <p className="text-xs text-ink-subtle">{item.row.recorded_payment_method !== 'autopay' ? 'Autopay is not selected.' : 'Authorisation already confirmed.'}</p>}
-        {item.error && <div role="alert" className="space-y-1 text-xs text-red-700 dark:text-red-300"><p>{item.error}</p><Button size="sm" disabled={working !== null} onClick={() => { void (updater.hasPending(item.row.student.id) ? run(item) : recheck(item)); }}>{updater.hasPending(item.row.student.id) ? 'Retry save' : 'Recheck'}</Button></div>}
-      </article>)}</div>
-      {ready.length > 0 && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={checked} disabled={working !== null} onChange={event => setChecked(event.target.checked)} />{authorisation ? 'Bank authorisation has been verified for these students.' : 'These preferences match the parents’ responses.'}</label>}
+  function group(title: string, entries: Item[], state: 'change' | 'same' | 'saved' | 'error') {
+    if (!entries.length) return null;
+    const tint = state === 'saved' ? 'bg-emerald-600/10' : state === 'error' ? 'bg-amber-500/10' : 'bg-wash';
+    return <section aria-label={title} className="overflow-hidden rounded-lg border border-line">
+      <h3 className={`flex items-center gap-2 px-3 py-2 font-semibold ${tint}`}>{title}<Badge>{entries.length}</Badge></h3>
+      {entries.map(item => {
+        const { student, recorded_payment_method: current, mandate_ready: verified } = item.row;
+        const retry = !!item.error && updater.hasPending(student.id);
+        const target = authorisation || item.done || state === 'same' ? null : item.attempted || method || null;
+        return <article key={student.id} aria-label={`${authorisation ? 'Authorisation' : 'Preference'} for ${student.student_name}`}
+          className="grid items-center gap-x-3 gap-y-1.5 border-t border-line p-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="min-w-0">
+            <StudentInfoBadges student={{ ...student, school_student_id: student.school_student_id ?? undefined, grade: student.grade ?? undefined,
+              home_location: student.home_location ?? undefined, lang_stream: student.lang_stream ?? undefined, school: student.school ?? undefined }} showLocationPrefix />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+            {working === student.id ? <Loader2 size={16} className="animate-spin" aria-label={authorisation ? 'Confirming authorisation' : 'Saving preference'} />
+              : item.done && <Check size={16} className="text-green-700 dark:text-green-400" aria-label={authorisation ? 'Confirmed' : 'Saved'} />}
+            <PaymentMethodBadge method={current ?? null} />
+            {target && <><ArrowRight size={15} aria-label="changes to" /><PaymentMethodBadge method={target} /></>}
+            {authorisation && current === 'autopay' && <Badge tone={verified ? 'success' : 'warning'}>{verified ? 'Ready' : 'Setup pending'}</Badge>}
+          </div>
+          {!authorisation && (target ?? current) === 'autopay' && !verified &&
+            <span className="flex items-center gap-1.5 text-[13px] font-medium text-amber-800 sm:col-start-2 sm:justify-self-end dark:text-amber-300">
+              <Landmark size={14} aria-hidden />Authorisation needed
+            </span>}
+          {authorisation && current !== 'autopay' && !item.error && <p className="col-span-full text-ink-subtle">Autopay is not selected.</p>}
+          {item.error && <div role="alert" className="col-span-full flex flex-wrap items-center justify-between gap-2 text-red-700 dark:text-red-300">
+            <span>{retry ? 'Unconfirmed' : item.error}</span>
+            <Button size="sm" disabled={busy} onClick={() => { void (retry ? run(item) : recheck(item)); }}>{retry ? 'Retry save' : 'Recheck'}</Button>
+          </div>}
+        </article>;
+      })}
+    </section>;
+  }
+
+  const footer = <div className="space-y-2.5 text-sm">
+    {!!ready.length && <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border border-line bg-wash px-3 py-2 font-medium">
+      <input type="checkbox" className="size-4 shrink-0" checked={checked} disabled={busy} onChange={event => setChecked(event.target.checked)} />
+      {authorisation ? 'I verified bank authorisation for these students.' : 'These changes match the parents’ choices.'}
+    </label>}
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <p role="status" ref={resultHeading} tabIndex={-1} className="mr-auto flex flex-wrap gap-x-3 font-medium outline-none">
+        {busy ? 'Saving…' : <>
+          {!!completed.length && <span>{completed.length} {authorisation ? 'confirmed' : 'saved'}</span>}
+          {!!errors.length && <span>{errors.length} to review</span>}
+          {choosing ? plural(pending.length, 'student') : ready.length ? plural(ready.length, 'student') : !completed.length && !errors.length && 'No changes'}
+        </>}
+      </p>
+      <Button disabled={busy} variant={finished ? 'primary' : 'secondary'} onClick={close}>{finished ? 'Done' : 'Close'}</Button>
+      {!!ready.length && <Button variant="primary" disabled={busy || !checked} onClick={() => { void run(); }}>
+        {authorisation ? 'Confirm authorisation' : method === 'manual' ? 'Save Manual plan' : 'Save Autopay plan'}
+      </Button>}
+    </div>
+  </div>;
+
+  return <Modal isOpen title={authorisation ? 'Confirm bank authorisation' : 'Change payment plan'} size="lg" persistent={busy} onClose={close} footer={footer}>
+    <BillingDraftFocus trigger={trigger}><div className="space-y-3 text-sm">
+      {!authorisation && pending.some(item => !item.skipped) && <div className="grid items-end gap-2 sm:grid-cols-[11rem_1fr] sm:gap-4">
+        <Field label="New plan" id="batch-preference-method">
+          <Select value={method} disabled={busy} onChange={event => { setMethod(event.target.value as BillingMethod); setChecked(false); }}>
+            <option value="" disabled>Choose plan</option><option value="autopay">Autopay</option><option value="manual">Manual</option>
+          </Select>
+        </Field>
+        <p className="max-w-xs text-ink-subtle">For future enrollments only. Existing payments stay the same.</p>
+      </div>}
+      {group('Needs review', errors, 'error')}
+      {group(authorisation ? 'Verify authorisation' : choosing ? 'Selected students' : 'Plan changes', choosing ? pending : ready, 'change')}
+      {group(authorisation ? 'Confirmed' : 'Saved', completed, 'saved')}
+      {!choosing && group('Unchanged', unchanged, 'same')}
     </div></BillingDraftFocus>
   </Modal>;
 }
