@@ -1,16 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { Check, CreditCard, Loader2, Send } from 'lucide-react';
+import { Check, CreditCard, Loader2, Copy, CalendarDays, ChevronDown, AlertTriangle, Mail, CheckCheck, ArrowUpRight, Share2 } from 'lucide-react';
 import { useSWRConfig } from 'swr';
-import { Button, Field, Input, Select } from '@/components/controls';
+import { Badge, Button, buttonClasses, Input, Select } from '@/components/controls';
+import Link from 'next/link';
+import { shareOrCopy, useCanShare } from '@/lib/share';
+import { ReceiptMethod, PaymentScopeNotice } from './ReceiptMethod';
+import { BatchGroup } from './BillingBatchGroup';
 import { Modal } from '@/components/ui/modal';
 import { StudentInfoBadges } from '@/components/ui/student-info-badges';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatMOP, formatShortDate, plural } from '@/lib/formatters';
 import { invalidateRenewalQueueCache } from '@/lib/renewal-queue';
-import { loadPaymentBatchItem, localPaymentDate, paymentBatchDateValid, PaymentBatchRunner, type PaymentBatchAction, type PaymentBatchInput, type PaymentBatchItem, type PaymentBatchTarget } from '@/lib/billing-payment-batch';
+import { loadPaymentBatchItem, recheckPayment, localPaymentDate, paymentBatchDateValid, PaymentBatchRunner, type PaymentBatchAction, type PaymentBatchInput, type PaymentBatchItem, type PaymentBatchTarget } from '@/lib/billing-payment-batch';
 import { BillingDraftFocus, billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview';
 
 interface Props {
@@ -34,11 +38,9 @@ function PaymentBatchContent({ targets, action, writesAvailable, trigger, onClos
   const [initial] = useState(() => [...new Map(targets.map(target => [target.paymentId, target])).values()].sort((a, b) =>
     (a.student.school_student_id ?? '').localeCompare(b.student.school_student_id ?? '', undefined, { numeric: true }) || a.student.id - b.student.id));
   const [items, setItems] = useState<PaymentBatchItem[]>(() => initial.map(target => ({ target, payment: null, issues: [] })));
-  const itemsRef = useRef(items); itemsRef.current = items;
   const [inputs, setInputs] = useState<Record<string, PaymentBatchInput>>(() => Object.fromEntries(initial.map(target => [target.paymentId, { language: 'zh', paymentDate: localPaymentDate(), method: 'bank_transfer' }])));
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [checking, setChecking] = useState(true);
-  const [individualDates, setIndividualDates] = useState(false);
   const [workingId, setWorkingId] = useState<string | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -46,11 +48,17 @@ function PaymentBatchContent({ targets, action, writesAvailable, trigger, onClos
   const active = useRef(true);
   const running = useRef(false);
   const operations = useRef(new Set<AbortController>());
+  const changedMethod = useRef<HTMLElement | null>(null);
   const resultHeading = useRef<HTMLHeadingElement>(null);
   const changedRef = useRef(onChanged); changedRef.current = onChanged;
   const tutorId = billingDraftTutorId(auth);
   const writable = auth.isAdmin && !auth.isReadOnly && writesAvailable;
-  const busy = checking || !!workingId;
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copying, setCopying] = useState<string | null>(null);
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const [copies, setCopies] = useState<Record<string, string>>({});
+  const canShare = useCanShare();
+  const busy = !!copying || checking || !!workingId;
   const replace = useCallback((item: PaymentBatchItem) => setItems(previous => previous.map(value => value.target.paymentId === item.target.paymentId ? item : value)), []);
 
   useEffect(() => {
@@ -108,8 +116,12 @@ function PaymentBatchContent({ targets, action, writesAvailable, trigger, onClos
     setAcknowledged(false);
   }
 
+  const recording = action === 'paid';
+  const invalidDates = recording && chosen.some(item => !paymentBatchDateValid(inputs[item.target.paymentId].paymentDate));
+  const missingLanguage = action === 'sent' && chosen.some(({ payment, target }) => !payment?.review.message[inputs[target.paymentId].language]);
+
   async function run(retry?: PaymentBatchItem) {
-    if (busy || running.current || !writable || (!retry && ((action === 'sent' && !acknowledged) || !chosen.length)) || (retry && !retry.outcome?.retryable)) return;
+    if (busy || running.current || !writable || (!retry && (invalidDates || missingLanguage || (action === 'sent' && !acknowledged) || !chosen.length)) || (retry && !retry.outcome?.retryable)) return;
     running.current = true; setAcknowledged(false); setFailure(null);
     const controller = new AbortController(); operations.current.add(controller);
     let attempted = false;
@@ -137,52 +149,397 @@ function PaymentBatchContent({ targets, action, writesAvailable, trigger, onClos
     }
   }
 
-  const isBatch = initial.length > 1;
-  const datesValid = action === 'sent' || chosen.every(item => paymentBatchDateValid(inputs[item.target.paymentId].paymentDate));
-  const title = action === 'sent' ? 'Mark messages sent' : initial.length === 1 ? 'Record payment' : 'Record payments';
-  return <Modal isOpen onClose={() => { if (!running.current) onClose(completed.map(item => item.target.paymentId)); }} title={title} size="xl" persistent={!!workingId}
-    className="min-h-0 [&>div.flex-1]:min-h-0 [&>div:last-child]:shrink-0" footer={<div className="flex flex-wrap items-center justify-between gap-3">
-      <p className="text-sm">{plural(chosen.length, 'payment')} selected{action === 'paid' && chosen.length > 0 && <span className="ml-2 font-semibold">{formatMOP(total, 0)}</span>}</p>
-      <div className="flex min-w-0 flex-wrap gap-2"><Button disabled={!!workingId} onClick={() => onClose(completed.map(item => item.target.paymentId))}>Close</Button><Button variant="primary" icon={action === 'sent' ? Send : CreditCard} loading={!!workingId} disabled={!writable || busy || !chosen.length || (action === 'sent' && !acknowledged) || !datesValid} onClick={() => void run()}>{action === 'sent' ? 'Mark sent' : initial.length === 1 ? 'Confirm payment' : 'Confirm payments'}</Button></div>
-    </div>}>
-    <BillingDraftFocus trigger={trigger}><div className="space-y-4">
-      {!writable && <p role="status" className="text-sm text-amber-800 dark:text-amber-300">{auth.isReadOnly || !auth.isAdmin ? 'Read-only access.' : 'Payment recording is not enabled yet.'}</p>}
-      <fieldset disabled={busy || !writable || !chosen.length} className={`flex min-w-0 flex-wrap items-end gap-3 ${isBatch ? 'rounded-md border border-line bg-wash p-3' : ''}`}>
-        {isBatch && <legend className="px-1 text-xs font-medium text-ink-subtle">Selected payments</legend>}
-        {action === 'sent' ? <Field label="Message language" id="batch-message-language"><Select id="batch-message-language" value={sharedLanguage} disabled={busy || !writable || !chosen.length} onChange={event => updateSelected({ language: event.target.value as 'zh' | 'en' })}><option value="" disabled>{chosen.length ? 'Mixed' : 'Select payments'}</option><option value="zh">Chinese</option><option value="en">English</option></Select></Field> : <>
-          <Field label="Payment date" id="batch-payment-date"><Input id="batch-payment-date" type="date" max={localPaymentDate()} value={sharedDate} disabled={busy || !writable || !chosen.length} onChange={event => updateSelected({ paymentDate: event.target.value })} /></Field>
-          {isBatch && <Button type="button" size="sm" className="self-end" aria-expanded={individualDates} onClick={() => setIndividualDates(value => !value)}>{individualDates ? 'Hide individual dates' : 'Use individual dates'}</Button>}
-          {datesVary && <span className="self-center text-xs text-ink-subtle">Dates vary</span>}
-        </>}
-      </fieldset>
-      {checking && <p role="status" className="flex items-center gap-2 text-sm text-ink-subtle"><Loader2 className="h-4 w-4 animate-spin" />Checking payments…</p>}
-      {failure && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{failure}</p>}
-      <h3 ref={resultHeading} tabIndex={-1} className="text-sm font-semibold outline-none">{plural(initial.length, 'payment')}{completed.length > 0 && <span className="ml-3 text-green-700 dark:text-green-300">{completed.length} completed</span>}</h3>
-      <div className="space-y-2">{items.map(item => {
-        const id = item.target.paymentId; const period = item.payment?.review.period; const input = inputs[id];
-        const itemReady = ready(item); const done = item.outcome?.kind === 'done'; const uncertain = item.outcome?.retryable;
-        return <article key={id} aria-label={`Payment for ${item.target.student.student_name}`} className="space-y-2 rounded-md border border-line p-3">
-          <div className="flex items-start gap-2">
-            {itemReady ? <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" aria-label={`Select ${item.target.student.student_name}`} checked={selected.has(id)} disabled={busy} onChange={() => toggle(id)} /> : done ? <Check className="mt-1 h-4 w-4 shrink-0 text-green-700 dark:text-green-300" aria-hidden="true" /> : null}
-            <div className="min-w-0 flex-1"><StudentInfoBadges student={{ student_id: item.target.student.id, student_name: item.target.student.student_name,
-              school_student_id: item.target.student.school_student_id ?? undefined, grade: item.target.student.grade ?? undefined,
-              home_location: item.target.student.home_location ?? undefined }} nameHref={busy ? undefined : `/students/${item.target.student.id}`} /></div>
-            {period && <strong className="shrink-0 text-sm">{period.total_fee == null ? 'To check' : formatMOP(period.total_fee, 0)}</strong>}
-            {workingId === id && <Loader2 aria-label="Working" className="h-4 w-4 shrink-0 animate-spin" />}
+  async function copyMessage(item: PaymentBatchItem) {
+    if (busy || running.current || !writable || !ready(item)) return;
+    const id = item.target.paymentId;
+    const controller = new AbortController();
+    const { signal } = controller;
+    operations.current.add(controller);
+    running.current = true;
+    setCopying(id);
+    setCopyError(null);
+    setFailure(null);
+    try {
+      const fresh = await recheckPayment(item, 'sent', tutorId, signal);
+      if (signal.aborted) return;
+      if (!fresh.payment || fresh.issues.length || fresh.outcome) {
+        replace(fresh);
+        setAcknowledged(false);
+        setSelected(previous => { const next = new Set(previous); next.delete(id); return next; });
+        changedRef.current();
+        return;
+      }
+      const language = inputs[id].language;
+      const text = fresh.payment.review.message[language];
+      if (!text) return;
+      const result = await shareOrCopy(text);
+      if (!signal.aborted && result === 'copied') setCopies(previous => ({ ...previous, [id]: language }));
+    } catch {
+      if (!signal.aborted) setCopyError(id);
+    } finally {
+      operations.current.delete(controller);
+      running.current = false;
+      if (!signal.aborted) setCopying(null);
+    }
+  }
+
+  const eligible = items.filter(ready);
+  const blocked = items.filter((item) => item.issues.length || item.outcome?.kind === 'error');
+  const close = () => {
+    if (!workingId) onClose(completed.map((i) => i.target.paymentId));
+  };
+
+  const saving = !!workingId && !blocked.some(item => item.target.paymentId === workingId);
+  const paidTotal = completed.reduce((sum, item) => sum + (item.payment?.review.period.total_fee ?? 0), 0);
+
+  function renderItem(item: PaymentBatchItem) {
+    const { target, payment, outcome } = item;
+    const { student, paymentId: id } = target;
+    const period = payment?.review.period;
+    const done = outcome?.kind === 'done';
+    const isReady = ready(item);
+    const showDetails = isReady || done || outcome?.retryable;
+    const showAutopayBadge = !recording || !showDetails || (done && !!inputs[id].autopayReceipt);
+    const open = opened.has(id);
+    const { language: lang, paymentDate, method, autopayReceipt } = inputs[id];
+    const received = autopayReceipt ?? method;
+    const copied = copies[id] === lang;
+    const text = payment?.review.message[lang];
+    return (
+      <article key={id} aria-label={'Payment for ' + student.student_name} className="border-t border-line p-3 sm:px-4">
+        <div className="flex items-start gap-2 sm:items-center">
+          {isReady && (
+            <input
+              className="size-4 shrink-0 cursor-pointer accent-primary"
+              type="checkbox"
+              checked={selected.has(id)}
+              disabled={busy || !writable}
+              aria-label={'Select ' + student.student_name}
+              onChange={() => toggle(id)}
+            />
+          )}
+          <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            <StudentInfoBadges
+              student={{
+                student_id: student.id,
+                student_name: student.student_name,
+                school_student_id: student.school_student_id ?? undefined,
+                grade: student.grade ?? undefined,
+                school: student.school ?? undefined,
+                lang_stream: student.lang_stream ?? undefined,
+                home_location: student.home_location ?? undefined,
+              }}
+              nameHref={busy ? undefined : '/students/' + student.id}
+            />
           </div>
-          {period && <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-subtle"><PaymentMethodBadge method={period.collection.method} /><span>{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.coverage_through)} · {plural(period.lesson_count, 'session')}{item.payment!.lines.length > 1 && ` · ${item.payment!.lines.length} weekly classes`}</span></div>}
-          {item.outcome && <p role={done ? 'status' : 'alert'} className={done ? 'text-xs text-green-700 dark:text-green-300' : 'text-xs text-red-700 dark:text-red-300'}>{item.outcome.text}</p>}
-          {item.issues.length > 0 && !item.outcome && <p className="text-xs text-ink-subtle">{item.issues[0]}</p>}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {itemReady && (action === 'sent' ? <Select aria-label={`Message language for ${item.target.student.student_name}`} className="w-36" value={input.language} disabled={busy} onChange={event => changeInput(id, { language: event.target.value as 'zh' | 'en' })}><option value="zh">Chinese</option><option value="en">English</option></Select> : <div className="flex flex-wrap items-start gap-3">
-              {individualDates && <Field label="Payment date" id={`date-${id}`}><Input id={`date-${id}`} type="date" max={localPaymentDate()} value={input.paymentDate} disabled={busy} onChange={event => changeInput(id, { paymentDate: event.target.value })} /></Field>}
-              {period?.collection.method === 'manual' && <Field label="Manual payment received by" id={`method-${id}`}><Select id={`method-${id}`} value={input.method} disabled={busy} onChange={event => changeInput(id, { method: event.target.value as PaymentBatchInput['method'] })}><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option></Select></Field>}
-            </div>)}
-            {uncertain && <Button size="sm" disabled={busy || !writable} onClick={() => void run(item)}>Retry action</Button>}
+          {workingId === id && <Loader2 className="animate-spin" size={16} />}
+          {period && (
+            <strong className="whitespace-nowrap tabular-nums sm:text-base">
+              {period.total_fee == null ? 'To check' : formatMOP(period.total_fee, 0)}
+            </strong>
+          )}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 [&>span]:inline-flex [&>span]:items-center [&>span]:gap-1.5">
+          {period && (
+            <>
+              <span>
+                <CalendarDays size={15} />
+                {formatShortDate(period.first_lesson_date)} – {formatShortDate(period.coverage_through)}
+              </span>
+              <span>{plural(period.lesson_count, 'session')}</span>
+              {payment!.lines.length > 1 && <span>{plural(payment!.lines.length, 'weekly class', 'weekly classes')}</span>}
+              {(showAutopayBadge || period.collection.method !== 'autopay') &&
+                <PaymentMethodBadge method={period.collection.method} />}
+            </>
+          )}
+          {!recording && showDetails && <span>{lang === 'zh' ? 'Chinese' : 'English'}</span>}
+          {!recording && isReady && !text && <Badge tone="warning">Language unavailable</Badge>}
+          {!recording && isReady && copied && <Badge tone="info">Copied</Badge>}
+          {!recording && done && (
+            <span className="ml-auto">
+              <Badge tone="success">Sent</Badge>
+            </span>
+          )}
+          {!recording && isReady && (
+            <Button
+              size="sm"
+              className="ml-auto"
+              disabled={busy || !writable}
+              aria-expanded={open}
+              icon={Mail}
+              onClick={() =>
+                setOpened((previous) => {
+                  const next = new Set(previous);
+                  if (open) next.delete(id);
+                  else next.add(id);
+                  return next;
+                })
+              }
+            >
+              Fee message
+              <ChevronDown size={15} className={open ? 'motion-safe:transition-transform rotate-180' : 'motion-safe:transition-transform'} />
+            </Button>
+          )}
+        </div>
+        {recording && isReady && (
+          <PaymentFields name={student.student_name} input={inputs[id]} disabled={busy || !writable}
+            onChange={value => changeInput(id, value)} />
+        )}
+        {recording && (done || outcome?.retryable) && (
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <strong>{formatShortDate(paymentDate)}</strong>
+            <span>{received === 'autopay' ? 'Autopay' : received === 'cash' ? 'Cash' : 'Bank transfer'}</span>
+            {done && <span className="ml-auto"><Badge tone="success">Paid</Badge></span>}
           </div>
-        </article>;
-      })}</div>
-      {action === 'sent' && chosen.length > 0 && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={acknowledged} disabled={busy || !writable} onChange={event => setAcknowledged(event.target.checked)} />The selected fee messages have been sent.</label>}
-    </div></BillingDraftFocus>
-  </Modal>;
+        )}
+        {!isReady && !done && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 [&>span]:min-w-[60%] [&>span]:flex-1 [&>a]:ml-auto [&>button]:ml-auto">
+            <AlertTriangle className="text-amber-700 dark:text-amber-400" size={16} />
+            <span role="alert">{outcome?.text || item.issues[0]}</span>
+            {outcome?.retryable ? (
+              <Button size="sm" disabled={busy || !writable} onClick={() => run(item)}>
+                Retry
+              </Button>
+            ) : (
+              <Link
+                className={buttonClasses({ size: 'sm' })}
+                href={`/billing/students/${student.id}?view=payments&payment=${encodeURIComponent(id)}`}
+                target="_blank"
+                rel="noopener"
+                aria-disabled={busy}
+                tabIndex={busy ? -1 : undefined}
+                onClick={(e) => {
+                  if (busy) e.preventDefault();
+                }}
+              >
+                Open payment
+                <ArrowUpRight size={14} />
+              </Link>
+            )}
+          </div>
+        )}
+        {!recording && isReady && open && (
+          <div className="mt-3 rounded-lg border border-line bg-paper p-2 sm:p-3 motion-safe:animate-fade-in">
+            <p className="whitespace-pre-wrap [overflow-wrap:anywhere]" lang={lang === 'zh' ? 'zh-Hant' : 'en'}>
+              {text || 'This language is not available.'}
+            </p>
+            {copyError === id && <p role="alert" className="mt-2 text-red-700 dark:text-red-300">Couldn’t copy. Select the text to copy it manually.</p>}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <Select
+                size="sm"
+                aria-label={'Message language for ' + student.student_name}
+                value={lang}
+                disabled={busy || !writable}
+                onChange={(e) => changeInput(id, { language: e.target.value as PaymentBatchInput['language'] })}
+              >
+                <option value="zh">Chinese</option>
+                <option value="en">English</option>
+              </Select>
+              <Button
+                size="sm"
+                icon={canShare ? Share2 : copied ? Check : Copy}
+                loading={copying === id}
+                disabled={busy || !writable || !text}
+                onClick={() => void copyMessage(item)}
+              >
+                {canShare ? 'Share message' : copied ? 'Copy again' : 'Copy message'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </article>
+    );
+  }
+  return (
+    <Modal
+      isOpen
+      title={recording ? 'Review payments' : 'Review messages'}
+      onClose={close}
+      closeDisabled={!!workingId}
+      size="xl"
+      className="min-h-0 [&>div.flex-1]:min-h-0 [&>div:last-child]:shrink-0"
+      footer={recording ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          {eligible.length > 0 && !checking ? (
+            <div className="w-full">
+              <PaymentScopeNotice footer bulk={initial.length > 1}
+                manualAutopay={chosen.some(item => !!inputs[item.target.paymentId].autopayReceipt)}
+                onShown={() => {
+                  // The expanded footer can cover the method just tapped at the bottom of the sheet.
+                  changedMethod.current?.scrollIntoView?.({ block: 'nearest' });
+                  changedMethod.current = null;
+                }} />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div aria-live="polite" className="grid gap-0.5 sm:flex sm:items-center sm:gap-3">
+                  <span>{chosen.length} selected</span>
+                  <strong className="text-base tabular-nums">{formatMOP(total, 0)}</strong>
+                </div>
+                <Button variant="primary" icon={CreditCard} className="ml-auto" loading={saving}
+                  disabled={!writable || busy || !chosen.length || invalidDates} onClick={() => void run()}>
+                  {chosen.length ? 'Record ' + plural(chosen.length, 'payment') : 'Record payments'}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {completed.length > 0 && <span>{completed.length} paid <strong className="ml-2">{formatMOP(paidTotal, 0)}</strong></span>}
+              <Button className="ml-auto" disabled={!!workingId} onClick={close}>Done</Button>
+            </>
+          )}
+        </div>
+      ) : (
+        <div className="grid min-w-0 gap-4 text-sm">
+          {missingLanguage && <span role="alert">Choose an available language for each selected message.</span>}
+          {eligible.length > 0 && !checking ? (
+            <>
+              <label className="flex items-center gap-2">
+                <input
+                  className="size-4 shrink-0 cursor-pointer accent-primary"
+                  type="checkbox"
+                  checked={acknowledged}
+                  disabled={busy || !chosen.length || !writable}
+                  onChange={(e) => setAcknowledged(e.target.checked)}
+                />
+                I’ve sent the selected fee messages.
+              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 [&>button]:ml-auto">
+                <b aria-live="polite">{chosen.length} selected</b>
+                <Button
+                  variant="primary"
+                  icon={CheckCheck}
+                  disabled={!writable || busy || !chosen.length || missingLanguage || !acknowledged}
+                  loading={saving}
+                  onClick={() => run()}
+                >
+                  {chosen.length ? 'Mark ' + plural(chosen.length, 'message') + ' as sent' : 'Mark as sent'}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 [&>button]:ml-auto">
+              <Button className="ml-auto" disabled={!!workingId} onClick={close}>
+                Done
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    >
+      <BillingDraftFocus trigger={trigger}>
+        <div className="grid min-w-0 grid-cols-1 gap-4 text-sm"
+          onClickCapture={event => {
+            changedMethod.current = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="group"]') : null;
+          }}>
+          <h3 className="sr-only" tabIndex={-1} ref={resultHeading}>
+            {recording ? plural(initial.length, 'payment') + ', ' + completed.length + ' paid' : 'Fee messages'}
+          </h3>
+          {checking && <p role="status">Checking payments…</p>}
+          {!writable && <p role="status">{auth.isReadOnly || !auth.isAdmin ? 'Read-only access.' : 'Payment recording is not enabled yet.'}</p>}
+          {failure && <p role="alert">{failure}</p>}
+          {eligible.length > 0 && (
+            <BatchGroup
+              title="Ready"
+              label={recording ? 'Ready payments' : 'Ready messages'}
+              count={eligible.length}
+              action={
+                <label className="flex items-center gap-2">
+                  <input
+                    className="size-4 shrink-0 cursor-pointer accent-primary"
+                    type="checkbox"
+                    checked={eligible.length === chosen.length}
+                    ref={(e) => {
+                      if (e) e.indeterminate = !!chosen.length && chosen.length < eligible.length;
+                    }}
+                    disabled={busy || !writable}
+                    onChange={(e) => {
+                      setAcknowledged(false);
+                      setSelected(new Set(e.target.checked ? eligible.map((i) => i.target.paymentId) : []));
+                    }}
+                  />
+                  Select all
+                </label>
+              }
+            >
+              {recording && eligible.length > 1 && (
+                <div className="flex items-center justify-between gap-2 border-t border-line bg-paper px-3 py-2 sm:px-4">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <label htmlFor="batch-payment-date">Date for selected payments</label>
+                    {datesVary && <Badge>Mixed dates</Badge>}
+                  </div>
+                  <Input type="date" size="sm" id="batch-payment-date" className="max-w-36 shrink-0 dark:[color-scheme:dark]"
+                    max={localPaymentDate()} value={sharedDate} disabled={busy || !writable || !chosen.length}
+                    onChange={event => updateSelected({ paymentDate: event.target.value })} />
+                </div>
+              )}
+              {!recording && eligible.length > 1 && (
+                <div className="flex items-center justify-between gap-2 border-t border-line bg-paper px-3 py-2 sm:px-4">
+                  <label htmlFor="batch-message-language">Language for selected messages</label>
+                  <Select
+                    id="batch-message-language"
+                    size="sm"
+                    disabled={busy || !writable || !chosen.length}
+                    value={sharedLanguage}
+                    onChange={(e) => updateSelected({ language: e.target.value as PaymentBatchInput['language'] })}
+                  >
+                    <option disabled value="">
+                      {chosen.length ? 'Mixed' : 'Select messages'}
+                    </option>
+                    <option value="zh">Chinese</option>
+                    <option value="en">English</option>
+                  </Select>
+                </div>
+              )}
+              {eligible.map(renderItem)}
+            </BatchGroup>
+          )}
+          {blocked.length > 0 && (
+            <BatchGroup
+              key={blocked.map((i) => i.target.paymentId).join(',')}
+              title="Needs review"
+              label={recording ? 'Payments needing review' : 'Messages needing review'}
+              count={blocked.length}
+              warning
+            >
+              {blocked.map(renderItem)}
+            </BatchGroup>
+          )}
+          {completed.length > 0 && (
+            <BatchGroup title={recording ? 'Paid' : 'Sent'} label={recording ? 'Recorded payments' : 'Sent messages'} count={completed.length}>
+              {completed.map(renderItem)}
+            </BatchGroup>
+          )}
+        </div>
+      </BillingDraftFocus>
+    </Modal>
+  );
+}
+
+function PaymentFields({ name, input, disabled, onChange }: {
+  name: string;
+  input: PaymentBatchInput;
+  disabled: boolean;
+  onChange: (value: Partial<PaymentBatchInput>) => void;
+}) {
+  const { paymentDate, method, autopayReceipt } = input;
+  const invalid = !paymentBatchDateValid(paymentDate);
+  return <>
+    <div className="mt-3 grid max-w-[33rem] grid-cols-1 gap-2 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-3">
+      <label className="grid min-w-0 content-start gap-1 text-[13px] font-medium">
+        Payment date
+        <Input type="date" className="min-w-0 text-[13px] sm:text-sm dark:[color-scheme:dark]"
+          aria-label={`Payment date for ${name}`} max={localPaymentDate()} value={paymentDate}
+          disabled={disabled} aria-invalid={invalid} onChange={event => onChange({ paymentDate: event.target.value })} />
+      </label>
+      {method === 'autopay' ? (
+        <ReceiptMethod autopay student={name} value={autopayReceipt ?? 'autopay'} disabled={disabled}
+          onChange={value => onChange({ autopayReceipt: value === 'autopay' ? undefined : value })} />
+      ) : (
+        <ReceiptMethod autopay={false} student={name} value={method} disabled={disabled}
+          onChange={value => onChange({ method: value })} />
+      )}
+    </div>
+    {invalid && <p role="alert" className="mt-1 text-red-700 dark:text-red-300">
+      {paymentDate ? 'Choose today or an earlier date.' : 'Enter the payment date.'}
+    </p>}
+  </>;
 }

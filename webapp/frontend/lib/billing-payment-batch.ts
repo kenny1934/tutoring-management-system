@@ -13,6 +13,8 @@ export interface PaymentBatchInput {
   language: 'zh' | 'en';
   paymentDate: string;
   method: 'cash' | 'bank_transfer' | 'autopay';
+  // Only a deliberate per-student choice can replace a planned bank debit.
+  autopayReceipt?: 'cash' | 'bank_transfer';
 }
 export interface PaymentBatchItem {
   target: PaymentBatchTarget;
@@ -79,6 +81,15 @@ function evidence(payment: BillingPaymentDetail) {
     payment.can_copy, payment.review_issues]);
 }
 
+// Copy and record must both use the exact payment the user reviewed.
+export async function recheckPayment(item: PaymentBatchItem, action: PaymentBatchAction, tutorId?: number, signal?: AbortSignal): Promise<PaymentBatchItem> {
+  const fresh = await loadPaymentBatchItem(item.target, action, tutorId, signal);
+  signal?.throwIfAborted();
+  if (!fresh.payment || fresh.issues.length) return { ...fresh, outcome: { kind: 'error', text: fresh.issues[0], retryable: false } };
+  if (!item.payment || evidence(fresh.payment) !== evidence(item.payment)) return { ...fresh, issues: ['This payment changed. Check it again.'], outcome: { kind: 'error', text: 'This payment changed. Check it again.', retryable: false } };
+  return fresh;
+}
+
 type SentBody = Parameters<typeof billingAPI.markPaymentSent>[1];
 type PaidBody = Parameters<typeof billingAPI.recordManualPayment>[1] | (Omit<Parameters<typeof billingAPI.recordPayment>[1], 'method'> & { method: 'autopay' });
 type Pending = { item: PaymentBatchItem; action: 'sent'; body: SentBody } | { item: PaymentBatchItem; action: 'paid'; body: PaidBody };
@@ -99,16 +110,14 @@ export class PaymentBatchRunner {
         if (action === 'paid' && !paymentBatchDateValid(input.paymentDate)) {
           return { ...item, outcome: { kind: 'error', text: 'Enter the date the payment was received.', retryable: false } };
         }
-        const fresh = await loadPaymentBatchItem(item.target, action, tutorId, signal);
-        signal?.throwIfAborted();
-        if (!fresh.payment || fresh.issues.length) return { ...fresh, outcome: { kind: 'error', text: fresh.issues[0], retryable: false } };
-        if (evidence(fresh.payment) !== evidence(item.payment)) return { ...fresh, issues: ['This payment changed. Check it again.'], outcome: { kind: 'error', text: 'This payment changed. Check it again.', retryable: false } };
+        const fresh = await recheckPayment(item, action, tutorId, signal);
+        if (!fresh.payment || fresh.issues.length || fresh.outcome) return fresh;
         if (action === 'sent' && !fresh.payment.review.message[input.language]) return { ...fresh, issues: ['This language is not available. Open the fee message.'] };
         if (action === 'paid' && (input.method === 'autopay') !== (fresh.payment.review.period.collection.method === 'autopay')) return { ...fresh, issues: ['Use the collection method confirmed for this payment.'] };
         const common = { expected_version: fresh.payment.version, idempotency_key: crypto.randomUUID() };
         operation = action === 'sent'
           ? { item: fresh, action, body: { ...common, language: input.language } }
-          : { item: fresh, action, body: { ...common, payment_date: input.paymentDate, method: input.method, amount: fresh.payment.review.period.total_fee! } };
+          : { item: fresh, action, body: { ...common, payment_date: input.paymentDate, method: input.method === 'autopay' && input.autopayReceipt ? input.autopayReceipt : input.method, amount: fresh.payment.review.period.total_fee! } };
         this.pending.set(item.target.paymentId, operation);
       }
       signal?.throwIfAborted();
@@ -117,7 +126,9 @@ export class PaymentBatchRunner {
         ? await billingAPI.markPaymentSent(operation.item.target.paymentId, operation.body, signal)
         : operation.body.method === 'autopay'
           ? await billingAPI.recordPayment(operation.item.target.paymentId, operation.body, signal)
-          : await billingAPI.recordManualPayment(operation.item.target.paymentId, operation.body, signal);
+          : operation.item.payment!.review.period.collection.method === 'autopay'
+            ? await billingAPI.recordAutopayTransfer(operation.item.target.student.id, operation.item.target.paymentId, operation.body, signal)
+            : await billingAPI.recordManualPayment(operation.item.target.paymentId, operation.body, signal);
       if (result.id !== operation.item.target.paymentId || result.student_id !== operation.item.target.student.id
           || result.review.student.id !== operation.item.target.student.id || result.review_issues.length
           || JSON.stringify(sorted(result.lines.map(line => line.enrollment_id))) !== JSON.stringify(sorted(operation.item.target.enrollmentIds!))

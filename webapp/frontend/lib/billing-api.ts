@@ -51,8 +51,8 @@ export const billingAPI = {
     fetchResponse('/billing/autopay/export', { method: 'POST', body: JSON.stringify(data), signal }),
   bankRuns: (scope: Partial<BillingAutopayExportScope> & { unfinished?: boolean }, signal?: AbortSignal) =>
     fetchAPI<BillingBankRunList>(`/billing/autopay/runs?${queryString({ ...scope })}`, { signal }),
-  recordAutopayTransfer: (student: number, payment: string, data: { method: 'cash' | 'bank_transfer'; payment_date: string; amount: number; expected_version: number; idempotency_key: string }, signal?: AbortSignal) =>
-    fetchAPI(`/billing/autopay/manual/${student}/${encodeURIComponent(payment)}`, { method: 'POST', body: JSON.stringify(data), signal }),
+  recordAutopayTransfer: (student: number, payment: string, data: Omit<BillingRecordPaymentRequest, 'method'> & { method: 'cash' | 'bank_transfer' }, signal?: AbortSignal) =>
+    fetchAPI<BillingPaymentDetail>(`/billing/autopay/manual/${student}/${encodeURIComponent(payment)}`, { method: 'POST', body: JSON.stringify(data), signal }),
   bankFollowUp: (id: string, data: {action: 'verify' | 'prepare_retry' | 'submit_retry' | 'discard_retry' | 'close'; payment_ids: string[]; expected_version: number; expected_summary: string; reason: string; idempotency_key: string}, signal?: AbortSignal) =>
     fetchAPI<BillingBankRunDetail>(`/billing/autopay/runs/${encodeURIComponent(id)}/follow-up`, {method: 'POST', body: JSON.stringify(data), signal}),
   retryBankFile: (id: string, version: number, signal?: AbortSignal) =>

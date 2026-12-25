@@ -5,11 +5,12 @@ import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import useSWR, { useSWRConfig } from 'swr';
 import { ArrowLeft, Ellipsis, History, Mail, ReceiptText, Calendar, Check, Clock3, CreditCard, Undo2, UserRound, XCircle } from 'lucide-react';
-import { Badge, Button, IconButton, Field, Input, Select, Textarea } from '@/components/controls';
+import { Badge, Button, IconButton, Field, Input, Textarea } from '@/components/controls';
 import { FeeMessageContent } from '@/components/enrollments/FeeMessageContent';
 import { shareOrCopy, useCanShare } from '@/lib/share';
 import { StudentInfoBadges } from '@/components/ui/student-info-badges';
 import { Modal } from '@/components/ui/modal';
+import { ReceiptMethod, PaymentScopeNotice } from './ReceiptMethod';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { useAuth } from '@/contexts/AuthContext';
 import { billingToday } from '@/lib/billing-clock';
@@ -55,7 +56,7 @@ export function BillingPayments({ action, onActionClose, presentation = 'default
   const detail = details.data?.student_id === studentId && details.data?.id === selected ? details.data : null;
   const trigger = useRef<HTMLButtonElement | null>(null);
 
-  const content = <>{details.error ? <div role="alert" className="space-y-2 text-sm"><p>Could not load this payment.</p><Button onClick={() => details.mutate()}>Retry payment</Button></div> : !detail ? <p role="status" className="text-sm text-ink-subtle">Loading payment…</p> : <PaymentContent onWrite={inline ? undefined : trackWrite} action={action} onActionClose={onActionClose} presentation={presentation} key={`${scope}:${detail.id}:${canWrite}:${action ?? 'summary'}`} detail={detail} receiptTask={receiptTask} mode={mode} receiptFooter={receiptFooter} onReceiptSaved={onReceiptSaved} onNextReceipt={onNextReceipt} nextReceiptDisabled={nextReceiptDisabled} receiptQueueComplete={receiptQueueComplete} sourceBlocked={sourceBlocked} canWrite={canWrite} onBusyChange={onBusyChange} onOpenEnrollment={onOpenEnrollment} onUpdate={async (next, changed) => { await details.mutate(next, false); if (changed) { void list.mutate().catch(() => {}); void refreshCache(key => Array.isArray(key) && ['billing-receipts', 'billing-receipts-count', 'billing-coupons'].includes(key[0])).catch(() => {}); onChanged(); } else { await list.mutate(); } }} />}</>;
+  const content = <>{details.error ? <div role="alert" className="space-y-2 text-sm"><p>Could not load this payment.</p><Button onClick={() => details.mutate()}>Retry payment</Button></div> : !detail ? <p role="status" className="text-sm text-ink-subtle">Loading payment…</p> : <PaymentContent onWrite={inline ? undefined : trackWrite} action={action} onActionClose={onActionClose} presentation={presentation} key={`${scope}:${detail.id}:${canWrite}:${action ?? 'summary'}`} detail={detail} receiptTask={receiptTask} mode={mode} receiptFooter={receiptFooter} onReceiptSaved={onReceiptSaved} onNextReceipt={onNextReceipt} nextReceiptDisabled={nextReceiptDisabled} receiptQueueComplete={receiptQueueComplete} sourceBlocked={sourceBlocked} canWrite={canWrite} onBusyChange={onBusyChange} onOpenEnrollment={onOpenEnrollment} onUpdate={async (next, changed) => { await details.mutate(next, false); if (changed) { void list.mutate().catch(() => {}); void refreshCache(key => Array.isArray(key) && ['billing-receipts', 'billing-receipts-count', 'billing-coupons', 'billing-autopay'].includes(key[0])).catch(() => {}); onChanged(); } else { await list.mutate(); } }} />}</>;
 
   return <section className="space-y-3" aria-label="Student payments">
     {!inline && <>{list.error && <div role="alert" className="flex flex-wrap gap-2 text-sm"><p>Could not load payments.</p><Button size="sm" onClick={() => list.mutate()}>Retry</Button></div>}
@@ -75,7 +76,11 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
   const operation = useRef<AbortController | null>(null);
   const retry = useRef<{ content: string; token: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const pendingPaid = useRef<Parameters<typeof billingAPI.recordPayment>[1] | null>(null);
+  const pendingPaid = useRef<
+    | { manualAutopay: true; body: Parameters<typeof billingAPI.recordAutopayTransfer>[2] }
+    | { manualAutopay: false; body: Parameters<typeof billingAPI.recordPayment>[1] }
+    | null
+  >(null);
   const [paymentRetry, setPaymentRetry] = useState(false);
   const running = useRef(false);
   const active = useRef(true);
@@ -120,7 +125,11 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
   const chargesReady = chargesChanged && !!chargeReason.trim() && (!chargeMaterials || chargeAmount !== undefined)
     && detail.version === chargeVersion && newChargeTotal > 0 && !detail.batch_action_issue;
   const [date, setDate] = useState(localToday);
-  const [method, setMethod] = useState<BillingReceiptMethod>(detail.review.period.collection.method === 'autopay' ? 'autopay' : 'bank_transfer');
+  const autopay = detail.review.period.collection.method === 'autopay';
+  const [choice, setChoice] = useState<{ version: number; autopay: boolean; method: BillingReceiptMethod } | null>(null);
+  const method = choice?.version === detail.version && choice.autopay === autopay
+    ? choice.method : autopay ? 'autopay' : 'bank_transfer';
+  const setMethod = (method: BillingReceiptMethod) => setChoice({ version: detail.version, autopay, method });
   const receiptFormId = useId();
   const receiptInput = useRef<HTMLInputElement | null>(null);
   const [receipt, setReceipt] = useState('');
@@ -203,16 +212,25 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
       if (retry.current?.content !== content) retry.current = { content, token: crypto.randomUUID() };
       const token = retry.current.token;
       if (kind === 'paid') {
-        pendingPaid.current ??= { payment_date: date, amount: detail.review.period.total_fee!, method, receipt_reference: receipt.trim() || null, note: note.trim() || null, ...receiptProof, expected_version: detail.version, idempotency_key: token };
+        // Freeze the route and receipt together so a lost response replays the same request.
+        const receiptData = {
+          payment_date: date, amount: detail.review.period.total_fee!, receipt_reference: receipt.trim() || null,
+          note: note.trim() || null, ...receiptProof, expected_version: detail.version, idempotency_key: token,
+        };
+        pendingPaid.current ??= autopay && method !== 'autopay'
+          ? { manualAutopay: true, body: { ...receiptData, method } }
+          : { manualAutopay: false, body: { ...receiptData, method } };
         writingPaid = true;
       }
       const result = kind === 'undo'
         ? await billingAPI.undoPayment(detail.id, { ...undoBody, idempotency_key: token }, abort.signal)
         : kind === 'charges' ? await billingAPI.editCharges(detail.id, { ...chargeBody, idempotency_key: token }, abort.signal) : kind === 'cancel' ? await billingAPI.cancelPayment(detail.id, { reason: cancelReason.trim(), expected_version: detail.version, idempotency_key: token }, abort.signal) : kind === 'receipt' ? await billingAPI.recordReceipt(detail.id, { receipt_reference: receipt.trim(), ...receiptProof, expected_version: detail.version, idempotency_key: token }, abort.signal) : kind === 'sent'
         ? await billingAPI.markPaymentSent(detail.id, { language, expected_version: detail.version, idempotency_key: token }, abort.signal)
-        : await billingAPI.recordPayment(detail.id, pendingPaid.current!, abort.signal);
+        : pendingPaid.current!.manualAutopay
+          ? await billingAPI.recordAutopayTransfer(detail.student_id, detail.id, pendingPaid.current!.body, abort.signal)
+          : await billingAPI.recordPayment(detail.id, pendingPaid.current!.body, abort.signal);
       if (abort.signal.aborted || current.current !== identity) return;
-      if (result.id !== detail.id || result.student_id !== detail.student_id || (kind === 'receipt' && (result.status !== 'Paid' || !result.receipt_reference?.trim())) || (kind === 'paid' && (result.status !== 'Paid' || result.payment_date !== pendingPaid.current!.payment_date || result.received_method !== pendingPaid.current!.method || result.review.period.total_fee !== pendingPaid.current!.amount))) throw new Error('Could not verify this payment. Refresh before continuing.');
+      if (result.id !== detail.id || result.student_id !== detail.student_id || (kind === 'receipt' && (result.status !== 'Paid' || !result.receipt_reference?.trim())) || (kind === 'paid' && (result.status !== 'Paid' || result.payment_date !== pendingPaid.current!.body.payment_date || result.received_method !== pendingPaid.current!.body.method || result.review.period.total_fee !== pendingPaid.current!.body.amount))) throw new Error('Could not verify this payment. Refresh before continuing.');
       if (kind === 'undo' && (result.status !== 'Pending Payment' || result.version !== detail.version + 1)) {
         throw new Error('Could not verify the correction. Refresh the payment.');
       }
@@ -315,7 +333,19 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
       <fieldset disabled={paymentRetry} className="space-y-4">
       {!action && presentation === 'renewal' && <h3 className="font-semibold">Record received payment</h3>}
       {!journey && <p className="text-sm">${detail.review.period.total_fee?.toLocaleString('en-US')} covers all {plural(detail.review.period.lesson_count, 'session')}.</p>}
-      <div className="grid gap-3 sm:grid-cols-2"><Field label="Payment date" id="received-payment-date"><Input id="received-payment-date" type="date" required value={date} max={localToday()} disabled={busy} onChange={event => setDate(event.target.value)} /></Field><Field label="Received by" id="received-payment-method"><Select id="received-payment-method" value={method} disabled={busy} onChange={event => setMethod(event.target.value as BillingReceiptMethod)}>{detail.review.period.collection.method === 'autopay' ? <option value="autopay">Autopay</option> : <><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option></>}</Select></Field></div>
+      <div>
+        <div className="grid gap-3 sm:grid-cols-[10rem_minmax(0,1fr)]">
+          <Field label="Payment date" id="received-payment-date">
+            <Input id="received-payment-date" type="date" className="dark:[color-scheme:dark]" required value={date} max={localToday()} disabled={busy} onChange={event => setDate(event.target.value)} />
+          </Field>
+          {autopay ? (
+            <ReceiptMethod autopay value={method} disabled={busy || paymentRetry || !safe} onChange={setMethod} />
+          ) : (
+            <ReceiptMethod autopay={false} value={method === 'cash' ? 'cash' : 'bank_transfer'} disabled={busy || paymentRetry || !safe} onChange={setMethod} />
+          )}
+        </div>
+        <PaymentScopeNotice manualAutopay={autopay && method !== 'autopay'} />
+      </div>
       <Field label="KMS receipt reference (optional)" id="payment-receipt"><Input id="payment-receipt" value={receipt} maxLength={100} disabled={busy} onChange={event => changeReceipt(event.target.value)} /></Field>
       <p className="text-xs text-ink-subtle">Enter a reference only after the receipt has been issued in KMS.</p>
       <Field label="Payment note (optional)" id="payment-note"><Textarea id="payment-note" value={note} maxLength={5000} disabled={busy} onChange={event => setNote(event.target.value)} /></Field>

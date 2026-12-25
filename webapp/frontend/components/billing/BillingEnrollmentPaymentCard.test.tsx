@@ -86,7 +86,7 @@ it('opens collection immediately with bank transfer selected and no unrelated ch
   show(); const record = await screen.findByRole('button', { name: 'Record payment' }); await waitFor(() => expect(record).toBeEnabled()); fireEvent.click(record);
   const dialog = await screen.findByRole('dialog', { name: 'Record payment' });
   await waitFor(() => expect(within(dialog).getByRole('form', { name: 'Record received payment' })).toBeVisible());
-  expect(within(dialog).getByLabelText('Received by')).toHaveValue('bank_transfer');
+  expect(within(dialog).getByRole('button', { name: 'Bank transfer' })).toHaveAttribute('aria-pressed', 'true');
   expect(within(dialog).queryByRole('button', { name: 'Edit charges' })).not.toBeInTheDocument();
   expect(within(dialog).queryByText('Payment plan')).not.toBeInTheDocument();
 });

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadPaymentBatchItem, paymentBatchIssues, PaymentBatchRunner, queuePaymentBatchAction, type PaymentBatchInput, type PaymentBatchItem, type PaymentBatchTarget } from './billing-payment-batch';
 import type { BillingPaymentDetail, BillingQueueRow } from '@/types/billing';
 
-const api = vi.hoisted(() => ({ payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordManualPayment: vi.fn() }));
+const api = vi.hoisted(() => ({ payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordAutopayTransfer: vi.fn(), recordManualPayment: vi.fn() }));
 vi.mock('./billing-api', () => ({ billingAPI: api }));
 
 function target(): PaymentBatchTarget {
@@ -303,17 +303,18 @@ describe('autopay batch recording', () => {
     await new PaymentBatchRunner().run(item, 'paid', { ...input, method: 'autopay' });
     expect(api.recordPayment).not.toHaveBeenCalled(); expect(api.recordManualPayment).not.toHaveBeenCalled();
   });
-  it('rejects cash or transfer for an autopay collection', async () => {
+  it('rejects an implicit change from Autopay without a per-row choice', async () => {
     const result = await new PaymentBatchRunner().run(reviewed(autopay()), 'paid', input);
     expect(result.issues).toContain('Use the collection method confirmed for this payment.');
     expect(api.recordPayment).not.toHaveBeenCalled(); expect(api.recordManualPayment).not.toHaveBeenCalled();
   });
-  it('blocks a bank claim acquired after the review', async () => {
+  it.each([undefined, 'cash', 'bank_transfer'] as const)('blocks a bank claim acquired after review, override %s', async autopayReceipt => {
     const fresh = autopay(); fresh.batch_action_issue = 'Open this payment in the Autopay list.';
     api.payment.mockResolvedValue(fresh);
-    const result = await new PaymentBatchRunner().run(reviewed(autopay()), 'paid', { ...input, method: 'autopay' });
+    const result = await new PaymentBatchRunner().run(reviewed(autopay()), 'paid', { ...input, method: 'autopay', autopayReceipt });
     expect(result.outcome?.retryable).toBe(false); expect(result.issues).toContain(fresh.batch_action_issue);
     expect(api.recordPayment).not.toHaveBeenCalled();
+    expect(api.recordAutopayTransfer).not.toHaveBeenCalled();
   });
   it('retains the exact autopay payload and endpoint when retrying a lost response', async () => {
     api.recordPayment.mockRejectedValueOnce(new TypeError('Response lost.'));

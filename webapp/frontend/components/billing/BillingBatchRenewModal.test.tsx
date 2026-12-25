@@ -75,7 +75,7 @@ async function ready() {
   await waitFor(() => expect(screen.queryByText(/Checking renewals:/)).not.toBeInTheDocument());
   await waitFor(() => expect(screen.getByRole('dialog')).toBeVisible());
 }
-function acknowledge() { fireEvent.click(screen.getByRole('checkbox', { name: 'I checked the selected session dates and total fees.' })); }
+function acknowledge() { fireEvent.click(screen.getByRole('checkbox', { name: 'I checked the session dates and fees.' })); }
 beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
   for (const mock of Object.values(mocks)) mock.mockReset();
@@ -96,16 +96,45 @@ describe('batch renewal comparison', () => {
     show(); await ready();
     expect(within(screen.getByRole('region', { name: 'Ready renewals' })).getAllByRole('article').map(row => row.getAttribute('aria-label'))).toEqual(['Renewal for Student 2', 'Renewal for Student 10']);
     const combined = screen.getByRole('article', { name: 'Renewal for Student 2' });
-    expect(within(combined).getByText('7 sessions · 2 classes')).toBeVisible();
+    expect(within(combined).getByText('7 sessions')).toBeVisible();
+    expect(within(combined).getByText('2 classes')).toBeVisible();
     expect(within(combined).getByText('Autopay')).toBeVisible();
     expect(within(combined).getByText('This payment')).toBeVisible();
     expect(within(combined).getByText('Manual')).toBeVisible();
     expect(within(combined).getAllByRole('checkbox')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Create selected' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Create 3 enrollments' })).toBeDisabled();
     acknowledge();
-    expect(screen.getByRole('button', { name: 'Create selected' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Create 3 enrollments' })).toBeEnabled();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select Student 10' }));
-    expect(screen.getByRole('button', { name: 'Create selected' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Create 2 enrollments' })).toBeDisabled();
+  });
+
+  it('keeps dates inline and clears confirmation after individual or bulk selection changes', async () => {
+    show(); await ready();
+    const group = screen.getByRole('button', { name: /Ready 2/ });
+    const selectAll = screen.getByRole('checkbox', { name: 'Select all' });
+    const student = screen.getByRole('article', { name: 'Renewal for Student 2' });
+    fireEvent.click(within(student).getByRole('button', { name: 'Session dates' }));
+    expect(within(student).getByText('Dec 4, 2026')).toBeVisible();
+    expect(screen.getByText('MOP 2,400')).toBeVisible();
+    acknowledge();
+    fireEvent.click(group);
+    expect(student).not.toBeVisible();
+    expect(screen.getByRole('button', { name: 'Create 2 enrollments' })).toBeEnabled();
+    fireEvent.click(group);
+    expect(within(student).getByRole('button', { name: 'Hide dates' })).toBeVisible();
+    const first = within(student).getByRole('checkbox');
+    fireEvent.click(first);
+    expect(selectAll).toBePartiallyChecked();
+    fireEvent.click(first);
+    expect(screen.getByRole('button', { name: 'Create 2 enrollments' })).toBeDisabled();
+    acknowledge();
+    fireEvent.click(selectAll);
+    expect(screen.getByText('0 selected')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Create enrollments' })).toBeDisabled();
+    fireEvent.click(selectAll);
+    expect(screen.getByRole('button', { name: 'Create 2 enrollments' })).toBeDisabled();
+    expect(mocks.run).not.toHaveBeenCalled();
   });
 
   it('keeps source facts in Needs review and exposes full reasons only in Details', async () => {
@@ -116,7 +145,7 @@ describe('batch renewal comparison', () => {
     expect(screen.getByText('Choose a payment plan.')).toBeVisible();
     expect(screen.getByText('+2 checks')).toBeVisible();
     expect(screen.queryByText('Check the past session dates.')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(screen.getByText('Check the past session dates.')).toBeVisible();
     expect(screen.getByText('Review available coupons.')).toBeVisible();
     expect(mocks.run).not.toHaveBeenCalled();
@@ -126,8 +155,8 @@ describe('batch renewal comparison', () => {
     show([row(2)], { ...options, workflow_available: false, workflow_writes_available: false }); await ready();
     expect(mocks.load).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ workflowAvailable: false }), expect.any(Function));
     expect(screen.getByText('Enrollment creation is not enabled yet.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Create selected' })).toBeDisabled();
-    expect(screen.queryByRole('checkbox', { name: 'I checked the selected session dates and total fees.' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create 1 enrollment' })).toBeDisabled();
+    expect(screen.queryByRole('checkbox', { name: 'I checked the session dates and fees.' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save drafts' }));
     await screen.findByText('Draft saved');
     expect(mocks.run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ request: expect.objectContaining({ confirmed_checks: [] }) }), 'save', expect.any(AbortSignal));
@@ -138,11 +167,11 @@ describe('batch renewal comparison', () => {
     mocks.load.mockImplementation(async (rows: BillingQueueRow[], _options: BillingBatchLoadOptions, callback: (value: BillingBatchItem) => void) => rows.forEach(row => callback({ ...item(row.student.id), creationReasons: row.student.id === 2 ? ['The preview differs from the saved payment plan.'] : [] })));
     show(); await ready();
     expect(screen.getByRole('button', { name: 'Save drafts' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Create selected' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Create 2 enrollments' })).toBeDisabled();
     expect(screen.getByText('Check the payment settings for the selected students before creating enrollments.')).toBeVisible();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select Student 2' }));
     acknowledge();
-    fireEvent.click(screen.getByRole('button', { name: 'Create selected' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create 1 enrollment' }));
     await screen.findByRole('region', { name: 'Created renewals' });
     expect(mocks.run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ row: expect.objectContaining({ student: expect.objectContaining({ id: 10 }) }) }), 'create', expect.any(AbortSignal));
   });
@@ -151,17 +180,17 @@ describe('batch renewal comparison', () => {
     const pending = deferred<BillingBatchItem>();
     mocks.run.mockReturnValueOnce(pending.promise);
     show([row(2)]); await ready(); acknowledge();
-    const button = screen.getByRole('button', { name: 'Create selected' });
+    const button = screen.getByRole('button', { name: 'Create 1 enrollment' });
     act(() => { button.click(); button.click(); });
     expect(mocks.run).toHaveBeenCalledOnce();
-    expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Close modal' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Close modal' }));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(mocks.close).not.toHaveBeenCalled();
     await act(async () => pending.resolve(outcome(item(2), 'create')));
     expect(screen.getByRole('link', { name: 'Open payment' })).toHaveAttribute('href', '/billing/students/2?view=payments&payment=payment-2');
     expect(screen.getByRole('heading', { name: 'Batch renewal results' })).toHaveFocus();
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(mocks.close).toHaveBeenCalledOnce();
   });
 
@@ -170,7 +199,7 @@ describe('batch renewal comparison', () => {
       ...value, draft: draft(value.row.student.id), outcome: { action: 'create', kind: 'error', text: 'Connection lost.', retryable: true },
     })).mockImplementation(async value => outcome(value, 'create'));
     show(); await ready(); acknowledge();
-    fireEvent.click(screen.getByRole('button', { name: 'Create selected' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create 2 enrollments' }));
     const retry = await screen.findByRole('button', { name: 'Retry creation' });
     expect(screen.getByRole('region', { name: 'Created renewals' })).toHaveTextContent('Student 2');
     const unresolved = screen.getByRole('article', { name: 'Renewal for Student 10' });
@@ -178,7 +207,7 @@ describe('batch renewal comparison', () => {
     expect(within(unresolved).queryByRole('button', { name: 'Recheck' })).not.toBeInTheDocument();
     fireEvent.click(within(unresolved).getByRole('button', { name: 'Details' }));
     expect(screen.queryByRole('button', { name: 'Review renewal' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to batch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to renewals' }));
     expect(within(screen.getByRole('article', { name: 'Renewal for Student 10' })).getByRole('button', { name: 'Details' })).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: retry.textContent! }));
     await waitFor(() => expect(screen.getAllByRole('link', { name: 'Open payment' })).toHaveLength(2));
@@ -186,10 +215,27 @@ describe('batch renewal comparison', () => {
     expect(mocks.loadItem).not.toHaveBeenCalled();
   });
 
+  it('reveals a failed write even if the review group was folded', async () => {
+    mocks.load.mockImplementation(async (_rows: BillingQueueRow[], _options: BillingBatchLoadOptions, callback: (value: BillingBatchItem) => void) => {
+      callback(item(2));
+      callback({ ...item(10), reasons: ['Check previous enrollment.'] });
+    });
+    mocks.run.mockImplementation(async value => ({
+      ...value, outcome: { action: 'create', kind: 'error', text: 'Connection lost.', retryable: true },
+    }));
+    show(); await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Needs review 1' }));
+    expect(screen.getByText('Check previous enrollment.')).not.toBeVisible();
+    acknowledge();
+    fireEvent.click(screen.getByRole('button', { name: 'Create 1 enrollment' }));
+    expect(await screen.findByRole('button', { name: 'Retry creation' })).toBeVisible();
+    expect(screen.getByText('Connection lost.')).toBeVisible();
+  });
+
   it('rechecks a definitive failure through its existing saved draft', async () => {
     mocks.run.mockImplementation(async value => ({ ...value, draft: draft(2), outcome: { action: 'create', kind: 'error', text: 'Records changed.', retryable: false } }));
     show([row(2)]); await ready(); acknowledge();
-    fireEvent.click(screen.getByRole('button', { name: 'Create selected' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create 1 enrollment' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Recheck' }));
     await waitFor(() => expect(mocks.loadItem).toHaveBeenCalledWith(expect.objectContaining({ draft_id: 'draft-2' }), expect.objectContaining({ signal: expect.any(AbortSignal) })));
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Select Student 2' })).not.toBeChecked());
@@ -197,6 +243,7 @@ describe('batch renewal comparison', () => {
 
   it('uses the shared editor and adopts the exact individually saved draft in the batch', async () => {
     show([row(2)]); await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Session dates' }));
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByRole('heading', { name: 'Student 2' })).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }));
@@ -213,6 +260,7 @@ describe('batch renewal comparison', () => {
   it('keeps the individual editor mounted while saved preferences refresh the comparison', async () => {
     const pending = deferred<BillingBatchItem>(); mocks.loadItem.mockReturnValue(pending.promise);
     show([row(2)]); await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Session dates' }));
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save individual preferences' }));
@@ -225,6 +273,7 @@ describe('batch renewal comparison', () => {
     const older = deferred<BillingBatchItem>(); const newer = deferred<BillingBatchItem>();
     mocks.loadItem.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
     show([row(2)]); await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Session dates' }));
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save individual preferences' }));
@@ -232,7 +281,7 @@ describe('batch renewal comparison', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save individual preferences' }));
     expect(signal.aborted).toBe(true);
     await act(async () => newer.resolve({ ...item(2), reasons: ['Current source needs review.'] }));
-    fireEvent.click(screen.getByRole('button', { name: 'Back to batch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to renewals' }));
     await act(async () => older.resolve(item(2)));
     expect(screen.getByRole('region', { name: 'Renewals needing review' })).toHaveTextContent('Current source needs review.');
     expect(screen.queryByRole('checkbox', { name: 'Select Student 2' })).not.toBeInTheDocument();
@@ -255,7 +304,8 @@ describe('batch renewal comparison', () => {
     mocks.auth.mockReturnValue({ user: { id: 1 }, effectiveRole: 'Admin', isAdmin: true, isReadOnly: true });
     const view = show([row(2)]); await ready();
     expect(screen.getByRole('button', { name: 'Save drafts' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Create selected' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Create 1 enrollment' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Session dates' }));
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.queryByRole('button', { name: 'Review renewal' })).not.toBeInTheDocument();
     mocks.auth.mockReturnValue({ user: { id: 2 }, effectiveRole: 'Tutor', isAdmin: false, isReadOnly: false });
@@ -268,7 +318,7 @@ describe('batch renewal comparison', () => {
   it('aborts a pending write and ignores its late result after the effective staff changes', async () => {
     const pending = deferred<BillingBatchItem>(); mocks.run.mockReturnValueOnce(pending.promise);
     const view = show([row(2)]); await ready(); acknowledge();
-    fireEvent.click(screen.getByRole('button', { name: 'Create selected' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create 1 enrollment' }));
     const signal = mocks.run.mock.calls[0][2] as AbortSignal;
     mocks.auth.mockReturnValue({ user: { id: 1 }, effectiveRole: 'Tutor', isAdmin: false, isImpersonating: true, impersonatedTutor: { id: 8 } });
     view.rerender(<BillingBatchRenewModal rows={[row(2)]} options={options} trigger={createRef()} onClose={mocks.close} onChanged={mocks.changed} />);

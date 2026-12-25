@@ -50,7 +50,8 @@ it.each([undefined,408,429,500])('replays the exact individual request after unc
  const first=mocks.recordPayment.mock.calls[0][1];
  expect(screen.getByLabelText('Payment date')).toBeDisabled();
  fireEvent.change(screen.getByLabelText('Payment date'),{target:{value:'2026-11-24'}});
- fireEvent.change(screen.getByLabelText('Received by'),{target:{value:'cash'}});
+ expect(screen.getByRole('button', { name: 'Cash' })).toBeDisabled();
+ fireEvent.click(screen.getByRole('button', { name: 'Cash' }));
  fireEvent.click(screen.getByRole('button',{name:'Retry payment'}));
  await waitFor(()=>expect(mocks.changed).toHaveBeenCalledOnce());
  expect(mocks.recordPayment.mock.calls[1][1]).toBe(first);
