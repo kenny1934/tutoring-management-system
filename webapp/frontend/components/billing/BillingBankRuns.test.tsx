@@ -1,7 +1,7 @@
 import { BillingBankReconciliation } from './BillingBankReconciliation';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { BillingAutopayExport } from './BillingAutopayExport';
+import { BillingAutopayExport, BillingBankFileDialog } from './BillingAutopayExport';
 import { BillingBankResults } from './BillingBankResults';
 import { formatShortDate } from '@/lib/formatters';
 import type { BillingAutopayExportPreview, BillingBankResultReview, BillingBankRunDetail } from '@/types/billing';
@@ -542,6 +542,138 @@ describe('payments after a rejected debit', () => {
   const record = () => screen.queryByRole('button', {name:'Record payment'});
   const save = () => screen.getByRole('button', {name:'Record MOP 1,600'});
   const retry = () => screen.queryByLabelText('Retry Synthetic Student');
+
+  function openPayment(value = rejected(), studentId = 4, writable = true) {
+    mocks.bankRuns.mockResolvedValue({storage_available:true, writes_available:writable, runs:[value]});
+    mocks.bankRun.mockResolvedValue(value);
+    return render(<BillingBankFileDialog collectionMonth={value.collection_month} defaultBranch={value.branch}
+      initialRunId={value.id} initialPayment={{runId:value.id, paymentId:'payment-one', studentId}}
+      trigger={{current:null}} onClose={vi.fn()} />);
+  }
+
+  function twoStudents() {
+    const value = rejected();
+    value.total_amount = value.export_preview.total_amount = '3200.00';
+    value.payment_count = value.export_preview.payment_count = 2;
+    const first = value.export_preview.rows[0];
+    value.export_preview.rows.unshift({...first, student:{...first.student,id:5,school_student_id:'2101'},
+      contract_no:'MSA02101', payment_id:'payment-two'});
+    value.reconciliation!.rows.unshift({...value.reconciliation!.rows[0], payment_id:'payment-two'});
+    return value;
+  }
+
+  it('opens only the requested fee, confirms before preparing and returns to all students', async () => {
+    const value = twoStudents();
+    openPayment(value);
+    const review = await screen.findByRole('dialog',{name:'Review payment'});
+    fireEvent.click(await within(review).findByRole('button',{name:'Retry with bank'}));
+    await waitFor(() => expect(within(review).getByText('2100')).toBeVisible());
+    expect(within(review).queryByText('2101')).toBeNull();
+    await screen.findByRole('dialog',{name:'Retry with bank'});
+    await waitFor(() => expect(screen.getByText('Prepare a file for this payment only?')).toBeVisible());
+    expect(record()).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Back'}));
+    expect(mocks.bankFollowUp).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'All students (2)'}));
+    await screen.findByRole('dialog',{name:'Bank file & results'});
+    expect(screen.getByText('2101')).toBeInTheDocument();
+    expect(screen.queryByRole('button',{name:'Prepare retry file'})).toBeNull();
+  });
+
+  it('uses the exact payment ID and separates retry preparation from bank upload', async () => {
+    const value = twoStudents();
+    openPayment(value);
+    fireEvent.click(await screen.findByRole('button',{name:'Retry with bank'}));
+    const prepared = twoStudents();
+    prepared.version++;
+    prepared.reconciliation!.retry_file = preview();
+    prepared.reconciliation!.summary_hash = 'prepared';
+    Object.assign(prepared.reconciliation!.rows[1],{group:'retry',retryable:false});
+    mocks.bankRun.mockResolvedValue(prepared);
+    mocks.bankFollowUp.mockResolvedValueOnce(prepared);
+    fireEvent.click(screen.getByRole('button',{name:'Prepare retry file'}));
+    await screen.findByRole('button',{name:'Download retry Excel'});
+    expect(mocks.bankFollowUp).toHaveBeenCalledWith('run-one',expect.objectContaining({
+      action:'prepare_retry',payment_ids:['payment-one'],expected_summary:'rejected',expected_version:3,
+    }),expect.any(AbortSignal));
+    const upload = screen.getByRole('button',{name:'Mark retry as uploaded'});
+    expect(upload).toBeDisabled();
+    expect(record()).toBeNull();
+    const submitted = structuredClone(prepared);
+    submitted.version++;
+    submitted.reconciliation!.retry_submitted = true;
+    mocks.bankRun.mockResolvedValue(submitted);
+    mocks.bankFollowUp.mockResolvedValueOnce(submitted);
+    fireEvent.click(screen.getByLabelText('I uploaded this file to the bank.'));
+    expect(screen.getByRole('button',{name:'Discard unsubmitted retry'})).toBeDisabled();
+    fireEvent.click(upload);
+    await screen.findByText('Awaiting bank results');
+    expect(mocks.bankFollowUp.mock.calls[1][1]).toMatchObject({action:'submit_retry',expected_summary:'prepared',expected_version:4});
+    expect(record()).toBeNull();
+  });
+
+  it.each(['wrong student','shared retry','changed','combined','missing','debit'])('withholds single-fee actions for %s', async reason => {
+    const value = twoStudents();
+    const row = value.reconciliation!.rows[1];
+    if (reason === 'shared retry') {
+      row.group = 'retry';
+      value.reconciliation!.retry_file = value.export_preview;
+    }
+    if (reason === 'changed') row.changed = true;
+    if (reason === 'missing') value.reports![0].rows = [];
+    if (reason === 'debit') row.debit_dates = ['2026-11-20'];
+    if (reason === 'combined') {
+      value.export_preview.rows[1].allocations = ['payment-one','earlier'].map(payment_id =>
+        ({payment_id, payment_version:2, amount:'800.00', method:'autopay', coverage_from:'2026-11-01',coverage_through:'2026-11-30'}));
+    }
+    openPayment(value,reason === 'wrong student' ? 5 : 4);
+    await screen.findByRole('button',{name:'Review collection'});
+    expect(record()).toBeNull();
+    expect(screen.queryByRole('button',{name:/Retry with bank|Download retry|Discard unsubmitted/})).toBeNull();
+    expect(mocks.bankFollowUp).not.toHaveBeenCalled();
+  });
+
+  it('shows a receipt recorded meanwhile and preserves read-only mode', async () => {
+    const view = openPayment(rejected(),4,false);
+    await screen.findByText('Insufficient funds');
+    expect(record()).toBeNull();
+    expect(screen.queryByRole('button',{name:'Retry with bank'})).toBeNull();
+    view.unmount();
+    const value = rejected();
+    Object.assign(value.reconciliation!.rows[0],{group:'check',payment_status:'Paid',payment_date:'2026-11-21',
+      method:'bank_transfer',payment_notes:{'payment-one':'Paid at reception'}});
+    value.reports![0].rows[0].reason = 'The payment changed. Review it before recording the bank result';
+    openPayment(value);
+    await screen.findByText('Already paid');
+    expect(screen.queryByText(/The payment changed/)).toBeNull();
+    await waitFor(() => expect(screen.getByText('Paid at reception')).toBeVisible());
+    expect(record()).toBeNull();
+    expect(screen.queryByRole('button',{name:'Retry with bank'})).toBeNull();
+  });
+
+  it('records a transfer on the focused fee and keeps the confirmed note visible', async () => {
+    const value = twoStudents();
+    openPayment(value);
+    mocks.bankFollowUp.mockImplementationOnce(async (_,body) => {
+      const saved = twoStudents();
+      saved.version++;
+      Object.assign(saved.reconciliation!.rows[1], {payment_status:'Paid',retryable:false,method:'bank_transfer',
+        group:'check',needs_verification:true,payment_date:body.payment.payment_date,
+        payment_notes:{'payment-one':body.payment.note}});
+      mocks.bankRun.mockResolvedValue(saved);
+      return saved;
+    });
+    fireEvent.click(await screen.findByRole('button',{name:'Record payment'}));
+    expect(screen.queryByRole('button',{name:'Retry with bank'})).toBeNull();
+    fireEvent.change(screen.getByLabelText('Payment note (optional)'),{target:{value:'Transfer confirmed at reception'}});
+    fireEvent.click(screen.getByLabelText(/I checked the bank/));
+    fireEvent.click(save());
+    await screen.findByText('Payment recorded');
+    expect(screen.getByText('Transfer confirmed at reception')).toBeInTheDocument();
+    expect(mocks.bankFollowUp.mock.calls[0][1]).toMatchObject({
+      action:'record_manual', payment_ids:['payment-one'],payment:{method:'bank_transfer',amount:1600,expected_version:2}});
+    expect(record()).toBeNull();
+  });
 
   it('records from the saved run footer and refreshes into receipt verification', async () => {
     await openHistory(rejected());

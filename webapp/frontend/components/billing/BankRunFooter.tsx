@@ -3,7 +3,12 @@
 import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
+export type BankPaymentTarget = { runId: string; studentId: number; paymentId: string };
+
 export const BankRunFooterContext = createContext<{
+  payment?: BankPaymentTarget;
+  showCollection?: () => void;
+  onRetryStep?: (active: boolean) => void;
   target: HTMLDivElement | null;
   onActiveChange: (active: boolean) => void;
 } | null>(null);

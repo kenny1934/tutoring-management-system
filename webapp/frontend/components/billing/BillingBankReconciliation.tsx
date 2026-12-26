@@ -2,7 +2,7 @@
 
 import { Modal } from '@/components/ui/modal';
 import { BillingDraftFocus } from './BillingDraftReview';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { BillingBankChanges, changeLabel } from './BillingBankChanges';
 import { BillingBankPaymentNotes } from './BillingBankPaymentNotes';
 import { Check, CircleCheckBig, CalendarDays, CircleX, Users, ReceiptText, RotateCcw, CircleCheck, Banknote } from 'lucide-react';
@@ -13,7 +13,8 @@ import { refreshAutopayViews } from '@/lib/billing-bank-runs';
 import { formatMOP, formatShortDate, plural } from '@/lib/formatters';
 import { downloadBlob } from '@/lib/geometry-utils';
 import type { BillingBankRunDetail } from '@/types/billing';
-import { BankRunFooter } from './BankRunFooter';
+import { BankRunFooter, BankRunFooterContext } from './BankRunFooter';
+import { BankPaymentReview } from './BankPaymentReview';
 import { RejectedPaymentForm } from './RejectedPaymentForm';
 
 type Action = Exclude<Parameters<typeof billingAPI.bankFollowUp>[1]['action'], 'record_manual'>;
@@ -48,6 +49,7 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
   reloadReview: (signal: AbortSignal) => Promise<NonNullable<BillingBankRunDetail['reconciliation']>>;
   onOpen: (id: string, student: number, trigger: HTMLButtonElement) => void;
 }) {
+  const focus = useContext(BankRunFooterContext);
   const [selection, setSelection] = useState<{hash: string; ids: string[]}>({hash:'', ids:[]});
   const [reason, setReason] = useState('');
   const [failure, setFailure] = useState('');
@@ -183,6 +185,21 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
       operation.current = null;
       if (!abort.signal.aborted) onBusy(false);
     }
+  }
+
+  if (focus?.payment && active) {
+    return <BankPaymentReview run={run} target={focus.payment} disabled={disabled} writable={writable}
+      failure={failure} onBusy={onBusy} onRetryStep={focus.onRetryStep}
+      onAll={() => {
+        setSelection({hash,ids:[]});
+        setUploaded(undefined);
+        setFailure('');
+        setFilter('all');
+        focus.showCollection?.();
+      }}
+      selected={selected} onSelect={ids => {setFailure(''); setSelection({hash,ids});}}
+      confirmed={confirmed} onConfirm={checked => setUploaded(checked ? scope : undefined)}
+      onAction={act} onSaved={() => {setFailure(''); refreshAutopayViews(); onRefresh();}} />;
   }
 
   return <div className="space-y-4 text-sm">

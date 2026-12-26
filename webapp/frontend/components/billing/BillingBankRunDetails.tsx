@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, RefreshCw } from 'lucide-react';
 import { Badge, Button, Field, IconButton, Input, Textarea } from '@/components/controls';
 import { Modal } from '@/components/ui/modal';
@@ -13,6 +13,7 @@ import { downloadBlob } from '@/lib/geometry-utils';
 import type { BillingAutopayExportScope, BillingBankRunDetail } from '@/types/billing';
 import type { BankFileMetadata, SavedBankRun } from './BillingBankRuns';
 import { BillingPayments } from './BillingPayments';
+import { BankRunFooterContext } from './BankRunFooter';
 import { BillingBankReconciliation } from './BillingBankReconciliation';
 import { BillingBankResults } from './BillingBankResults';
 import { BillingDraftFocus } from './BillingDraftReview';
@@ -21,6 +22,7 @@ export function BillingBankRunDetails({ back, id, scope, initial, canWrite, onBu
   back: React.ReactNode; id: string; scope: BillingAutopayExportScope; initial?: SavedBankRun; canWrite: boolean;
   onBusyChange: (busy: boolean) => void; onChanged: (run: BillingBankRunDetail) => void;
 }) {
+  const focus = useContext(BankRunFooterContext);
   const [run, setRun] = useState<BillingBankRunDetail | null>(() => initial ? checkBankRun(initial.run, id, scope) : null);
   const [tab, setTab] = useState<'collection' | 'reports' | 'activity'>('collection');
   const [reportId, setReportId] = useState<string>();
@@ -119,19 +121,29 @@ export function BillingBankRunDetails({ back, id, scope, initial, canWrite, onBu
       </section>
   );
 
+  const focused = !!focus?.payment;
+  if (focused && (sourceError || !summary || !run)) {
+    return <section ref={detailsFocus} tabIndex={-1} className="space-y-3 text-sm outline-none!">
+      {loading ? <p role="status">Loading payment…</p> : <>
+        <p role="alert">{sourceError || 'This payment is no longer available in this bank file.'}</p>
+        <Button onClick={focus.showCollection}>Open bank file</Button>
+      </>}
+    </section>;
+  }
+
   return <section ref={detailsFocus} tabIndex={-1} className="space-y-3 outline-none!" aria-label="Saved bank run">
-    <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:flex sm:gap-3">
+    {!focused && <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:flex sm:gap-3">
       <div>{back}</div>
       <div className="col-span-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 sm:justify-start">
         <h3 className="text-base font-semibold">{scope.branch} {new Date(scope.collection_month + '-01T00:00:00').toLocaleDateString('en-US', {month:'long', year:'numeric'})}</h3>
         <Badge tone={run?.status === 'needs_attention' ? 'warning' : run?.status === 'processed' ? 'success' : 'neutral'}>{status}</Badge>
       </div>
-      <IconButton className="col-start-2 row-start-1 ml-auto" label="Refresh run" icon={RefreshCw} disabled={locked || loading} onClick={() => { setStale(true); setGeneration(value => value + 1); }} /></div>
-    {loading && <p role="status" className="text-sm text-ink-subtle">Refreshing run details…</p>}
+      <IconButton className="col-start-2 row-start-1 ml-auto" label="Refresh run" icon={RefreshCw} disabled={locked || loading} onClick={() => { setStale(true); setGeneration(value => value + 1); }} /></div>}
+    {loading && !focused && <p role="status" className="text-sm text-ink-subtle">Refreshing run details…</p>}
     {(sourceError || failure) && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{sourceError || failure}</p>}
-    {stale && <p className="text-xs text-amber-800 dark:text-amber-300">Refresh the run before continuing.</p>}
+    {stale && !focused && <p className="text-xs text-amber-800 dark:text-amber-300">Refresh the run before continuing.</p>}
     {run && <>
-      {summary && <nav aria-label="Collection views" className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 border-b border-line sm:flex sm:gap-x-5">
+      {summary && !focused && <nav aria-label="Collection views" className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 border-b border-line sm:flex sm:gap-x-5">
         {(['collection', 'reports', 'activity'] as const).map(key => <button type="button" key={key} aria-pressed={tab === key}
           className="min-h-11 border-b-2 border-transparent py-1 text-balance text-sm max-[370px]:text-xs aria-pressed:border-accent-ink aria-pressed:font-semibold hover:text-accent-ink"
           disabled={locked} onClick={() => { setReportId(undefined); setTab(key); }}>

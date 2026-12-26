@@ -18,7 +18,7 @@ import { BillingDraftFocus, billingDraftAuthScope } from './BillingDraftReview';
 import { BillingBankRuns, type SavedBankRun } from './BillingBankRuns';
 import { checkBankRun, refreshAutopayViews } from '@/lib/billing-bank-runs';
 import { BillingBankSelection, type ManualReceipt, type PaidFee } from './BillingBankSelection';
-import { BankRunFooter, BankRunFooterContext } from './BankRunFooter';
+import { BankRunFooter, BankRunFooterContext, type BankPaymentTarget } from './BankRunFooter';
 
 const bankBranch = (value: string): value is BillingBankBranch => value === 'MSA' || value === 'MSB';
 
@@ -34,19 +34,25 @@ export function BillingAutopayExport({ collectionMonth, defaultBranch, disabled 
   </>;
 }
 
-export function BillingBankFileDialog({ collectionMonth, defaultBranch, trigger, onClose, initialRunId }: { collectionMonth: string; defaultBranch: string; trigger: React.RefObject<HTMLButtonElement | null>; onClose: () => void; initialRunId?: string }) {
+export function BillingBankFileDialog({ collectionMonth, defaultBranch, trigger, onClose, initialRunId, initialPayment }: { collectionMonth: string; defaultBranch: string; trigger: React.RefObject<HTMLButtonElement | null>; onClose: () => void; initialRunId?: string; initialPayment?: BankPaymentTarget }) {
   const [branch, setBranch] = useState<BillingBankBranch | ''>(bankBranch(defaultBranch) ? defaultBranch : '');
   const [initialRun, setInitialRun] = useState(initialRunId);
   const [busy, setBusy] = useState(false);
   const [footerActive, setFooterActive] = useState(false);
   const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
-  const footerContext = useMemo(() => ({ target: footerTarget, onActiveChange: setFooterActive }), [footerTarget]);
+  const [payment, setPayment] = useState(initialPayment);
+  const [retryStep, setRetryStep] = useState(false);
+  const footerContext = useMemo(() => ({
+    target: footerTarget, onActiveChange: setFooterActive, payment, onRetryStep: setRetryStep,
+    showCollection: () => setPayment(undefined),
+  }), [footerTarget, payment]);
+  const title = payment ? (retryStep ? 'Retry with bank' : 'Review payment') : 'Bank file & results';
   const busyNow = useRef(false);
   const changeBusy = useCallback((value: boolean) => { busyNow.current = value; setBusy(value); }, []);
   const id = useId();
   const month = new Date(`${collectionMonth}-01T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const scopeControls = <div className="flex flex-wrap items-end gap-x-3 gap-y-1"><Field label="Home branch" id={`${id}-branch`} className="w-32"><Select value={branch} disabled={busy} onChange={event => { if (!busyNow.current) { setInitialRun(undefined); setBranch(event.target.value as BillingBankBranch | ''); } }}><option value="">Choose branch</option><option value="MSA">MSA</option><option value="MSB">MSB</option></Select></Field><p className="flex min-h-8 items-center text-base font-semibold">{month}</p></div>;
-  return <BankRunFooterContext.Provider value={footerContext}><Modal isOpen title="Bank file & results" size="xl" className="[&>div:has([data-bank-run-footer])]:shrink-0" persistent={busy} footer={footerActive ? <div ref={setFooterTarget} data-bank-run-footer /> : undefined} onClose={() => { if (!busyNow.current) onClose(); }}>
+  return <BankRunFooterContext.Provider value={footerContext}><Modal isOpen title={title} size={payment ? "md" : "xl"} className="[&>div:has([data-bank-run-footer])]:shrink-0" persistent={busy} footer={footerActive ? <div ref={setFooterTarget} data-bank-run-footer /> : undefined} onClose={() => { if (!busyNow.current) onClose(); }}>
     <BillingDraftFocus trigger={trigger}><div className="mx-auto max-w-7xl space-y-4">
       {branch ? <BillingBankRuns scopeControls={scopeControls} key={`${collectionMonth}:${branch}`} collectionMonth={collectionMonth} branch={branch} initialRunId={initialRun} onBusyChange={changeBusy} renderPrepare={(capabilities, onSaved, onHistory, reportBusy) => <ExportContent collectionMonth={collectionMonth} branch={branch} onBusyChange={reportBusy} runMode={{ ...capabilities, onSaved, onHistory }} />} /> : <>{scopeControls}<p className="text-sm">Choose a branch to preview the bank file.</p></>}
     </div></BillingDraftFocus>

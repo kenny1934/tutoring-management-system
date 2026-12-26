@@ -223,7 +223,7 @@ describe('autopay collection review', () => {
   it.each([
     ['prepared', 'File saved'],
     ['awaiting_results', 'Awaiting bank results'],
-    ['rejected', 'Not collected'],
+    ['rejected', 'Rejected'],
     ['review', 'Needs review'],
     ['record_payment', 'Ready to record'],
     ['recorded', 'Recorded'],
@@ -234,9 +234,25 @@ describe('autopay collection review', () => {
     show();
     const card = await screen.findByRole('article', { name: 'Synthetic Student autopay' });
     expect(within(card).getByText(label)).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Open bank file for Synthetic Student' })).toHaveTextContent('Open bank file');
+    const action = followUp === 'rejected' ? 'Review payment' : 'Open bank file';
+    expect(within(card).getByRole('button', { name: action + ' for Synthetic Student' })).toHaveTextContent(action);
     expect(within(card).getByRole('button', { name: 'Details for Synthetic Student' })).toBeInTheDocument();
     expect(within(card).queryByText('Open run')).not.toBeInTheDocument();
+  });
+
+  it('opens a rejected payment from the row and restores focus when the dialog closes', async () => {
+    mocks.autopay.mockResolvedValue(response([row({stage:'attention', bank_run:{
+      id:'run-one', branch:'MSA', collection_month:'2026-11', follow_up:'rejected', reason:'Insufficient funds',
+    }})]));
+    show();
+    const trigger = await screen.findByRole('button',{name:'Review payment for Synthetic Student'});
+    fireEvent.click(trigger);
+    const dialog = within(await screen.findByRole('dialog',{name:'Review payment'}));
+    await dialog.findByText('Synthetic selected run.');
+    expect(mocks.bankRun).toHaveBeenCalledWith('run-one',expect.any(AbortSignal));
+    expect(dialog.queryByRole('button',{name:'Record payment'})).toBeNull();
+    fireEvent.click(dialog.getByRole('button',{name:'Close modal'}));
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it('shows follow-up metadata without exposing bank history actions to read-only staff', async () => {

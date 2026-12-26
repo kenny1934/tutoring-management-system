@@ -27,6 +27,7 @@ import { BillingChecks } from './BillingChecks';
 import { BillingRenewalWorkspace } from './BillingRenewalWorkspace';
 import type { BillingRenewalAction } from './BillingRenewalPanel';
 import { BillingPaymentSettings } from './BillingPaymentSettings';
+import type { BankPaymentTarget } from './BankRunFooter';
 import { BillingBankFileDialog } from './BillingAutopayExport';
 
 const STAGES = [
@@ -93,7 +94,7 @@ function onlyAuthorisation(row: BillingAutopayRow) {
   return row.stage === 'attention' && row.recorded_payment_method === 'autopay' && !row.mandate_ready && row.reasons.length > 0 && row.reasons.every(reason => reason.code === 'MANDATE_NOT_READY');
 }
 
-const BANK_FOLLOW_UP = { prepared: 'File saved', awaiting_results: 'Awaiting bank results', rejected: 'Not collected', review: 'Needs review', record_payment: 'Ready to record', recorded: 'Recorded' };
+const BANK_FOLLOW_UP = { prepared: 'File saved', awaiting_results: 'Awaiting bank results', rejected: 'Rejected', review: 'Needs review', record_payment: 'Ready to record', recorded: 'Recorded' };
 
 const rowActionStyle = 'min-h-9 bg-accent-ink/10 text-accent-ink hover:bg-accent-ink/20 dark:text-accent-ink';
 
@@ -124,6 +125,12 @@ function stageStatus(row: BillingAutopayRow) {
   return null;
 }
 
+function rejectedPayment(row: BillingAutopayRow): BankPaymentTarget | undefined {
+  if (row.bank_run?.follow_up === 'rejected' && row.payment_id && row.payment_status === 'Pending Payment') {
+    return {runId: row.bank_run.id, paymentId: row.payment_id, studentId: row.student.id};
+  }
+}
+
 function AutopayRow({ row, onOpen, onOpenRun, onAuthorisation, onPrepare, onReview }: { row: BillingAutopayRow; onOpen: (trigger: HTMLButtonElement) => void; onOpenRun?: (trigger: HTMLButtonElement) => void; onAuthorisation?: (trigger: HTMLButtonElement) => void; onPrepare?: (trigger: HTMLButtonElement) => void; onReview?: (trigger: HTMLButtonElement) => void }) {
   const student = row.student;
   const estimated = row.amount_basis === 'estimate';
@@ -150,6 +157,7 @@ function AutopayRow({ row, onOpen, onOpenRun, onAuthorisation, onPrepare, onRevi
   if (!bank && !ready && !status && !checks.size) checks.add('Review details');
   // Details already offers enrollment review or preparation before the bank file.
   const action = onAuthorisation && !onReview && !onPrepare ? { label: 'Record authorisation', open: onAuthorisation, icon: Landmark }
+    : onOpenRun && rejectedPayment(row) ? { label: 'Review payment', open: onOpenRun, icon: ReceiptText }
     : onOpenRun && (bank || row.stage === 'attention') ? { label: 'Open bank file', open: onOpenRun, icon: Landmark }
     : onReview ? { label: 'Review enrollment', open: onReview, icon: ClipboardList }
     : onPrepare ? { label: renewalLabel(row), open: onPrepare, icon: ClipboardList }
@@ -167,7 +175,7 @@ function AutopayRow({ row, onOpen, onOpenRun, onAuthorisation, onPrepare, onRevi
       </div>
     </div>
     <div className="min-w-0 text-xs"><span className="text-ink-subtle lg:hidden">Lessons: </span><span>{dates(row.coverage_from, row.coverage_through)}</span>{row.lesson_count != null && <p className="mt-1 text-ink-subtle">{plural(row.lesson_count, 'session')}</p>}</div>
-    <div className="text-right text-sm font-semibold tabular-nums">{amountLabel(row)}{row.payment_status === 'Paid' && row.stage !== 'skipped' ? <p className="mt-0.5 text-[11px] font-normal text-green-700 dark:text-green-400">Paid</p> : estimated && <p className="mt-0.5 text-[11px] font-normal text-ink-subtle">{row.origin === 'projection' ? 'Est. tuition' : 'Draft amount'}</p>}</div>
+    <div className="text-right text-sm font-semibold tabular-nums">{amountLabel(row)}{rejectedPayment(row) && <p className="mt-0.5 text-xs font-medium text-ink-subtle">Unpaid</p>}{row.payment_status === 'Paid' && row.stage !== 'skipped' ? <p className="mt-0.5 text-[11px] font-normal text-green-700 dark:text-green-400">Paid</p> : estimated && <p className="mt-0.5 text-[11px] font-normal text-ink-subtle">{row.origin === 'projection' ? 'Est. tuition' : 'Draft amount'}</p>}</div>
     <div className={inlineStatus ? 'col-span-2 flex flex-wrap items-center justify-between gap-2 lg:contents' : 'contents'}>
       <div className={cn('min-w-0 space-y-1 text-sm [overflow-wrap:anywhere]', inlineStatus ? 'self-center' : 'col-span-2 lg:col-span-1')}>
         {status && <Badge tone={status.tone} className="text-xs"><status.icon className="size-3.5" aria-hidden />{status.label}</Badge>}
@@ -219,7 +227,7 @@ function AutopayDetails({ row, trigger, onClose, checking, checkError, onRetry, 
     !row.mandate_ready && row.reasons.some(reason => reason.code === 'MANDATE_NOT_READY');
   const next = onReview ? { label: 'Review enrollment', open: onReview }
     : onPrepare ? { label: renewalLabel(row), open: onPrepare }
-    : onOpenRun ? { label: 'Bank file & results', open: onOpenRun } : null;
+    : onOpenRun ? { label: rejectedPayment(row) ? 'Review payment' : 'Bank file & results', open: onOpenRun } : null;
   const showPlan = !hasPayment && !onlyAuthorisation(row);
   const footer = !unverified && !(editingAuthorisation && row.recorded_payment_method === 'autopay') &&
     (next || showPlan) && <div className="flex justify-end">
@@ -297,7 +305,7 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
   useEffect(() => { setRenewal(previous => previous?.scope === selectionScope ? previous : null); }, [selectionScope]);
   const runTrigger = useRef<HTMLButtonElement | null>(null);
   const runScope = JSON.stringify([billingDraftAuthScope(auth), location, requestedMonth]);
-  const [runSelection, setRunSelection] = useState<{ scope: string; run: { id?: string; branch: string; collection_month: string } } | null>(null);
+  const [runSelection, setRunSelection] = useState<{ scope: string; payment?: BankPaymentTarget; run: { id?: string; branch: string; collection_month: string } } | null>(null);
   const canOpenRun = auth.isAdmin && !auth.isReadOnly;
   const bankRuns = useSWR(enabled && canOpenRun ? ['billing-unfinished-bank-runs', billingDraftAuthScope(auth)] : null,
     () => billingAPI.bankRuns({ unfinished: true }), { refreshInterval });
@@ -363,10 +371,10 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
   function openBank(row: BillingAutopayRow, element: HTMLButtonElement) {
     const target = bankTarget(row);
     if (!canOpenRun || !current || !target) return;
-    openBankRun(target, element);
+    openBankRun(target, element, rejectedPayment(row));
   }
-  function openBankRun(run: { id?: string; branch: string; collection_month: string }, element: HTMLButtonElement) {
-    runTrigger.current = element; setSelection(null); setRunSelection({ scope: runScope, run });
+  function openBankRun(run: { id?: string; branch: string; collection_month: string }, element: HTMLButtonElement, payment?: BankPaymentTarget) {
+    runTrigger.current = element; setSelection(null); setRunSelection({ scope: runScope, run, payment });
   }
   function authorisationSaved() {
     closeDetails();
@@ -486,6 +494,6 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
     </section>
     {selected && <AutopayDetails key={`${selectionScope}:${selected.key}`} row={selected} onRecordsChanged={renewalChanged} onReview={reviewAvailable(selected) ? element => openRenewal(selected, element, true) : undefined} onPrepare={prepareAvailable(selected) ? element => openRenewal(selected, element) : undefined} trigger={trigger} checking={state.isValidating} checkError={state.error ? state.error instanceof Error ? state.error.message : 'Could not refresh this collection.' : undefined} onRetry={() => { void state.mutate(); }} onClose={closeDetails} authorisationOpen={selection?.authorisation} preferencesAvailable={preferencesAvailable} canEditAuthorisation={canEditAuthorisation} onSaved={authorisationSaved} onOpenRun={canOpenRun && bankTarget(selected) ? element => openBank(selected, element) : undefined} />}
     {enabled && renewal?.scope === selectionScope && (renewal.reviewingRecords || canPrepare) && <BillingRenewalWorkspace key={`${selectionScope}:${renewal.row.key}`} row={renewal.row} initialAction={renewal.action} allowPreparation={canPrepare} trigger={renewalTrigger} onClose={closeRenewal} onChanged={renewalChanged} />}
-    {canOpenRun && runSelection?.scope === runScope && <BillingBankFileDialog key={`${runScope}:${runSelection.run.id || 'new'}`} collectionMonth={runSelection.run.collection_month} defaultBranch={runSelection.run.branch} initialRunId={runSelection.run.id} trigger={runTrigger} onClose={() => { setRunSelection(null); requestAnimationFrame(() => { if (runTrigger.current?.isConnected) runTrigger.current.focus(); else document.getElementById(`${id}-${stage}-tab`)?.focus(); }); }} />}
+    {canOpenRun && runSelection?.scope === runScope && <BillingBankFileDialog key={`${runScope}:${runSelection.run.id || 'new'}`} collectionMonth={runSelection.run.collection_month} defaultBranch={runSelection.run.branch} initialRunId={runSelection.run.id} initialPayment={runSelection.payment} trigger={runTrigger} onClose={() => { setRunSelection(null); requestAnimationFrame(() => { if (runTrigger.current?.isConnected) runTrigger.current.focus(); else document.getElementById(`${id}-${stage}-tab`)?.focus(); }); }} />}
   </div></PageSurface>;
 }
