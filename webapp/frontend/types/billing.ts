@@ -758,6 +758,7 @@ export interface BillingBankRunDetail extends BillingBankRunSummary {
       payment_notes?: Record<string, string>;
       enrollment_ids?: number[];
       schedule_changes?: { enrollment_id: number; makeup?: boolean; lesson_date?: string | null; field: string; before: string; current: string }[] | null;
+      manual_payment_version?: number; coupon_value?: number;
       retryable: boolean; needs_verification: boolean; receipts: string[]; debit_dates: string[] }[];
     summary_hash: string;
     closed: boolean;

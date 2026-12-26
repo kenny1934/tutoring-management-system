@@ -14,8 +14,9 @@ import { formatMOP, formatShortDate, plural } from '@/lib/formatters';
 import { downloadBlob } from '@/lib/geometry-utils';
 import type { BillingBankRunDetail } from '@/types/billing';
 import { BankRunFooter } from './BankRunFooter';
+import { RejectedPaymentForm } from './RejectedPaymentForm';
 
-type Action = Parameters<typeof billingAPI.bankFollowUp>[1]['action'];
+type Action = Exclude<Parameters<typeof billingAPI.bankFollowUp>[1]['action'], 'record_manual'>;
 type Row = NonNullable<BillingBankRunDetail['reconciliation']>['rows'][number];
 const filters = {
   check: 'Check payment', ready: 'Ready to record', unpaid: 'Unpaid', dates: 'Check dates',
@@ -32,6 +33,8 @@ const dates = (row: Row) => row.debit_dates[0] && row.payment_date
 const paymentStatus = (value: string) => value === 'Pending Payment' ? 'Unpaid'
   : value === 'Missing' || value === 'Mixed' ? 'Check payment' : value;
 const method = (value?: string | null) => value === 'autopay' ? 'Autopay' : value === 'bank_transfer' ? 'Bank transfer' : value === 'cash' ? 'Cash' : '';
+const manualAndDebited = (row: Row) => row.payment_status === 'Paid' && row.debit_dates.length > 0 &&
+  (row.method === 'cash' || row.method === 'bank_transfer');
 const outcomes = {collected: 'Collected', rejected: 'Rejected', unknown: 'Unconfirmed', conflict: 'Check result'};
 
 export function BillingBankReconciliation({run, disabled, writable, onBusy, onRefresh, reloadReview, onOpen, onReports, active}: {
@@ -48,7 +51,10 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
   const [selection, setSelection] = useState<{hash: string; ids: string[]}>({hash:'', ids:[]});
   const [reason, setReason] = useState('');
   const [failure, setFailure] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
+  const [uploaded, setUploaded] = useState<string>();
+  const [editor, setEditor] = useState<{scope: string; id: string}>();
+  const [recorded, setRecorded] = useState<string>();
+  useEffect(() => { if (!active) setEditor(undefined); }, [active]);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Group>();
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
@@ -64,6 +70,8 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
   const selected = selection.hash === hash ? selection.ids : [];
   const saved = new Map(run.export_preview.rows.map(row => [row.payment_id, row]));
   const retry = summary.retry_file;
+  const scope = JSON.stringify([run.id, run.version, hash]);
+  const confirmed = uploaded === scope;
   const total = selected.reduce((sum, id) => sum + Number(saved.get(id)?.amount), 0);
   const exceptions = summary.rows.filter(row => row.needs_verification);
   const verified = exceptions.filter(row => row.verified).map(row => row.payment_id);
@@ -130,6 +138,7 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
   const chosenAmount = chosen.reduce((sum,row) => sum + Number(saved.get(row.payment_id)!.amount), 0);
   const allChecked = chosen.length === review.length;
   const blockedReport = reports.find(report => report.issues.length);
+  const editing = active && writable && !retry && !blockedReport && !selected.length && editor?.scope === scope ? editor.id : undefined;
   const guideReview = !blockedReport && !retry && !canFinish && !selected.length && !summary.closed &&
     (current === 'check' || current === 'dates' || current === 'cancelled');
   const instruction = current === 'check' && visible.every(row => row.payment_status === 'Paid' && !row.debit_dates.length)
@@ -141,6 +150,7 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
     : 'Compare bank and CSM dates.';
 
   async function act(action: Action | 'download') {
+    if (editing || (action === 'submit_retry' && !confirmed)) return;
     if (!summary || reviewChanged || disabled || operation.current || !writable) return;
     if (action === 'verify' && (!showVerification || !chosen.length)) return;
     const abort = new AbortController();
@@ -157,7 +167,15 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
         await billingAPI.bankFollowUp(run.id, {action, expected_version: run.version, expected_summary: summary.summary_hash,
           payment_ids: action === 'close' ? verified : action === 'verify' ? chosen.map(row => row.payment_id) : selected,
           reason: action === 'verify' ? verificationNote : reason, idempotency_key: crypto.randomUUID()}, abort.signal);
-        if (!abort.signal.aborted) { closePanel(); setConfirmed(false); refreshAutopayViews(); onRefresh(); }
+        if (!abort.signal.aborted) {
+          closePanel();
+          setUploaded(undefined);
+          setRecorded(undefined);
+          setSelection({hash, ids: []});
+          if (action === 'prepare_retry') { setFilter('retry'); setSearch(''); }
+          refreshAutopayViews();
+          onRefresh();
+        }
       }
     } catch (error) {
       if (!abort.signal.aborted) setFailure(error instanceof Error ? error.message : 'Refresh this run and try again.');
@@ -171,17 +189,28 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
     {blockedReport && <Button variant="primary" disabled={disabled} onClick={() => onReports(blockedReport.id)}>Check bank results</Button>}
     {failure && !review.length && <p role="alert">{failure}</p>}
     {summary.closed && <p>{summary.note}</p>}
-    {retry && <section className="space-y-2 rounded bg-wash p-3">
-      {retry && <p>Retry ({retry.payment_count}) <strong className="ml-2">{formatMOP(Number(retry.total_amount), 2)}</strong> {summary.retry_submitted && 'Awaiting bank results'}</p>}
-      {writable && retry && !summary.retry_submitted && <div className="space-y-2">
-        <Button size="sm" variant={confirmed ? 'quiet' : 'primary'} disabled={disabled} onClick={() => act('download')}>Download retry Excel</Button>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={confirmed} disabled={disabled} onChange={e => setConfirmed(e.target.checked)} />I uploaded the retry file to the bank.</label>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant={confirmed ? 'primary' : 'secondary'} disabled={disabled || !confirmed} onClick={() => act('submit_retry')}>Mark retry as uploaded</Button>
+    {recorded && <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-wash p-3">
+      <Badge tone="success"><Check className="size-4" />Paid</Badge>
+      <strong>{recorded}</strong>
+      <Button className="ml-auto" size="sm" variant="quiet" onClick={() => setRecorded(undefined)}>Dismiss</Button>
+    </div>}
+    {retry && <section className="grid gap-3 rounded-lg border border-line bg-wash p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <RotateCcw size={17} /><strong className="mr-auto">{summary.retry_submitted ? 'Awaiting bank results' : 'Retry file prepared'}</strong>
+        <Badge>{plural(retry.payment_count,'student')}</Badge><strong>{formatMOP(Number(retry.total_amount),2)}</strong>
+      </div>
+      <div className="flex flex-wrap gap-2">{retry.rows.map(r => <Badge key={r.payment_id}>{r.student.student_name}</Badge>)}</div>
+      {writable && !summary.retry_submitted && <>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant={confirmed ? 'secondary' : 'primary'} disabled={disabled} onClick={() => act('download')}>Download retry Excel</Button>
           <Button size="sm" variant="quiet" disabled={disabled || confirmed} onClick={() => act('discard_retry')}>Discard unsubmitted retry</Button>
         </div>
-      </div>}
-      {summary.retry_submitted && <Button size="sm" onClick={() => onReports()}>Bank submissions</Button>}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex min-h-10 items-center gap-2"><input type="checkbox" className="size-4" checked={confirmed} disabled={disabled} onChange={e => setUploaded(e.target.checked ? scope : undefined)} />I uploaded this file to the bank.</label>
+          <Button size="sm" variant={confirmed ? 'primary' : 'secondary'} disabled={disabled || !confirmed} onClick={() => act('submit_retry')}>Mark retry as uploaded</Button>
+        </div>
+      </>}
+      {summary.retry_submitted && <Button className="justify-self-start" size="sm" onClick={() => onReports()}>Bank submissions</Button>}
     </section>}
     <div role="group" aria-label="Filter students" className="grid grid-cols-2 gap-2 md:flex md:flex-wrap">
       {([...groups, 'all'] as Group[]).map(key => {
@@ -189,7 +218,7 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
         const count = key === 'all' ? summary.rows.length : pending.filter(row => groupOf(row) === key).length;
         const label = key === 'all' ? 'All students' : filters[key];
         return <button key={key} type="button" aria-label={label + ' (' + count + ')'}
-          aria-pressed={key === current}
+          disabled={!!editing} aria-pressed={key === current}
           className="flex min-h-12 items-center justify-between gap-1 rounded-lg border border-line px-3 py-2 text-left font-medium hover:bg-wash aria-pressed:border-accent-ink aria-pressed:bg-tint aria-pressed:font-semibold sm:flex-1"
           onClick={() => {setFilter(key); setSearch(''); closePanel();}}>
           <Icon aria-hidden className="mr-1 hidden size-4 shrink-0 lg:block" />
@@ -204,7 +233,7 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
         <progress className="w-20 accent-current" value={verified.length} max={exceptions.length} />
         <span>{verified.length} of {exceptions.length} verified</span>
       </div>}
-      <Input type="search" className="max-w-full sm:max-w-64" aria-label="Search students" placeholder="Student name or number" value={search}
+      <Input disabled={!!editing} type="search" className="max-w-full sm:max-w-64" aria-label="Search students" placeholder="Student name or number" value={search}
         onChange={event => setSearch(event.target.value)} />
     </div>}
     {!!pairs.size && <section className="space-y-2">
@@ -222,16 +251,65 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
     {!current && <p className="rounded bg-wash p-3">No payments left to check.</p>}
     {current && (!pairs.size || !!individual.length) && <div>
       <div className="min-w-0">
-        <div className="hidden grid-cols-[1.4fr_1fr_1fr_1fr_6rem] gap-5 border-y border-line bg-wash px-3 py-2 font-medium lg:grid">
+        {!individual.some(row => row.group === 'unpaid' || row.group === 'retry') && <div className="hidden grid-cols-[1.4fr_1fr_1fr_1fr_6rem] gap-5 border-y border-line bg-wash px-3 py-2 font-medium lg:grid">
           <span>Student</span><span className="text-right">Amount</span><span>Bank result</span><span>CSM payment</span><span />
-        </div>
+        </div>}
         {!visible.length && <p className="p-4">No matching students.</p>}
         {individual.map(row => {
           const entry = saved.get(row.payment_id)!;
           const history = attempts(row).filter(({report}) => !report.issues.length);
           const latest = history.find(({item}) => item.outcome === 'collected') ?? history.at(-1);
-          const outcome = row.debit_dates.length > 1 ? 'Possible double charge' : latest ? outcomes[latest.item.outcome] : 'No bank result';
+          const outcome = row.debit_dates.length > 1 || manualAndDebited(row) ? 'Possible double charge' : latest ? outcomes[latest.item.outcome] : 'No bank result';
           const checked = selected.includes(row.payment_id);
+          if (row.group === 'unpaid' || row.group === 'retry') {
+            const canRetry = writable && !retry && !summary.closed && !blockedReport && row.retryable;
+            const eligible = canRetry && !run.issues?.length && !row.changed && !entry.allocations?.length &&
+              row.payment_status === 'Pending Payment' && !row.debit_dates.length && latest?.item.outcome === 'rejected' &&
+              row.manual_payment_version != null && row.manual_payment_version === entry.payment_version;
+            const open = eligible && editing === row.payment_id;
+            return <article key={row.payment_id} className="@container space-y-3 border-b border-line py-3">
+              <div className="grid grid-cols-[1fr_auto] items-center gap-2 @min-[730px]:grid-cols-[1.2fr_minmax(7.5rem,auto)_1fr_14.5rem_4rem] @min-[730px]:gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="[overflow-wrap:anywhere]"><span className="mr-2 font-mono text-xs text-ink-subtle">{entry.student.school_student_id}</span>
+                    <strong>{entry.student.student_name}</strong></div>
+                  <Badge>{paymentStatus(row.payment_status)}</Badge>
+                  {row.changed && <Badge tone="warning">{changeLabel(row)}</Badge>}
+                </div>
+                <strong className="whitespace-nowrap text-right tabular-nums">{formatMOP(Number(entry.amount),2)}</strong>
+                <div className="col-span-full flex flex-wrap items-center gap-1 text-[13px] @min-[730px]:col-span-1 @min-[730px]:flex-col @min-[730px]:items-start">
+                  <Badge tone="warning">{row.group === 'retry' ? (summary.retry_submitted ? 'Awaiting results' : 'Retry prepared') : outcome}</Badge>
+                  {latest?.item.reason && <span>{latest.item.reason}</span>}
+                  {latest?.report.debit_date && <span className="text-ink-subtle">{formatShortDate(latest.report.debit_date)}</span>}
+                </div>
+                {!editing && <div className="flex flex-wrap items-center gap-1 @min-[730px]:justify-end">
+                  {eligible && !selected.length && <Button size="sm" className="px-2 text-[13px]" icon={ReceiptText} id={'record-' + row.payment_id} disabled={disabled}
+                    onClick={() => {
+                      setRecorded(undefined);
+                      setFailure('');
+                      setEditor({scope,id: row.payment_id});
+                    }}>Record payment</Button>}
+                  <Button size="sm" className="px-2 text-[13px]" variant={eligible ? 'quiet' : 'secondary'} disabled={disabled}
+                    aria-label={'Review ' + entry.student.student_name} onClick={e => check(e.currentTarget,[row])}>Details</Button>
+                </div>}
+                {canRetry && !editing && <label className="flex min-h-10 items-center justify-end gap-2 font-medium">
+                  <input type="checkbox" className="size-4" aria-label={'Retry ' + entry.student.student_name} disabled={disabled} checked={checked}
+                    onChange={() => setSelection({hash,ids: checked ? selected.filter(id => id !== row.payment_id) : [...selected,row.payment_id]})} />Retry
+                </label>}
+              </div>
+              <BillingBankPaymentNotes notes={row.payment_notes} entry={entry} />
+              {open && <RejectedPaymentForm run={run} entry={entry} coupon={Number(row.coupon_value) > 0}
+                disabled={disabled} onBusy={onBusy} onCancel={() => {
+                  setEditor(undefined);
+                  requestAnimationFrame(() => document.getElementById('record-' + row.payment_id)?.focus());
+                }} onSaved={label => {
+                  setEditor(undefined);
+                  setFilter(current);
+                  setRecorded([entry.student.student_name, label, formatMOP(Number(entry.amount),2)].join(' / '));
+                  refreshAutopayViews();
+                  onRefresh();
+                }} />}
+            </article>;
+          }
           return <div key={row.payment_id} className="grid grid-cols-2 items-start gap-x-3 gap-y-3 sm:grid-cols-[1fr_1fr_7rem] lg:items-center lg:gap-x-5 border-b border-line px-3 py-3 lg:grid-cols-[1.4fr_1fr_1fr_1fr_6rem]">
             <div className="flex min-w-0 flex-col items-start gap-1">
               <div className="flex w-full items-baseline gap-2">
@@ -241,15 +319,15 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
               {row.changed && <Badge tone="warning" className="max-w-full whitespace-normal">{changeLabel(row)}</Badge>}
             </div>
             <span className="font-semibold tabular-nums max-sm:text-right lg:text-right">{formatMOP(Number(entry.amount), 2)}</span>
-            <div className="text-xs"><span className="mb-1 block font-semibold lg:hidden">Bank result</span><Badge tone={latest?.item.outcome === 'collected' && row.debit_dates.length === 1 ? 'success' : 'warning'}>{outcome}</Badge>
+            <div className="text-xs"><span className="mb-1 block font-semibold lg:hidden">Bank result</span><Badge tone={latest?.item.outcome === 'collected' && row.debit_dates.length === 1 && !manualAndDebited(row) ? 'success' : 'warning'}>{outcome}</Badge>
               {latest?.report.debit_date && <p>{formatShortDate(latest.report.debit_date)}</p>}</div>
             <div className="text-xs"><span className="mb-1 block font-semibold lg:hidden">CSM payment</span><Badge tone={row.payment_status === 'Paid' ? 'success' : 'neutral'}>{paymentStatus(row.payment_status)}</Badge> {method(row.method)}
               {row.payment_date && <p>{formatShortDate(row.payment_date)}</p>}</div>
             <div className="col-span-2 flex flex-wrap items-center justify-end gap-1 max-sm:order-last sm:col-span-1 sm:max-lg:col-start-3 sm:max-lg:row-start-1 sm:max-lg:row-span-2 sm:max-lg:self-center">
-              {row.retryable && writable && <label className="flex min-h-10 items-center gap-2"><input type="checkbox" disabled={disabled} checked={checked}
+              {row.retryable && writable && !editing && <label className="flex min-h-10 items-center gap-2"><input type="checkbox" disabled={disabled} checked={checked}
                 onChange={() => setSelection({hash,ids: checked ? selected.filter(id => id !== row.payment_id) : [...selected,row.payment_id]})} />Retry</label>}
               {row.verified && row.needs_verification && <Check aria-label="Verified" className="size-4" />}
-              <Button variant="secondary" size="sm" className="min-h-9 px-4 max-lg:flex-1" disabled={disabled} onClick={event => check(event.currentTarget,[row])}
+              <Button variant="secondary" size="sm" className="min-h-9 px-4 max-lg:flex-1" disabled={disabled || !!editing} onClick={event => check(event.currentTarget,[row])}
                 aria-label={'Review ' + entry.student.student_name}>{row.verified ? 'View' : 'Review'}</Button>
             </div>
             <BillingBankPaymentNotes notes={row.payment_notes} entry={entry} />
@@ -342,6 +420,7 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
             </div>}
             {!batch && !first.verified && first.group !== 'dates' && <p className="border-l-2 border-line-strong pl-3 font-medium">
               {first.group === 'cancelled' ? 'Confirm the bank did not debit this cancelled payment.'
+                : manualAndDebited(first) ? 'Possible double charge. Check the receipt and the bank debit.'
                 : first.debit_dates.length > 1 ? 'Possible double charge. Check both debits with the bank.'
                 : first.payment_status === 'Paid' && !first.debit_dates.length ? 'Check the receipt. The bank has not confirmed this payment.'
                 : first.payment_status === 'Pending Payment' && !first.debit_dates.length ? 'Check with the bank before collecting again.' : first.status}
@@ -355,6 +434,7 @@ export function BillingBankReconciliation({run, disabled, writable, onBusy, onRe
     {active && !review.length && (canFinish || !!selected.length) && <BankRunFooter>
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
         {!!selected.length && <><span>{selected.length} selected <strong className="ml-2">{formatMOP(total, 2)}</strong></span>
+          <Button className="ml-auto" variant="quiet" disabled={disabled} onClick={() => setSelection({hash,ids:[]})}>Clear</Button>
           <Button variant="primary" disabled={disabled} onClick={() => act('prepare_retry')}>Prepare retry file</Button></>}
         {canFinish && <><div className="min-w-0 flex-1"><p>Closing stops further imports.</p>
           <Input aria-label="Closing note" placeholder="Closing note" maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} /></div>

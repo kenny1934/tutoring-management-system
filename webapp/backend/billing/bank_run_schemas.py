@@ -3,7 +3,7 @@ from datetime import date, datetime
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .bank_export_schemas import Allocation, BankExportIssue, BankExportPreview, BankExportPreviewRequest
-from .schemas import BillingStudent
+from .schemas import BillingManualPaidRequest, BillingStudent
 
 RunStatus = Literal['prepared', 'submitted', 'processed', 'needs_attention', 'discarded']
 
@@ -113,8 +113,13 @@ class RunHistory(BaseModel):
     created_at: datetime
 
 
+class RejectedPayment(BillingManualPaidRequest):
+    confirmed_received: Literal[True]
+
+
 class FollowUp(RunAction):
-    action: Literal['verify', 'prepare_retry', 'submit_retry', 'discard_retry', 'close']
+    action: Literal['verify', 'prepare_retry', 'submit_retry', 'discard_retry', 'close', 'record_manual']
+    payment: RejectedPayment | None = Field(default=None, exclude_if=lambda value: value is None)
     payment_ids: list[str] = Field(default_factory=list, max_length=2000)
     reason: str = Field(default='', max_length=1000)
     expected_summary: str
@@ -141,6 +146,8 @@ class ReconciliationRow(BaseModel):
     payment_date: date | None = None
     method: str | None = None
     retryable: bool = False
+    manual_payment_version: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    coupon_value: int = Field(default=0, exclude_if=lambda value: not value)
     debit_dates: list[date] = Field(default_factory=list)
     payment_notes: dict[str, str] = Field(default_factory=dict)
     receipts: list[str] = Field(default_factory=list)

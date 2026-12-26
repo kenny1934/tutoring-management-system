@@ -12,6 +12,7 @@ from . import workflow
 from .autopay import BAD_EVIDENCE
 from .bank_export import bank_amount, preview_export, workbook_bytes
 from .bank_export_schemas import BankExportIssue, BankExportPreview
+from .bank_results import _row as normalise_result_row
 from .bank_run_models import BankRun, BankRunClaim, BankRunImport, BankResultIdentity, BankRunOperation
 from .bank_run_schemas import Reconciliation, ReconciliationRow, RunDetail, RunHistory, RunSummary, ResultReview, ResultRow
 from .calculator import BillingPolicy
@@ -139,7 +140,7 @@ def detail(db, run, *, as_of, policy=POLICY):
         BankRunImport.created_at, BankRunImport.id).all() if run.latest_import_id else []
     reports = [review_result(db, run, item, as_of=as_of, policy=policy) for item in imports]
     latest = next((review for review in reports if review.id == run.latest_import_id), None)
-    reconciliation = reconcile(db, run, reports) if reports else None
+    reconciliation = reconcile(db, run, reports, policy=policy) if reports else None
     history = [RunHistory(payment_ids=row.result.get('payment_ids', []), note=row.result.get('note'), kind=row.kind, actor_name=row.actor_name, created_at=utc(row.created_at))
                for row in db.query(BankRunOperation).filter_by(run_id=run.id).order_by(BankRunOperation.id).all()]
     return RunDetail(**summary(run).model_dump(), export_preview=_preview(run), issues=issues,
@@ -529,7 +530,7 @@ def confirm_results(db, run_id, import_id, data, actor, *, as_of, policy=POLICY)
     return result
 
 
-def reconcile(db, run, reports):
+def reconcile(db, run, reports, *, policy=POLICY):
     """Count each contract once, even when a rejection is followed by a retry."""
     from .autopay import _payment_evidence
     from .schemas import BillingDraftReview
@@ -538,8 +539,10 @@ def reconcile(db, run, reports):
     payments = {p.id: p for p in db.query(BillingPayment).filter(BillingPayment.id.in_(ids))}
     lines, claims, sessions = _payment_evidence(db, ids)
     owners = claimed_payments(db, ids)
-    student_ids = dict(db.query(BillingAccount.id, BillingAccount.student_id).filter(
-        BillingAccount.id.in_({p.account_id for p in payments.values()})).all())
+    accounts = db.query(BillingAccount.id, BillingAccount.student_id, BillingAccount.academic_start,
+                        BillingAccount.active).filter(BillingAccount.id.in_({p.account_id for p in payments.values()})).all()
+    student_ids = {a.id: a.student_id for a in accounts}
+    active_accounts = {a.id for a in accounts if a.active and a.academic_start == policy.academic_start}
     outcomes = defaultdict(list)
     dates = defaultdict(list)
     for report in reports:
@@ -667,6 +670,14 @@ def reconcile(db, run, reports):
             payment_date=main.payment_date if main else None, retryable=retryable,
             receipts=receipts, payment_notes=payment_notes, debit_dates=dates[saved.contract_no],
             needs_verification=settled and status != 'Recorded')
+        # "unpaid" evidence already checks the owner, claim, version, snapshot,
+        # amount and enrollment integrity. Recheck the raw status as well.
+        if (retryable and group == 'unpaid' and not saved.allocations and main
+                and main.account_id in active_accounts and not changed
+                and all(r.reject_code == 'AT0311' and normalise_result_row(
+                    r.contract_no, r.amount, r.raw_status, r.reject_code)['outcome'] == 'rejected' for r in matches)):
+            row.manual_payment_version = main.version
+            row.coupon_value = main.coupon_value or 0
         row.verified = closed or verified.get(saved.payment_id) == _check_key(row, payments)
         rows.append(row)
     tutor_changes = [change for row in rows for change in row.schedule_changes or [] if change.field == 'Tutor']
@@ -709,7 +720,24 @@ def follow_up(db, run_id, data, actor, *, as_of, holidays, policy=POLICY):
         raise DraftConflict('Refresh the collection and review the current payments.')
     evidence = {'note': data.reason.strip(), 'known': [report.id for report in current.reports]}
     action = data.action
-    if action == 'verify':
+    if action != 'record_manual' and data.payment is not None:
+        raise DraftConflict('Choose one payment action.')
+    if action == 'record_manual':
+        if not data.payment or len(data.payment_ids) != 1 or data.payment.idempotency_key != data.idempotency_key:
+            raise DraftConflict('Review one rejected payment at a time.')
+        payment_id = data.payment_ids[0]
+        row = next((r for r in summary.rows if r.payment_id == payment_id), None)
+        entry = next((r for r in current.export_preview.rows if r.payment_id == payment_id), None)
+        if (not row or not entry or row.manual_payment_version != data.payment.expected_version
+                or Decimal(entry.amount) != data.payment.amount or run.status == 'discarded'):
+            raise DraftConflict('Refresh the bank results before recording this payment.')
+        # The run and its student accounts are locked. Retain the bank claim
+        # and the original report so later imports can surface a second debit.
+        paid = workflow.mutate_payment(db, entry.student.id, payment_id, data.payment, actor,
+            kind='paid', as_of=as_of, policy=policy, bank_override=True)
+        evidence.update(payment_ids=[payment_id], method=paid.received_method, version=paid.version)
+        run.status = 'needs_attention'
+    elif action == 'verify':
         ids = set(data.payment_ids)
         chosen = [row for row in summary.rows if row.payment_id in ids]
         if (not summary.can_close or not chosen or len(ids) != len(chosen)
