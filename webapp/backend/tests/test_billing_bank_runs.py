@@ -572,3 +572,115 @@ def test_changed_lesson_shows_tutors_and_linked_enrollment(env, monkeypatch):
     expected = db.get(BankRun, run['id']).payment_evidence[payment.id]['snapshot_hash']
     assert schedule_changes(payment.snapshot, expected, [enrollment], [lesson], root.student_id) is None
     assert schedule_changes(payment.snapshot, expected, [enrollment], [lesson, makeup], -1) is None
+
+
+def rejected_collection(client, monkeypatch, code='AT0311'):
+    run, _ = submitted(client, prepared(client)[0])
+    monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 30))
+    contract = run['export_preview']['rows'][0]['contract_no']
+    uploaded(client, run, report_for(run, outcomes={contract: ('Rejected', code)}))
+    return client.get(f"/api/billing/autopay/runs/{run['id']}").json()
+
+
+def manual_request(run, key='record-transfer'):
+    entry = run['export_preview']['rows'][0]
+    return dict(action='record_manual', expected_version=run['version'], idempotency_key=key,
+                expected_summary=run['reconciliation']['summary_hash'], payment_ids=[entry['payment_id']],
+                payment=dict(expected_version=entry['payment_version'], amount=int(Decimal(entry['amount'])),
+                             method='bank_transfer', payment_date='2026-11-26', confirmed_received=True,
+                             idempotency_key=key, note='Checked at reception', receipt_reference='TEST-123'))
+
+
+@pytest.mark.parametrize('method', ['cash', 'bank_transfer'])
+def test_rejection_manual_payment_retains_claim_and_verifies_once(env, monkeypatch, method):
+    client, db, _, payment = env
+    run = rejected_collection(client, monkeypatch)
+    url = f"/api/billing/autopay/runs/{run['id']}/follow-up"
+    body = manual_request(run)
+    body['payment']['method'] = method
+    assert run['reconciliation']['rows'][0]['manual_payment_version'] == payment.version
+    response = client.post(url, json=body)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert client.post(url, json=body).json() == result
+    assert result['history'][-1]['kind'] == 'record_manual'
+    row = result['reconciliation']['rows'][0]
+    assert row['payment_status'] == 'Paid' and row['method'] == method and row['needs_verification']
+    assert not row['retryable'] and not row.get('manual_payment_version')
+    assert row['payment_notes'][payment.id] == 'Checked at reception'
+    assert result['reports'][0]['rows'][0]['outcome'] == 'rejected'
+    assert db.query(BankRunClaim).one().payment_id == payment.id
+    assert db.query(BillingOperation).filter_by(kind='paid').count() == 1
+    assert db.get(BillingPayment, payment.id).receipt_reference == 'TEST-123'
+    pref = db.query(BillingPreference).one()
+    assert pref.payment_method == 'autopay' and pref.mandate_ready
+    assert follow(client, run, 'prepare_retry', [payment.id]).status_code == 409
+    assert follow(client, result, 'prepare_retry', [payment.id]).status_code == 409
+    assert client.post(url, json=manual_request(result, 'again')).status_code == 409
+    body['payment']['note'] = 'Different content'
+    assert client.post(url, json=body).status_code == 409
+    verified = follow(client, result, 'verify', [payment.id], 'Checked receipt').json()
+    assert follow(client, verified, 'close', [payment.id], 'Reviewed').json()['reconciliation']['closed']
+
+
+@pytest.mark.parametrize('stage', ['prepared', 'uploaded'])
+def test_rejection_manual_payment_blocked_during_retry(env, monkeypatch, stage):
+    client, db, _, payment = env
+    run = rejected_collection(client, monkeypatch)
+    current = follow(client, run, 'prepare_retry', [payment.id]).json()
+    if stage == 'uploaded':
+        current = follow(client, current, 'submit_retry').json()
+    assert not current['reconciliation']['rows'][0].get('manual_payment_version')
+    for snapshot in (run, current):
+        response = client.post(f"/api/billing/autopay/runs/{run['id']}/follow-up", json=manual_request(snapshot))
+        assert response.status_code == 409
+    assert db.get(BillingPayment, payment.id).status == 'Pending Payment'
+
+
+@pytest.mark.parametrize('case', ['confirmation', 'method', 'amount', 'date', 'version', 'inactive',
+                                  'identity', 'stale', 'other_code', 'changed', 'missing_claim'])
+def test_manual_collection_requires_current_single_verified_rejection(env, monkeypatch, case):
+    client, db, _, payment = env
+    run = rejected_collection(client, monkeypatch, 'AT0066' if case == 'other_code' else 'AT0311')
+    body = manual_request(run)
+    if case == 'confirmation':
+        body['payment']['confirmed_received'] = False
+    elif case == 'method':
+        body['payment']['method'] = 'autopay'
+    elif case == 'amount':
+        body['payment']['amount'] -= 1
+    elif case == 'date':
+        body['payment']['payment_date'] = '2026-12-31'
+    elif case == 'version':
+        body['payment']['expected_version'] += 1
+    elif case == 'inactive':
+        from billing.models import BillingAccount
+        db.get(BillingAccount, payment.account_id).active = False
+    elif case == 'identity':
+        body['payment_ids'] = ['different-payment']
+    elif case == 'stale':
+        body['expected_summary'] = 'stale'
+    elif case == 'changed':
+        payment.version += 1
+    elif case == 'missing_claim':
+        db.query(BankRunClaim).delete()
+    db.commit()
+    response = client.post(f"/api/billing/autopay/runs/{run['id']}/follow-up", json=body)
+    assert response.status_code in (409, 422), response.text
+    assert db.get(BillingPayment, payment.id).status == 'Pending Payment'
+    assert db.query(BankRunOperation).filter_by(kind='record_manual').count() == 0
+
+
+def test_late_debit_after_transfer_requires_review_without_second_payment(env, monkeypatch):
+    client, db, _, payment = env
+    run = rejected_collection(client, monkeypatch)
+    url = f"/api/billing/autopay/runs/{run['id']}"
+    paid = client.post(url + '/follow-up', json=manual_request(run)).json()
+    report = uploaded(client, paid, report_for(paid, batch='000001234', date='2026/11/27'))
+    assert report['rows'][0]['record_status'] == 'review' and not report['can_confirm']
+    assert confirm(client, report)[0].status_code == 409
+    latest = client.get(url).json()
+    assert not latest['reconciliation']['can_close']
+    assert not latest['reconciliation']['rows'][0]['retryable']
+    assert db.query(BillingOperation).filter_by(kind='paid').count() == 1
+    assert db.get(BillingPayment, payment.id).received_method == 'bank_transfer'

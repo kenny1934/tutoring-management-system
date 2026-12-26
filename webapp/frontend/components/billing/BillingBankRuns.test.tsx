@@ -1,3 +1,4 @@
+import { BillingBankReconciliation } from './BillingBankReconciliation';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BillingAutopayExport } from './BillingAutopayExport';
@@ -521,5 +522,127 @@ describe('Autopay exceptions', () => {
     await waitFor(() => expect(within(dialog).getByText('手動轉帳')).toBeVisible());
     expect(within(dialog).getByText('Payment note')).toBeVisible();
     expect(mocks.bankFollowUp).not.toHaveBeenCalled();
+  });
+});
+
+describe('payments after a rejected debit', () => {
+  function rejected() {
+    const report = review();
+    Object.assign(report.rows[0], {outcome:'rejected', reject_code:'AT0311', record_status:'unpaid', reason:'Insufficient funds'});
+    return run({...submitted(), version:3, reports:[report], latest_import:report, reconciliation:{
+      summary_hash:'rejected', closed:false, can_close:false, retry_file:null, retry_submitted:false,
+      rows:[{payment_id:'payment-one', payment_status:'Pending Payment', status:'Rejected', group:'unpaid',
+        manual_payment_version:2, retryable:true, needs_verification:false, receipts:[], debit_dates:[]}]
+    }});
+  }
+  function showCollection(value = rejected(), writable = true) {
+    return render(<BillingBankReconciliation run={value} active writable={writable} disabled={false}
+      onRefresh={mocks.refresh} onBusy={mocks.busy} onReports={vi.fn()} onOpen={vi.fn()} reloadReview={vi.fn()} />);
+  }
+  const record = () => screen.queryByRole('button', {name:'Record payment'});
+  const save = () => screen.getByRole('button', {name:'Record MOP 1,600'});
+  const retry = () => screen.queryByLabelText('Retry Synthetic Student');
+
+  it('records from the saved run footer and refreshes into receipt verification', async () => {
+    await openHistory(rejected());
+    fireEvent.click(await screen.findByRole('button',{name:'Record payment'}));
+    fireEvent.click(screen.getByLabelText(/I checked the bank/));
+    mocks.bankFollowUp.mockImplementationOnce(async (_,body) => {
+      const saved = rejected();
+      saved.version++;
+      saved.reconciliation!.can_close = true;
+      Object.assign(saved.reconciliation!.rows[0], {payment_status:'Paid',retryable:false,method:'bank_transfer',
+        group:'check',needs_verification:true,payment_date:body.payment.payment_date,
+        receipts:['bank_transfer · ' + body.payment.payment_date + ' · 1600']});
+      mocks.bankRun.mockResolvedValue(saved);
+      return saved;
+    });
+    fireEvent.click(save());
+    await screen.findByRole('button',{name:'Check payment (1)'});
+    expect(record()).toBeNull();
+    expect(retry()).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Review Synthetic Student'}));
+    expect(await screen.findByRole('button',{name:'Verify 1 payment'})).toBeEnabled();
+    expect(mocks.bankFollowUp).toHaveBeenCalledOnce();
+  });
+
+  it('keeps retry selection and payment entry mutually exclusive', () => {
+    showCollection();
+    fireEvent.click(retry()!);
+    expect(record()).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Clear'}));
+    fireEvent.click(record()!);
+    expect(retry()).toBeNull();
+    expect(save()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+    expect(retry()).toBeEnabled();
+    expect(mocks.bankFollowUp).not.toHaveBeenCalled();
+  });
+
+  it('requires a server-approved current payment with no retry, report issue or debit', () => {
+    const readOnly = showCollection(rejected(), false);
+    expect(record()).toBeNull();
+    readOnly.unmount();
+    for (const change of [{manual_payment_version:undefined}, {manual_payment_version:3}, {changed:true},
+      {retryable:false}, {payment_status:'Paid'}, {debit_dates:['2026-11-20']}]) {
+      const value = rejected();
+      Object.assign(value.reconciliation!.rows[0],change);
+      const view = showCollection(value);
+      expect(record()).toBeNull();
+      view.unmount();
+    }
+    const value = rejected();
+    value.reconciliation!.retry_file = preview();
+    const view = showCollection(value);
+    expect(record()).toBeNull();
+    expect(screen.getByRole('button',{name:'Mark retry as uploaded'})).toBeDisabled();
+    view.unmount();
+    value.reconciliation!.retry_file = null;
+    value.reports![0].issues = [{code:'CHECK',message:'Check file'}];
+    showCollection(value);
+    expect(record()).toBeNull();
+  });
+
+  it('sends one full transfer, reuses the exact request on lost response and refreshes after confirmation', async () => {
+    showCollection();
+    mocks.bankFollowUp.mockRejectedValueOnce(new Error('Connection interrupted')).mockImplementationOnce(async (_,body) => {
+      const saved = rejected();
+      saved.version++;
+      Object.assign(saved.reconciliation!.rows[0], {payment_status:'Paid',retryable:false,method:'bank_transfer',payment_date:body.payment.payment_date});
+      return saved;
+    });
+    fireEvent.click(record()!);
+    fireEvent.change(screen.getByLabelText('Payment note (optional)'),{target:{value:'Transfer confirmed'}});
+    fireEvent.click(screen.getByLabelText(/I checked the bank/));
+    fireEvent.click(save());
+    const again = await screen.findByRole('button',{name:'Retry save'});
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    const body = mocks.bankFollowUp.mock.calls[0][1];
+    expect(body).toMatchObject({action:'record_manual',payment_ids:['payment-one'],expected_version:3,expected_summary:'rejected',
+      payment:{method:'bank_transfer',amount:1600,note:'Transfer confirmed',confirmed_received:true,expected_version:2,idempotency_key:body.idempotency_key}});
+    fireEvent.click(again);
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
+    expect(mocks.bankFollowUp.mock.calls[1][1]).toEqual(body);
+    expect(screen.getByRole('status')).toHaveTextContent('Bank transfer');
+  });
+
+  it('requires coupon and duplicate receipt checks for cash', async () => {
+    const value = rejected();
+    value.reconciliation!.rows[0].coupon_value = 100;
+    showCollection(value);
+    mocks.bankFollowUp.mockRejectedValueOnce(Object.assign(new Error('This student already has this receipt number.'),{status:409}));
+    fireEvent.click(record()!);
+    fireEvent.click(screen.getByText('Cash'));
+    fireEvent.change(screen.getByLabelText('KMS receipt (optional)'),{target:{value:'MSA-000123'}});
+    fireEvent.click(screen.getByLabelText(/I checked the bank/));
+    expect(save()).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/The coupon was selected/));
+    fireEvent.click(save());
+    const duplicate = await screen.findByLabelText(/I checked KMS/);
+    expect(mocks.bankFollowUp.mock.calls[0][1].payment).toMatchObject({coupon_selected:true,method:'cash',receipt_reference:'MSA-000123'});
+    fireEvent.click(screen.getByLabelText(/I checked the bank/));
+    expect(save()).toBeDisabled();
+    fireEvent.click(duplicate);
+    expect(save()).toBeEnabled();
   });
 });

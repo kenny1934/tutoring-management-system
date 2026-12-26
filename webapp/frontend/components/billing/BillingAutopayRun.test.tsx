@@ -154,7 +154,7 @@ describe('autopay collection review', () => {
     fireEvent.click(dialog.getByRole('checkbox'));
     expect(save).toBeEnabled();
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
-    expect(dialog.getByRole('button', { name: 'Bank file & results' })).toBeVisible();
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Bank file & results' })).toBeVisible());
     expect(mocks.savePreferences).not.toHaveBeenCalled();
   });
 
