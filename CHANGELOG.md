@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.46](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.45...v2.4.46) (2026-12-26)
+
+### Improvements
+
+* **Autopay**: Record cash or a bank transfer for a single fee rejected for insufficient funds without changing future payments.
+* **Bank retries**: Check the selected students and total before uploading a retry file.
+
 ## [2.4.45](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.44...v2.4.45) (2026-12-25)
 
 ### Improvements
