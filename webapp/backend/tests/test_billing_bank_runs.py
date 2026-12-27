@@ -8,6 +8,7 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
 from billing import bank_runs
+from billing.bank_results import REJECTIONS
 from billing.bank_run_models import BankRun, BankRunClaim, BankRunImport, BankRunOperation, BankResultIdentity
 from billing.models import BillingOperation, BillingPayment, BillingPaymentLine, BillingPreference
 from models import Enrollment, SessionLog, Student
@@ -593,11 +594,11 @@ def test_changed_lesson_shows_tutors_and_linked_enrollment(env, monkeypatch):
     assert schedule_changes(payment.snapshot, expected, [enrollment], [lesson, makeup], -1) is None
 
 
-def rejected_collection(client, monkeypatch, code='AT0311'):
+def rejected_collection(client, monkeypatch, code='AT0311', status='Rejected'):
     run, _ = submitted(client, prepared(client)[0])
     monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 30))
     contract = run['export_preview']['rows'][0]['contract_no']
-    uploaded(client, run, report_for(run, outcomes={contract: ('Rejected', code)}))
+    uploaded(client, run, report_for(run, outcomes={contract: (status, code)}))
     return client.get(f"/api/billing/autopay/runs/{run['id']}").json()
 
 
@@ -611,9 +612,10 @@ def manual_request(run, key='record-transfer'):
 
 
 @pytest.mark.parametrize('method', ['cash', 'bank_transfer'])
-def test_rejection_manual_payment_retains_claim_and_verifies_once(env, monkeypatch, method):
+@pytest.mark.parametrize('code', sorted(REJECTIONS))
+def test_rejection_manual_payment_retains_claim_and_verifies_once(env, monkeypatch, method, code):
     client, db, _, payment = env
-    run = rejected_collection(client, monkeypatch)
+    run = rejected_collection(client, monkeypatch, code)
     url = f"/api/billing/autopay/runs/{run['id']}/follow-up"
     body = manual_request(run)
     body['payment']['method'] = method
@@ -658,10 +660,13 @@ def test_rejection_manual_payment_blocked_during_retry(env, monkeypatch, stage):
 
 
 @pytest.mark.parametrize('case', ['confirmation', 'method', 'amount', 'date', 'version', 'inactive',
-                                  'identity', 'stale', 'other_code', 'changed', 'missing_claim'])
+                                  'identity', 'stale', 'unknown', 'conflict', 'changed', 'missing_claim'])
 def test_manual_collection_requires_current_single_verified_rejection(env, monkeypatch, case):
     client, db, _, payment = env
-    run = rejected_collection(client, monkeypatch, 'AT0066' if case == 'other_code' else 'AT0311')
+    run = rejected_collection(client, monkeypatch, 'UNRECOGNIZED' if case == 'unknown' else 'AT0063',
+                              'Successed' if case == 'conflict' else 'Rejected')
+    if case in ('unknown', 'conflict'):
+        assert not run['reconciliation']['rows'][0].get('manual_payment_version')
     body = manual_request(run)
     if case == 'confirmation':
         body['payment']['confirmed_received'] = False

@@ -8,8 +8,9 @@ import { billingAPI } from '@/lib/billing-api';
 import { BillingRenewalCreator } from '@/lib/billing-renewal-create';
 import { renewalSourceFor } from '@/lib/billing-renewal';
 import { invalidateCaches } from '@/lib/hooks';
-import { formatShortDate } from '@/lib/formatters';
-import type { BillingContextBasis, BillingDraftDetail, BillingMethod, BillingPaymentDetail, BillingQueueRow } from '@/types/billing';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { RenewalClasses } from './RenewalClasses';
+import type { StudentBillingContext, BillingContextBasis, BillingDraftDetail, BillingMethod, BillingPaymentDetail, BillingQueueRow } from '@/types/billing';
 import { billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview';
 import { BillingChecks } from './BillingChecks';
 import { BillingPaymentSettings } from './BillingPaymentSettings';
@@ -18,7 +19,7 @@ import { BillingPreview } from './BillingPreview';
 import { BillingSavedDrafts } from './BillingSavedDrafts';
 import { BillingEnrollmentIntake } from './BillingEnrollmentIntake';
 
-export type BillingRenewalAction = { kind: 'renew' } | { kind: 'draft' | 'payment'; id: string };
+export type BillingRenewalAction = { kind: 'renew'; enrollmentId?: number } | { kind: 'draft' | 'payment'; id: string };
 
 /** The renewal workspace and the full journey use the same review and payment controls. */
 export function BillingRenewalPanel({ row, initialAction, onChanged, onCreated, onOpenEnrollment, onActionChange, onBusyChange, onBatchDraftSaved }: {
@@ -40,7 +41,12 @@ export function BillingRenewalPanel({ row, initialAction, onChanged, onCreated, 
   const [action, setAction] = useState(initialAction);
   const [createdPayment, setCreatedPayment] = useState<{ scope: string; payment: BillingPaymentDetail } | null>(null);
   const [basis, setBasis] = useState<BillingContextBasis>('include_pending');
-  const [selection, setSelection] = useState<number[] | null>(null);
+  const [selection, setSelection] = useState<number[] | null>(
+    initialAction.kind === 'renew' && initialAction.enrollmentId ? [initialAction.enrollmentId] : null,
+  );
+  const [previous, setPrevious] = useState<{ scope: string; data: StudentBillingContext }>();
+  const edited = useRef(false);
+  const [pendingClasses, setPendingClasses] = useState<number[] | null>(null);
   const [method, setMethod] = useState<BillingMethod | null | undefined>(undefined);
   const [revision, setRevision] = useState<BillingDraftDetail | null>(null);
   const [intakeDraftId, setIntakeDraftId] = useState<string | null>(
@@ -59,13 +65,24 @@ export function BillingRenewalPanel({ row, initialAction, onChanged, onCreated, 
   useLayoutEffect(() => {
     if (document.activeElement === document.body) body.current?.focus();
   }, [action]);
-  const context = useSWR(action.kind === 'renew' ? ['billing-student-context', scope, studentId, basis, selection] : null,
+  const empty = selection?.length === 0;
+  const context = useSWR(action.kind === 'renew' && !empty ? ['billing-student-context', scope, studentId, basis, selection] : null,
     () => billingAPI.studentContext(studentId, { basis, tutor_id: tutorId, selected_enrollment_ids: selection ?? undefined }), { keepPreviousData: false });
   const source = context.data;
+  const choices = source ?? (previous?.scope === scope && previous.data.basis === basis ? previous.data : undefined);
   const selected = selection ?? source?.selected_enrollment_ids ?? [];
   const recordedMethod = source ? source.recorded_payment_method : row.recorded_payment_method;
   const previewMethod = method === undefined ? recordedMethod ?? null : method;
   const sourceError = context.error ? context.error instanceof Error ? context.error.message : 'Could not load enrollment records.' : undefined;
+
+  function changeClasses(ids: number[]) {
+    if (!choices || busy) return;
+    edited.current = false;
+    setPendingClasses(null);
+    setPrevious({ scope, data: choices });
+    setSelection(ids);
+    setGeneration(value => value + 1);
+  }
 
   function changed() {
     invalidateCaches('enrollments', { studentId });
@@ -74,6 +91,7 @@ export function BillingRenewalPanel({ row, initialAction, onChanged, onCreated, 
   }
 
   function created(payment: BillingPaymentDetail) {
+    edited.current = false;
     setCreatedPayment({ scope, payment });
     setRevision(null); setAction({ kind: 'payment', id: payment.id });
     changed(); onCreated?.(payment);
@@ -91,13 +109,7 @@ export function BillingRenewalPanel({ row, initialAction, onChanged, onCreated, 
 
   const sourceControls = source && <div className="space-y-3">
     <Field label="Count existing enrollments" id="renewal-coverage-basis"><Select value={basis} onChange={event => { setBasis(event.target.value as BillingContextBasis); setSelection(null); }}><option value="include_pending">Paid and unpaid</option><option value="paid_only">Paid only</option></Select></Field>
-    <fieldset className="space-y-2"><legend className="mb-2 text-sm font-semibold">Continuing timetable</legend>
-      {source.slot_candidates.map(slot => {
-        const checked = selected.includes(slot.enrollment_id);
-        return <label key={slot.enrollment_id} className="flex items-start gap-2 rounded border border-line p-3 text-sm"><input className="mt-1" type="checkbox" checked={checked} disabled={checked ? selected.length <= 1 : selected.length >= 2} onChange={event => setSelection((event.target.checked ? [...selected, slot.enrollment_id] : selected.filter(id => id !== slot.enrollment_id)).sort((a, b) => a - b))} /><span>{slot.weekday} {slot.time_slot} @ {slot.location}<span className="mt-1 block text-xs text-ink-subtle">{slot.tutor_name} · Last paid session: {slot.last_paid_original_date ? formatShortDate(slot.last_paid_original_date) : 'Not recorded'}</span></span></label>;
-      })}
-      {selection !== null && <Button size="sm" onClick={() => setSelection(null)}>Reset timetable</Button>}
-    </fieldset>
+    {selection !== null && <Button size="sm" onClick={() => setSelection(null)}>Reset timetable</Button>}
   </div>;
 
   const scenario = revision ? { ...revision.review.scenario, coupon: revision.review.scenario.coupon ? { ...revision.review.scenario.coupon, verified: false } : null } : source?.suggested_request;
@@ -112,18 +124,22 @@ export function BillingRenewalPanel({ row, initialAction, onChanged, onCreated, 
       recordedMethod={recordedMethod} mandateReady={source ? source.mandate_ready : row.mandate_ready} previewMethod={previewMethod}
       onPreviewMethod={action.kind === 'renew' ? setMethod : undefined} onBusyChange={setSettingsBusy} onSaved={() => { void context.mutate(); onChanged(); }} />}
     {action.kind === 'renew' && <>
-      {!source && !sourceError && <p role="status" className="text-sm text-ink-subtle">Loading enrollment records…</p>}
-      {sourceError && <div role="alert" className="space-y-2 text-sm"><p>{sourceError}</p><Button size="sm" onClick={() => context.mutate()}>Retry records</Button></div>}
+      {!revision && choices && choices.slot_candidates.length > 1 && <RenewalClasses source={choices} selected={selected} method={previewMethod}
+        onChange={ids => edited.current ? setPendingClasses(ids) : changeClasses(ids)} />}
+      {pendingClasses && <ConfirmDialog isOpen title="Change classes?" message="Changing classes resets your edits to this renewal."
+        confirmText="Change classes" cancelText="Keep editing" onCancel={() => setPendingClasses(null)} onConfirm={() => changeClasses(pendingClasses)} />}
+      {!empty && !source && !sourceError && <p role="status" className="text-sm text-ink-subtle">Loading enrollment records…</p>}
+      {sourceError && <div role="alert" className="space-y-2 text-sm"><p>{sourceError}</p><Button size="sm" onClick={() => context.mutate()}>Retry records</Button>{selection && !revision && <Button size="sm" onClick={() => setSelection(null)}>Reset timetable</Button>}</div>}
       {source && !previewMethod && <><p className="text-sm text-ink-subtle">Choose Autopay or Manual for this renewal.</p><BillingChecks issues={source.issues} presentation="renewal" /></>}
-      {source && previewMethod && scenario && <BillingPreview onBusyChange={setFormBusy} key={generation} focused embedded initialRequest={{ ...scenario, payment_method: previewMethod }}
+      {source && previewMethod && scenario && <div className="contents" onChangeCapture={() => { edited.current = true; }}><BillingPreview onBusyChange={setFormBusy} key={generation} focused embedded initialRequest={{ ...scenario, payment_method: previewMethod }}
         renewalCreator={onBatchDraftSaved ? undefined : creator.current.value}
         onEnrollmentCreated={onBatchDraftSaved ? undefined : created}
         draftSaveLabel={onBatchDraftSaved ? 'Apply to batch' : undefined}
         focusedPeriodNumber={revision?.review.period.number ?? 1} sourceKey={`${source.source_fingerprint}:${basis}:${selected.join(',')}`} renewalSource={renewalSource} sourceLoading={context.isValidating || !!sourceError} sourceError={sourceError}
-        onRetrySource={() => { void context.mutate(); }} contextIssues={source.issues} editorContent={sourceControls} couponSnapshot={source.coupon_snapshot}
+        onRetrySource={() => { void context.mutate(); }} contextIssues={source.issues} couponSnapshot={source.coupon_snapshot}
         draftContext={{ studentId, basis, selectedEnrollmentIds: selected, sourceFingerprint: source.source_fingerprint }}
         revisionTarget={revision ? { id: revision.id, current_revision: revision.current_revision } : undefined} onCancelRevision={resetRevision}
-        onDraftSaved={draft => { if (onBatchDraftSaved) { onBatchDraftSaved(draft); return; } setSavedRevision(draft.revision); setRevision(null); setAction({ kind: 'draft', id: draft.id }); onChanged(); }} />}
+        onDraftSaved={draft => { if (onBatchDraftSaved) { onBatchDraftSaved(draft); return; } setSavedRevision(draft.revision); setRevision(null); setAction({ kind: 'draft', id: draft.id }); onChanged(); }} /></div>}
       {source && previewMethod && !scenario && <div className="space-y-3"><p className="text-sm">Check the continuing timetable before preparing the renewal.</p><BillingChecks issues={source.issues} presentation="renewal" />{sourceControls}</div>}
     </>}
     {action.kind === 'draft' && options && !options.draft_storage_available && <p className="text-sm text-ink-subtle">Saved drafts are not available right now.</p>}

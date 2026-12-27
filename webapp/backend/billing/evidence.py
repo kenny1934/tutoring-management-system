@@ -12,7 +12,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from models import Enrollment, SessionLog, Student, StudentCoupon, Tutor
-from .calculator import BillingPolicy
+from .calculator import BillingPolicy, period_end
 from .context import EvidenceBlock, EvidenceLesson, build_student_context
 from .schemas import BillingStudent, ImportedCouponSnapshot, PreviewIssue
 
@@ -196,6 +196,19 @@ def load_contexts(db: Session, student_ids: list[int], holidays: set[date], *,
             context = contexts.get(student_id)
             if context is None:
                 continue
+            # A second class already covered for the whole manual period
+            # must not shorten the due class to a monthly payment.
+            if (selected is None and basis == 'include_pending' and preference.payment_method == 'manual'
+                    and context.suggested_request and len(context.selected_enrollment_ids) == 2):
+                due = sorted((slot.first_uncovered_date, slot.enrollment_id)
+                             for slot in context.slot_candidates if slot.selected and slot.first_uncovered_date)
+                if (len(due) == 2 and due[0][0] > policy.transition_end
+                        and due[1][0] > period_end(due[0][0], 2, policy)):
+                    context = contexts[student_id] = build_student_context(
+                        context.student, by_student[student_id], lessons[student_id], holidays,
+                        as_of=as_of, basis=basis, selected_enrollment_ids=[due[0][1]],
+                        coupon_snapshot=coupons.get(student_id), policy=policy,
+                    )
             context.recorded_payment_method = preference.payment_method
             context.mandate_ready = preference.mandate_ready
             context.source_fingerprint = digest([context.source_fingerprint, preference.version,

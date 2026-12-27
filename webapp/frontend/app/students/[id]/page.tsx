@@ -49,6 +49,7 @@ import { HideSupersededToggle, AllSessionsHiddenNote } from "@/components/sessio
 import { ProposalDetailModal } from "@/components/sessions/ProposalDetailModal";
 import { createSessionProposalMap } from "@/lib/proposal-utils";
 import { useAuth } from "@/contexts/AuthContext";
+import { StudentRenewalButton } from "@/components/billing/StudentRenewalButton";
 import { CreateEnrollmentModal } from "@/components/enrollments/CreateEnrollmentModal";
 import { EnrollmentDetailPopover } from "@/components/enrollments/EnrollmentDetailPopover";
 import { useToast } from "@/contexts/ToastContext";
@@ -1100,21 +1101,26 @@ function ProfileTab({
           "bg-raised border border-line rounded-lg p-4 md:col-span-2",
           !isMobile && "paper-texture"
         )}>
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h3 className="text-sm font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wide flex items-center gap-2">
               <BookOpen className="h-4 w-4" />
               Enrollments ({enrollments.length})
             </h3>
-            <Button
-              size="sm"
-              icon={Plus}
-              onClick={onNewEnrollment}
-              disabled={!isAdmin}
-              title={!isAdmin ? "Admin access required" : undefined}
-              className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-            >
-              New
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {enrollments.some(item => (!item.enrollment_type || item.enrollment_type === "Regular") && item.payment_status !== "Cancelled") && (
+                <StudentRenewalButton studentId={student.id} />
+              )}
+              <Button
+                size="sm"
+                icon={Plus}
+                onClick={onNewEnrollment}
+                disabled={!isAdmin}
+                title={!isAdmin ? "Admin access required" : undefined}
+                className="disabled:pointer-events-auto disabled:cursor-not-allowed"
+              >
+                New
+              </Button>
+            </div>
           </div>
           <div className="space-y-2">
             {enrollments.map((enrollment) => (

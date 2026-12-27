@@ -1004,3 +1004,49 @@ def test_current_report_never_hides_unpaid_enrollment(env, monkeypatch):
     rows = queue(client, '2027-01')['rows']
     assert len(rows) == 1 and rows[0]['stage'] == 'awaiting_payment'
     assert not rows[0]['renewal_available']
+
+
+@pytest.mark.parametrize('method', ['manual', 'autopay'])
+def test_already_covered_class_does_not_shorten_manual_renewal(workflow_env, method):
+    from billing.evidence import load_contexts
+    client, session, _ = workflow_env
+    second_class(session)
+    choose_method(client, method=method)
+    coverage(session, date(2027, 1, 29))
+    coverage(session, date(2027, 3, 27), enrollment_id=12, start=date(2026, 9, 5))
+
+    def source(ids=None):
+        return load_contexts(session, [101], set(), as_of=date(2027, 1, 12),
+                             basis='include_pending', selected=ids)[101]
+
+    context = source()
+    assert {slot.enrollment_id for slot in context.slot_candidates} == {11, 12}
+    assert context.suggested_request.payment_method == method
+    assert set(context.selected_enrollment_ids) == ({11} if method == 'manual' else {11, 12})
+    assert set(source([11, 12]).selected_enrollment_ids) == {11, 12}
+    assert context.source_fingerprint == source(context.selected_enrollment_ids).source_fingerprint
+
+
+def test_manual_tuesday_renewal_with_unpaid_sunday_already_enrolled(workflow_env, monkeypatch):
+    from billing.evidence import load_contexts
+    from billing.calculator import preview_billing
+    client, session, _ = workflow_env
+    second_class(session)
+    choose_method(client)
+    tuesday, sunday = (session.get(Enrollment, key) for key in (11, 12))
+    tuesday.assigned_day, sunday.assigned_day = 'Tue', 'Sun'
+    sunday.payment_status = 'Pending Payment'
+    sunday.payment_date = None
+    coverage(session, date(2026, 12, 29), start=date(2026, 9, 1))
+    coverage(session, date(2027, 2, 28), enrollment_id=12, start=date(2026, 9, 6))
+    as_of = date(2026, 12, 22)
+    on_day(monkeypatch, as_of)
+    holidays = {date(2027, 2, 7), date(2027, 2, 9)}
+    source = load_contexts(session, [101], holidays, as_of=as_of, basis='include_pending')[101]
+    assert source.selected_enrollment_ids == [11]
+    assert source.pending_bill_count == 1
+    preview = preview_billing(source.suggested_request, holidays)
+    assert not preview.monthly and preview.payment_method == 'manual'
+    assert preview.periods[0].lesson_count == 7 and preview.periods[0].total_fee == 2800
+    task = only_row(client, '2026-12', row_key='student-101-renewal')
+    assert task['enrollment_ids'] == [11] and task['coverage_through'] == '2027-02-28'

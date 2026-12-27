@@ -575,6 +575,17 @@ describe('payments after a rejected debit', () => {
     return value;
   }
 
+  it('offers a receipt for a confirmed missing agreement when the server permits it', async () => {
+    const value = rejected();
+    Object.assign(value.reports![0].rows[0], { reject_code: 'AT0063', reason: 'Direct debit agreement not found' });
+    openPayment(value);
+    await screen.findByText('Direct debit agreement not found');
+    expect(record()).toBeEnabled();
+    fireEvent.click(record()!);
+    expect(await screen.findByText('Bank transfer')).toBeVisible();
+    expect(mocks.bankFollowUp).not.toHaveBeenCalled();
+  });
+
   it('opens only the requested fee, confirms before preparing and returns to all students', async () => {
     const value = twoStudents();
     openPayment(value);
