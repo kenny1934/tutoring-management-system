@@ -68,12 +68,17 @@ def list_runs(collection_month: str | None = Query(default=None, pattern=r'^\d{4
               db: Session = Depends(get_db)):
     if not bank_runs.storage_enabled():
         return RunList(storage_available=False, writes_available=False, runs=[])
-    query = db.query(BankRun).options(defer(BankRun.workbook), defer(BankRun.payment_evidence))
+    query = db.query(BankRun)
     if collection_month:
         query = query.filter(BankRun.collection_month == collection_month)
     if branch: query = query.filter(BankRun.branch == branch)
     if unfinished:
         query = query.filter(BankRun.status.in_(['prepared', 'submitted', 'needs_attention']))
+        as_of = today()
+        rows = query.order_by(BankRun.collection_month, BankRun.created_at, BankRun.id).all()
+        return translated(lambda: RunList(storage_available=True, writes_available=bank_runs.writes_enabled(),
+            runs=[bank_runs.unfinished_summary(db, row, as_of=as_of, policy=POLICY) for row in rows]))
+    query = query.options(defer(BankRun.workbook), defer(BankRun.payment_evidence))
     rows = query.order_by(BankRun.created_at.desc(), BankRun.id).limit(200).all()
     return translated(lambda: RunList(storage_available=True, writes_available=bank_runs.writes_enabled(),
                                       runs=[bank_runs.summary(row) for row in rows]))

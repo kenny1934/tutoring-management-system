@@ -721,6 +721,13 @@ export interface BillingAutopayBankFile {
 
 export type BillingBankRunStatus = 'prepared' | 'submitted' | 'processed' | 'needs_attention' | 'discarded';
 export interface BillingBankRunSummary extends BillingAutopayExportScope {
+  task?: {
+    action: 'upload' | 'import' | 'report' | 'record' | 'unpaid' | 'dates' | 'check'
+      | 'cancelled' | 'retry' | 'import_retry' | 'close' | 'review';
+    count: number;
+    unpaid_count: number;
+    report_id?: string | null;
+  };
   id: string;
   version: number;
   status: BillingBankRunStatus;

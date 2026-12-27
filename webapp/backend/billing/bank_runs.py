@@ -14,7 +14,7 @@ from .bank_export import bank_amount, preview_export, workbook_bytes
 from .bank_export_schemas import BankExportIssue, BankExportPreview
 from .bank_results import _row as normalise_result_row
 from .bank_run_models import BankRun, BankRunClaim, BankRunImport, BankResultIdentity, BankRunOperation
-from .bank_run_schemas import Reconciliation, ReconciliationRow, RunDetail, RunHistory, RunSummary, ResultReview, ResultRow
+from .bank_run_schemas import Reconciliation, ReconciliationRow, RunDetail, RunHistory, RunSummary, RunTask, ResultReview, ResultRow
 from .calculator import BillingPolicy
 from .drafts import DraftConflict, DraftNotFound, digest, utc
 from .models import BillingAccount, BillingOperation, BillingPayment, utc_now
@@ -134,16 +134,84 @@ def _file_issues(run):
     return []
 
 
-def detail(db, run, *, as_of, policy=POLICY):
-    issues = _file_issues(run)
+class _RunEvidence:
+    """Payment evidence shared by one run's reports and reconciliation in a single read."""
+    def __init__(self, db, frozen):
+        from .autopay import _payment_evidence
+        ids = [part.payment_id for row in frozen.rows for part in row.parts()]
+        self.payments = {p.id: p for p in db.query(BillingPayment).filter(BillingPayment.id.in_(ids))}
+        self.lines, self.claims, self.sessions = _payment_evidence(db, ids)
+        self.owners = claimed_payments(db, ids)
+        self.accounts = db.query(BillingAccount.id, BillingAccount.student_id, BillingAccount.academic_start,
+            BillingAccount.active).filter(BillingAccount.id.in_({p.account_id for p in self.payments.values()})).all()
+        self.student_ids = {a.id: a.student_id for a in self.accounts}
+        self.operations = recorded_payment_operations(db, [p.id for p in self.payments.values() if p.status == 'Paid'])
+
+
+def _review_run(db, run, *, as_of, policy):
     imports = db.query(BankRunImport).filter_by(run_id=run.id).order_by(
         BankRunImport.created_at, BankRunImport.id).all() if run.latest_import_id else []
-    reports = [review_result(db, run, item, as_of=as_of, policy=policy) for item in imports]
+    if not imports:
+        return [], None, None
+    evidence = _RunEvidence(db, _preview(run))
+    reports = [review_result(db, run, item, as_of=as_of, policy=policy, evidence=evidence) for item in imports]
     latest = next((review for review in reports if review.id == run.latest_import_id), None)
-    reconciliation = reconcile(db, run, reports, policy=policy) if reports else None
+    reconciliation = reconcile(db, run, reports, policy=policy, evidence=evidence)
+    return reports, latest, reconciliation
+
+
+def _next_task(run, issues, reports, latest, reconciliation):
+    """Navigation hint only. All financial actions still require fresh evidence."""
+    if run.status in ('processed', 'discarded'):
+        return None
+    if issues or (run.latest_import_id and not latest):
+        return RunTask(action='review')
+    if not reconciliation:
+        if run.status == 'prepared':
+            return RunTask(action='upload')
+        return RunTask(action='import' if run.submitted_at and run.status == 'submitted' else 'review')
+
+    pending = [row for row in reconciliation.rows if not row.verified]
+    unpaid = sum(row.group == 'unpaid' for row in pending)
+    blocked = next((report for report in reports if report.issues), None)
+    if blocked:
+        return RunTask(action='report', report_id=blocked.id, unpaid_count=unpaid)
+    ready = next((report for report in reports if report.ready_count), None)
+    if ready:
+        return RunTask(action='record', count=ready.ready_count, report_id=ready.id, unpaid_count=unpaid)
+    if reconciliation.retry_file and not reconciliation.retry_submitted:
+        return RunTask(action='retry', unpaid_count=unpaid)
+    if unpaid:
+        return RunTask(action='unpaid', count=unpaid)
+    if reconciliation.retry_file:
+        # A retry may cover only part of a collection. Keep other work visible.
+        if all(row.group in ('retry', 'recorded') for row in pending):
+            return RunTask(action='import_retry')
+        return RunTask(action='review')
+    if reconciliation.can_close and not reconciliation.closed:
+        for group in ('check', 'dates', 'cancelled'):
+            count = sum(row.group == group and row.needs_verification for row in pending)
+            if count:
+                return RunTask(action=group, count=count)
+        if all(row.payment_status in ('Paid', 'Cancelled') and
+               (not row.needs_verification or row.verified) for row in reconciliation.rows):
+            return RunTask(action='close')
+    return RunTask(action='review')
+
+
+def unfinished_summary(db, run, *, as_of, policy=POLICY):
+    result = summary(run)
+    result.task = _next_task(run, _file_issues(run), *_review_run(db, run, as_of=as_of, policy=policy))
+    return result
+
+
+def detail(db, run, *, as_of, policy=POLICY):
+    issues = _file_issues(run)
+    reports, latest, reconciliation = _review_run(db, run, as_of=as_of, policy=policy)
+    task = _next_task(run, issues, reports, latest, reconciliation)
     history = [RunHistory(payment_ids=row.result.get('payment_ids', []), note=row.result.get('note'), kind=row.kind, actor_name=row.actor_name, created_at=utc(row.created_at))
                for row in db.query(BankRunOperation).filter_by(run_id=run.id).order_by(BankRunOperation.id).all()]
-    return RunDetail(**summary(run).model_dump(), export_preview=_preview(run), issues=issues,
+    return RunDetail(**summary(run).model_dump(), task=task, export_preview=_preview(run), issues=issues,
         can_submit=writes_enabled() and run.status == 'prepared' and not issues,
         can_discard=writes_enabled() and run.status == 'prepared' and not run.submitted_at,
         can_download=not issues and run.status != 'discarded', can_import_results=writes_enabled() and bool(run.submitted_at)
@@ -289,10 +357,10 @@ def _subset(report, frozen):
         expected[raw['contract_no']] == raw['amount'] for raw in report['rows'])
 
 
-def review_result(db, run, imported, *, as_of, policy=POLICY):
+def review_result(db, run, imported, *, as_of, policy=POLICY, evidence=None):
     if not storage_enabled():
         raise DraftConflict('Saved Autopay runs are not available yet.')
-    from .autopay import _payment_evidence, _shape
+    from .autopay import _shape
     from .schemas import BillingDraftReview
     report = imported.report
     frozen = _preview(run)
@@ -350,13 +418,9 @@ def review_result(db, run, imported, *, as_of, policy=POLICY):
         saved = saved_by_contract.get(raw.get('contract_no'))
         if saved and raw.get('amount') != saved.amount:
             issues.append(_issue('ROW_AMOUNT', 'A bank amount differs from the saved file.', saved.student.id))
-    payment_ids = [part.payment_id for r in frozen.rows for part in r.parts()]
-    payments = {p.id: p for p in db.query(BillingPayment).filter(BillingPayment.id.in_(payment_ids)).all()}
-    accounts = dict(db.query(BillingAccount.id, BillingAccount.student_id).filter(
-        BillingAccount.id.in_({p.account_id for p in payments.values()})).all())
-    lines, claims, sessions = _payment_evidence(db, payment_ids)
-    owners = claimed_payments(db, payment_ids)
-    operations = recorded_payment_operations(db, [p.id for p in payments.values() if p.status == 'Paid'])
+    evidence = evidence or _RunEvidence(db, frozen)
+    payments, accounts, owners = evidence.payments, evidence.student_ids, evidence.owners
+    lines, claims, sessions = evidence.lines, evidence.claims, evidence.sessions
     rows = []
     def check_part(saved, raw, expected_method):
         payment = payments.get(saved.payment_id) if saved else None
@@ -385,7 +449,7 @@ def review_result(db, run, imported, *, as_of, policy=POLICY):
             except BAD_EVIDENCE:
                 valid = False
             if (valid and not issues and outcome == 'collected'
-                    and matches_recorded_collection(payment, saved, debit_date, imported, operations[payment.id])):
+                    and matches_recorded_collection(payment, saved, debit_date, imported, evidence.operations[payment.id])):
                 row.record_status = 'recorded'
                 row.reason = ('Payment already recorded from this bank result' if payment.id in (imported.applied or {})
                               else 'Bank result matches an existing Autopay payment')
@@ -530,19 +594,14 @@ def confirm_results(db, run_id, import_id, data, actor, *, as_of, policy=POLICY)
     return result
 
 
-def reconcile(db, run, reports, *, policy=POLICY):
+def reconcile(db, run, reports, *, policy=POLICY, evidence=None):
     """Count each contract once, even when a rejection is followed by a retry."""
-    from .autopay import _payment_evidence
     from .schemas import BillingDraftReview
     frozen = _preview(run)
-    ids = [part.payment_id for row in frozen.rows for part in row.parts()]
-    payments = {p.id: p for p in db.query(BillingPayment).filter(BillingPayment.id.in_(ids))}
-    lines, claims, sessions = _payment_evidence(db, ids)
-    owners = claimed_payments(db, ids)
-    accounts = db.query(BillingAccount.id, BillingAccount.student_id, BillingAccount.academic_start,
-                        BillingAccount.active).filter(BillingAccount.id.in_({p.account_id for p in payments.values()})).all()
-    student_ids = {a.id: a.student_id for a in accounts}
-    active_accounts = {a.id for a in accounts if a.active and a.academic_start == policy.academic_start}
+    evidence = evidence or _RunEvidence(db, frozen)
+    payments, student_ids, owners = evidence.payments, evidence.student_ids, evidence.owners
+    lines, claims, sessions = evidence.lines, evidence.claims, evidence.sessions
+    active_accounts = {a.id for a in evidence.accounts if a.active and a.academic_start == policy.academic_start}
     outcomes = defaultdict(list)
     dates = defaultdict(list)
     for report in reports:
