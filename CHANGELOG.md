@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.48](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.47...v2.4.48) (2026-12-27)
+
+### Improvements
+
+* **Autopay**: Record cash or a bank transfer for a single fee after a confirmed bank rejection without changing future Autopay payments.
+* **Renewals**: See how far each class is enrolled and choose which classes to renew from Renewals or the student’s profile.
+
 ## [2.4.47](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.46...v2.4.47) (2026-12-27)
 
 ### Improvements
