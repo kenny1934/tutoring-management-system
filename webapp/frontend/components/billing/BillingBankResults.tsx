@@ -13,10 +13,11 @@ import { BillingBankPaymentNotes } from './BillingBankPaymentNotes';
 import { BankRunFooter } from './BankRunFooter';
 import type { BillingBankResultReview, BillingBankResultRow, BillingBankRunDetail } from '@/types/billing';
 
-export function BillingBankResults({ initialReport, onCollection, run, canWrite, disabled, onBusyChange, onRunVersion, onRunRefresh, onReviewChange, onOpenPayment }: {
+export function BillingBankResults({ initialImport, initialReport, onCollection, run, canWrite, disabled, onBusyChange, onRunVersion, onRunRefresh, onReviewChange, onOpenPayment }: {
   onCollection?: () => void;
+  initialImport?: boolean;
   initialReport?: string; run: BillingBankRunDetail; canWrite: boolean; disabled: boolean; onBusyChange: (busy: boolean) => void;
-  onRunVersion: (version: number) => void; onRunRefresh: () => void;
+  onRunVersion: (version: number) => void; onRunRefresh: (recorded?: number) => void;
   onReviewChange?: (review: BillingBankResultReview) => void;
   onOpenPayment?: (paymentId: string, studentId: number, trigger: HTMLButtonElement) => void;
 }) {
@@ -28,7 +29,7 @@ export function BillingBankResults({ initialReport, onCollection, run, canWrite,
   const [picked, setPicked] = useState(initialReport);
   const [review, setReview] = useState<BillingBankResultReview | null>(() => run.reports?.find(r => r.id === initialReport) ?? run.latest_import);
   const [view, setView] = useState<ResultGroup>('ready');
-  const [importerOpen, setImporterOpen] = useState(!run.latest_import);
+  const [importerOpen, setImporterOpen] = useState(!run.latest_import || !!initialImport);
   useLayoutEffect(() => {
     const target = focusAfterImportChange.current;
     if (!target) return;
@@ -78,7 +79,7 @@ export function BillingBankResults({ initialReport, onCollection, run, canWrite,
       if (kind === 'confirm') {
         focusNotice.current = true; setNotice('Payments recorded.');
         for (const row of next.rows) if (row.student) { invalidateCaches('enrollments', { studentId: row.student.id }); invalidateCaches('sessions', { studentId: row.student.id }); }
-        refreshAutopayViews(); onRunRefresh();
+        refreshAutopayViews(); onRunRefresh(review!.ready_count);
       } else if (next.recorded_count > 0 && !next.ready_count) setNotice(next.rows.every(row => row.record_status === 'recorded') ? 'These results are already recorded.' : 'No new payments to record.');
     } catch (error) {
       if (!active.current || abort.signal.aborted) return;

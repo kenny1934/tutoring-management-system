@@ -535,6 +535,19 @@ describe('payments after a rejected debit', () => {
         manual_payment_version:2, retryable:true, needs_verification:false, receipts:[], debit_dates:[]}]
     }});
   }
+  it('opens the exact actionable submission from fresh detail even when a different report was imported last', async () => {
+    const value = rejected();
+    const readyReport = review({id:'first', bank_batch_no:'00001'});
+    value.reports!.unshift(readyReport);
+    value.task = {action:'record', count:1, unpaid_count:0, report_id:readyReport.id};
+    mocks.bankRuns.mockResolvedValue({storage_available:true, writes_available:true, runs:[value]});
+    mocks.bankRun.mockResolvedValue(value);
+    render(<BillingBankFileDialog collectionMonth={value.collection_month} defaultBranch={value.branch}
+      initialRunId={value.id} followTask trigger={{current:null}} onClose={vi.fn()} />);
+    expect(await screen.findByRole('button', {name:'Record 1 payment'})).toBeDisabled();
+    expect(screen.getByRole('button', {name:'All submissions'})).toBeVisible();
+  });
+
   function showCollection(value = rejected(), writable = true) {
     return render(<BillingBankReconciliation run={value} active writable={writable} disabled={false}
       onRefresh={mocks.refresh} onBusy={mocks.busy} onReports={vi.fn()} onOpen={vi.fn()} reloadReview={vi.fn()} />);

@@ -117,6 +117,15 @@ def test_discard_releases_only_unsubmitted_claim_and_invalidates_download(env):
     assert client.post(f"/api/billing/autopay/runs/{run['id']}/discard", json=body).json() == discarded
 
 
+def unfinished_task(client, run):
+    rows = client.get('/api/billing/autopay/runs?unfinished=true').json()['runs']
+    row = next(r for r in rows if r['id'] == run['id'])
+    assert 'reports' not in row and 'reconciliation' not in row
+    task = client.get('/api/billing/autopay/runs/' + run['id']).json()['task']
+    assert row['task'] == task
+    return task
+
+
 def test_unfinished_run_list_excludes_discarded_runs(env):
     client, _, _, _ = env
     discarded, _ = prepared(client)
@@ -127,6 +136,7 @@ def test_unfinished_run_list_excludes_discarded_runs(env):
     all_runs = client.get('/api/billing/autopay/runs').json()['runs']
     assert {run['id'] for run in all_runs} == {discarded['id'], active['id']}
     unfinished = client.get('/api/billing/autopay/runs?unfinished=true').json()['runs']
+    assert unfinished[0]['task']['action'] == 'upload'
     assert [run['id'] for run in unfinished] == [active['id']]
 
 
@@ -241,6 +251,8 @@ def test_global_report_conflicts_block_all_financial_changes(env, monkeypatch, c
         return
     review = uploaded(client, run, report_for(run, **args))
     assert review['issues'] and not review['can_confirm']
+    task = unfinished_task(client, run)
+    assert task['action'] == 'report' and task['report_id'] == review['id']
     assert db.get(BillingPayment, payment.id).status == 'Pending Payment'
     assert db.query(BillingOperation).filter_by(kind='paid').count() == 0
 
@@ -428,13 +440,17 @@ def test_reconcile_partial_reports_retry_and_close(env, monkeypatch):
     rejected = next(r for r in first['export_preview']['rows'] if r['payment_id'] == other.id)
     report = uploaded(client, run, report_for(first, outcomes={rejected['contract_no']: ('Rejected', 'AT0311')}))
     assert report['can_confirm'] and report['ready_count'] == 1
+    assert unfinished_task(client, run) == {
+        'action': 'record', 'count': 1, 'report_id': report['id'], 'unpaid_count': 1}
     assert confirm(client, report)[0].status_code == 200
     current = client.get(url).json()
     assert current['status'] == 'needs_attention'
+    assert unfinished_task(client, run)['action'] == 'unpaid'
     assert follow(client, current, 'prepare_retry', [missing.id]).status_code == 409
     result = follow(client, current, 'prepare_retry', [other.id])
     assert result.status_code == 200, result.text
     current = result.json()
+    assert unfinished_task(client, run)['action'] == 'retry'
     retry_url = url + '/retry-file?version=' + str(current['version'])
     preference = db.query(BillingPreference).filter_by(account_id=other.account_id).one()
     preference.mandate_ready = False
@@ -444,6 +460,7 @@ def test_reconcile_partial_reports_retry_and_close(env, monkeypatch):
     db.commit()
     assert client.get(retry_url).content.startswith(b'PK')
     current = follow(client, current, 'submit_retry').json()
+    assert unfinished_task(client, run)['action'] == 'review'  # another contract is missing
     assert client.get(retry_url).status_code == 409
     second = deepcopy(run)
     second['export_preview']['rows'] = [row for row in run['export_preview']['rows'] if row['payment_id'] != payment.id]
@@ -490,9 +507,11 @@ def test_posting_date_mismatch_requires_explicit_review_and_preserves_receipt(en
     assert summary['can_close'] and summary['rows'][0]['needs_verification'], summary
     assert follow(client, current, 'close', note='Checked posting date.').status_code == 409
     assert summary['rows'][0]['group'] == 'dates'
+    assert unfinished_task(client, run)['action'] == 'dates'
     assert follow(client, current, 'close', [payment.id], 'Needs checking').status_code == 409
     current = follow(client, current, 'verify', [payment.id], 'Verified posting date with receipt.').json()
     assert current['reconciliation']['rows'][0]['verified']
+    assert unfinished_task(client, run)['action'] == 'close'
     result = follow(client, current, 'close', [payment.id], 'Verified posting date with receipt.')
     assert result.status_code == 200, result.text
     assert result.json()['reconciliation']['closed']
@@ -630,6 +649,7 @@ def test_rejection_manual_payment_blocked_during_retry(env, monkeypatch, stage):
     current = follow(client, run, 'prepare_retry', [payment.id]).json()
     if stage == 'uploaded':
         current = follow(client, current, 'submit_retry').json()
+    assert unfinished_task(client, run)['action'] == ('import_retry' if stage == 'uploaded' else 'retry')
     assert not current['reconciliation']['rows'][0].get('manual_payment_version')
     for snapshot in (run, current):
         response = client.post(f"/api/billing/autopay/runs/{run['id']}/follow-up", json=manual_request(snapshot))

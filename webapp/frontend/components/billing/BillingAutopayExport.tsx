@@ -34,7 +34,7 @@ export function BillingAutopayExport({ collectionMonth, defaultBranch, disabled 
   </>;
 }
 
-export function BillingBankFileDialog({ collectionMonth, defaultBranch, trigger, onClose, initialRunId, initialPayment }: { collectionMonth: string; defaultBranch: string; trigger: React.RefObject<HTMLButtonElement | null>; onClose: () => void; initialRunId?: string; initialPayment?: BankPaymentTarget }) {
+export function BillingBankFileDialog({ collectionMonth, defaultBranch, trigger, onClose, initialRunId, initialPayment, followTask }: { collectionMonth: string; defaultBranch: string; trigger: React.RefObject<HTMLButtonElement | null>; onClose: () => void; initialRunId?: string; followTask?: boolean; initialPayment?: BankPaymentTarget }) {
   const [branch, setBranch] = useState<BillingBankBranch | ''>(bankBranch(defaultBranch) ? defaultBranch : '');
   const [initialRun, setInitialRun] = useState(initialRunId);
   const [busy, setBusy] = useState(false);
@@ -54,7 +54,7 @@ export function BillingBankFileDialog({ collectionMonth, defaultBranch, trigger,
   const scopeControls = <div className="flex flex-wrap items-end gap-x-3 gap-y-1"><Field label="Home branch" id={`${id}-branch`} className="w-32"><Select value={branch} disabled={busy} onChange={event => { if (!busyNow.current) { setInitialRun(undefined); setBranch(event.target.value as BillingBankBranch | ''); } }}><option value="">Choose branch</option><option value="MSA">MSA</option><option value="MSB">MSB</option></Select></Field><p className="flex min-h-8 items-center text-base font-semibold">{month}</p></div>;
   return <BankRunFooterContext.Provider value={footerContext}><Modal isOpen title={title} size={payment ? "md" : "xl"} className="[&>div:has([data-bank-run-footer])]:shrink-0" persistent={busy} footer={footerActive ? <div ref={setFooterTarget} data-bank-run-footer /> : undefined} onClose={() => { if (!busyNow.current) onClose(); }}>
     <BillingDraftFocus trigger={trigger}><div className="mx-auto max-w-7xl space-y-4">
-      {branch ? <BillingBankRuns scopeControls={scopeControls} key={`${collectionMonth}:${branch}`} collectionMonth={collectionMonth} branch={branch} initialRunId={initialRun} onBusyChange={changeBusy} renderPrepare={(capabilities, onSaved, onHistory, reportBusy) => <ExportContent collectionMonth={collectionMonth} branch={branch} onBusyChange={reportBusy} runMode={{ ...capabilities, onSaved, onHistory }} />} /> : <>{scopeControls}<p className="text-sm">Choose a branch to preview the bank file.</p></>}
+      {branch ? <BillingBankRuns scopeControls={scopeControls} key={`${collectionMonth}:${branch}`} collectionMonth={collectionMonth} branch={branch} followTask={followTask} initialRunId={initialRun} onBusyChange={changeBusy} renderPrepare={(capabilities, onSaved, onHistory, reportBusy) => <ExportContent collectionMonth={collectionMonth} branch={branch} onBusyChange={reportBusy} runMode={{ ...capabilities, onSaved, onHistory }} />} /> : <>{scopeControls}<p className="text-sm">Choose a branch to preview the bank file.</p></>}
     </div></BillingDraftFocus>
   </Modal></BankRunFooterContext.Provider>;
 }

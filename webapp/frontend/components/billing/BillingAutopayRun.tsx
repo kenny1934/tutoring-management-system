@@ -15,12 +15,12 @@ import { Modal } from '@/components/ui/modal';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLocation } from '@/contexts/LocationContext';
 import { billingToday } from '@/lib/billing-clock';
-import { bankRunStatus } from '@/lib/billing-bank-runs';
+import { BillingRunTasks } from './BillingRunTasks';
 import { billingAPI } from '@/lib/billing-api';
 import { formatMOP, formatShortDate, plural } from '@/lib/formatters';
 import { useDebouncedValue, usePageTitle, useVisibilityAwareInterval } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
-import type { BillingAutopayRow, BillingAutopayStage, BillingBankRunSummary, BillingQueueRow } from '@/types/billing';
+import type { BillingAutopayRow, BillingAutopayStage, BillingQueueRow } from '@/types/billing';
 import { BillingDraftFocus, billingDraftAuthScope } from './BillingDraftReview';
 import { BillingPayments } from './BillingPayments';
 import { BillingChecks } from './BillingChecks';
@@ -256,12 +256,6 @@ function AutopayDetails({ row, trigger, onClose, checking, checkError, onRetry, 
   </Modal>;
 }
 
-function nextBankAction(run: BillingBankRunSummary) {
-  if (!run.submitted_at) return 'Confirm upload';
-  if (!run.latest_import_id) return 'Import results';
-  return run.status === 'needs_attention' ? 'Check results' : 'Review payments';
-}
-
 export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialCollectionMonth?: string }) {
   usePageTitle('Autopay');
   const auth = useAuth();
@@ -305,7 +299,7 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
   useEffect(() => { setRenewal(previous => previous?.scope === selectionScope ? previous : null); }, [selectionScope]);
   const runTrigger = useRef<HTMLButtonElement | null>(null);
   const runScope = JSON.stringify([billingDraftAuthScope(auth), location, requestedMonth]);
-  const [runSelection, setRunSelection] = useState<{ scope: string; payment?: BankPaymentTarget; run: { id?: string; branch: string; collection_month: string } } | null>(null);
+  const [runSelection, setRunSelection] = useState<{ scope: string; tasks?: boolean; payment?: BankPaymentTarget; run: { id?: string; branch: string; collection_month: string } } | null>(null);
   const canOpenRun = auth.isAdmin && !auth.isReadOnly;
   const bankRuns = useSWR(enabled && canOpenRun ? ['billing-unfinished-bank-runs', billingDraftAuthScope(auth)] : null,
     () => billingAPI.bankRuns({ unfinished: true }), { refreshInterval });
@@ -373,8 +367,8 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
     if (!canOpenRun || !current || !target) return;
     openBankRun(target, element, rejectedPayment(row));
   }
-  function openBankRun(run: { id?: string; branch: string; collection_month: string }, element: HTMLButtonElement, payment?: BankPaymentTarget) {
-    runTrigger.current = element; setSelection(null); setRunSelection({ scope: runScope, run, payment });
+  function openBankRun(run: { id?: string; branch: string; collection_month: string }, element: HTMLButtonElement, payment?: BankPaymentTarget, tasks = false) {
+    runTrigger.current = element; setSelection(null); setRunSelection({ scope: runScope, run, payment, tasks });
   }
   function authorisationSaved() {
     closeDetails();
@@ -433,33 +427,15 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
       </div>
     } />
     {(unfinishedRuns.length > 0 || bankRuns.error) && <section aria-labelledby={`${id}-bank-runs`} className="overflow-hidden rounded-lg border border-line bg-paper">
-      <h2 id={`${id}-bank-runs`} className="flex flex-wrap items-center justify-between gap-1 border-b border-line bg-wash px-3 py-2 text-sm font-semibold sm:px-4">
-        {bankRuns.error ? 'Bank runs to finish' : `${plural(unfinishedRuns.length, 'bank run')} to finish`}
+      <h2 id={`${id}-bank-runs`} className="flex flex-wrap items-center justify-between gap-1 px-3 py-3 text-base font-semibold sm:px-4">
+        {bankRuns.error ? 'Bank runs to finish' : `Bank runs to finish (${unfinishedRuns.length})`}
         <span aria-hidden="true" className="text-xs font-normal text-ink-subtle">All branches and months</span>
       </h2>
       {bankRuns.error ? <div role="alert" className="flex flex-wrap items-center gap-2 p-3 text-sm">
         <p>Could not load unfinished bank runs.</p>
         <Button size="sm" variant="quiet" onClick={() => { void bankRuns.mutate(); }}>Retry</Button>
-      </div> : <ul className="divide-y divide-line">{unfinishedRuns.map(run => {
-        const action = bankRuns.data?.writes_available ? nextBankAction(run) : 'View bank run';
-        const label = `${run.branch} ${monthLabel(run.collection_month)}`;
-        const savedDate = formatShortDate(run.created_at);
-        return <li key={run.id}>
-          <button type="button" aria-label={`${action} for ${label}, saved ${savedDate}`} aria-describedby={`${id}-run-${run.id}`}
-            onClick={event => openBankRun(run, event.currentTarget)}
-            className="group grid w-full items-center gap-x-4 gap-y-2 px-3 py-3 text-left text-sm hover:bg-wash focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4 md:grid-cols-[1fr_auto_10rem]">
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <strong className="font-semibold">{label}</strong>
-              <Badge id={`${id}-run-${run.id}`} tone={run.status === 'needs_attention' ? 'warning' : 'neutral'}>{bankRunStatus[run.status]}</Badge>
-            </span>
-            <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <span className="tabular-nums">{plural(run.payment_count, 'payment')}</span>
-              <span className="text-xs text-ink-subtle">Saved {savedDate}</span>
-            </span>
-            <span className="flex items-center justify-end gap-1 font-semibold text-accent-ink group-hover:underline">{action}<ChevronRight className="size-4" aria-hidden /></span>
-          </button>
-        </li>;
-      })}</ul>}
+      </div> : <BillingRunTasks id={id} runs={unfinishedRuns} writable={!!bankRuns.data?.writes_available}
+        onOpen={(run, trigger) => openBankRun(run, trigger, undefined, true)} />}
     </section>}
     <div className="grid grid-cols-1 items-end gap-3 min-[380px]:grid-cols-2 sm:grid-cols-[11rem_10rem_minmax(0,1fr)]"><Field label="Collection month" id={`${id}-month`} error={monthError || undefined}><Input type="month" min={firstMonth} max={lastMonth} disabled={!rangeReady} value={requestedMonth} onChange={event => setMonth(event.target.value)} /></Field><Field label="Teaching branch" id={`${id}-branch`}><Select value={branch} onChange={event => setSelectedLocation(event.target.value)}><option>All Locations</option>{branches.map(value => <option key={value}>{value}</option>)}</Select></Field><Field label="Find a student" id={`${id}-search`} className="col-span-full sm:col-span-1"><Input value={search} placeholder="Name or student number" onChange={event => setSearch(event.target.value)} /></Field></div>
     {options.isLoading && <p role="status" className="text-sm text-ink-subtle">Loading collection dates…</p>}
@@ -494,6 +470,11 @@ export function BillingAutopayRun({ initialCollectionMonth = '' }: { initialColl
     </section>
     {selected && <AutopayDetails key={`${selectionScope}:${selected.key}`} row={selected} onRecordsChanged={renewalChanged} onReview={reviewAvailable(selected) ? element => openRenewal(selected, element, true) : undefined} onPrepare={prepareAvailable(selected) ? element => openRenewal(selected, element) : undefined} trigger={trigger} checking={state.isValidating} checkError={state.error ? state.error instanceof Error ? state.error.message : 'Could not refresh this collection.' : undefined} onRetry={() => { void state.mutate(); }} onClose={closeDetails} authorisationOpen={selection?.authorisation} preferencesAvailable={preferencesAvailable} canEditAuthorisation={canEditAuthorisation} onSaved={authorisationSaved} onOpenRun={canOpenRun && bankTarget(selected) ? element => openBank(selected, element) : undefined} />}
     {enabled && renewal?.scope === selectionScope && (renewal.reviewingRecords || canPrepare) && <BillingRenewalWorkspace key={`${selectionScope}:${renewal.row.key}`} row={renewal.row} initialAction={renewal.action} allowPreparation={canPrepare} trigger={renewalTrigger} onClose={closeRenewal} onChanged={renewalChanged} />}
-    {canOpenRun && runSelection?.scope === runScope && <BillingBankFileDialog key={`${runScope}:${runSelection.run.id || 'new'}`} collectionMonth={runSelection.run.collection_month} defaultBranch={runSelection.run.branch} initialRunId={runSelection.run.id} initialPayment={runSelection.payment} trigger={runTrigger} onClose={() => { setRunSelection(null); requestAnimationFrame(() => { if (runTrigger.current?.isConnected) runTrigger.current.focus(); else document.getElementById(`${id}-${stage}-tab`)?.focus(); }); }} />}
+    {canOpenRun && runSelection?.scope === runScope && <BillingBankFileDialog key={`${runScope}:${runSelection.run.id || 'new'}`} collectionMonth={runSelection.run.collection_month} defaultBranch={runSelection.run.branch} initialRunId={runSelection.run.id} followTask={runSelection.tasks} initialPayment={runSelection.payment} trigger={runTrigger} onClose={() => { setRunSelection(null);
+      requestAnimationFrame(() => {
+        const row = runSelection.tasks ? document.getElementById(`${id}-run-${runSelection.run.id}`) : runTrigger.current;
+        const target = row?.isConnected && !row.closest('[inert]') ? row : runSelection.tasks && document.getElementById(id + '-closing');
+        (target || document.getElementById(`${id}-${stage}-tab`))?.focus();
+      }); }} />}
   </div></PageSurface>;
 }

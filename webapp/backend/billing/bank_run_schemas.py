@@ -85,7 +85,16 @@ class ResultReview(BaseModel):
     can_confirm: bool
 
 
+class RunTask(BaseModel):
+    action: Literal['upload', 'import', 'report', 'record', 'unpaid', 'dates', 'check',
+                    'cancelled', 'retry', 'import_retry', 'close', 'review']
+    count: int = 0
+    unpaid_count: int = 0
+    report_id: str | None = None
+
+
 class RunSummary(BaseModel):
+    task: RunTask | None = Field(default=None, exclude_if=lambda value: value is None)
     id: str
     version: int
     status: RunStatus

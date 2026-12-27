@@ -185,6 +185,42 @@ describe('autopay collection review', () => {
     expect(mocks.savePreferences).not.toHaveBeenCalled();
   });
 
+  it('keeps older actions visible, separates imports and collapses only verified collections', async () => {
+    mocks.autopay.mockResolvedValue(response([], { collection_month: '2026-12' }));
+    const saved = { branch: 'MSA', collection_month: '2026-11', payment_count: 5,
+      created_at: '2026-11-28T12:55:00Z', status: 'needs_attention' };
+    mocks.bankRuns.mockResolvedValue({ storage_available: true, writes_available: true, runs: [
+      { ...saved, id: 'new', collection_month: '2026-12', task: { action: 'record', count: 2, unpaid_count: 1 } },
+      { ...saved, id: 'close', task: { action: 'close' } },
+      { ...saved, id: 'retry', task: { action: 'import_retry' } },
+      { ...saved, id: 'older', task: { action: 'unpaid', count: 3 } },
+    ] });
+    show('2026-12');
+    const attention = await screen.findByRole('region', {name: 'Needs attention (2)'});
+    const rows = within(attention).getAllByRole('button');
+    expect(rows[0]).toHaveAccessibleName(/Review unpaid \(3\) for MSA Nov/);
+    expect(rows[1]).toHaveAccessibleName(/Record 2 payments for MSA Dec/);
+    expect(rows[1]).toHaveAccessibleDescription(/1 unpaid/);
+    const waiting = screen.getByRole('region', {name: 'Awaiting bank results (1)'});
+    expect(within(waiting).getByRole('button', {name: /Import retry results/})).toBeVisible();
+    const toggle = screen.getByRole('button', {name: 'Ready to close (1)'});
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', {name: /Close collection/})).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', {name: /Close collection/})).toBeVisible();
+  });
+
+  it('opens the only remaining group and respects disabled writes', async () => {
+    mocks.autopay.mockResolvedValue(response([], { collection_month: '2026-12' }));
+    mocks.bankRuns.mockResolvedValue({ storage_available: true, writes_available: false, runs: [
+      { id: 'done', branch: 'MSA', collection_month: '2026-11', payment_count: 2,
+        created_at: '2026-11-28T12:55:00Z', status: 'needs_attention', task: { action: 'close' } },
+    ] });
+    show('2026-12');
+    expect(await screen.findByRole('button', {name: 'Ready to close (1)'})).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', {name: /View bank run for MSA/})).toBeVisible();
+  });
+
   it('shows unfinished runs across months and branches and opens the exact run', async () => {
     mocks.autopay.mockResolvedValue(response([], { collection_month: '2026-12' }));
     mocks.location.mockReturnValue({ selectedLocation: 'MSB', locations: ['MSA', 'MSB'], setSelectedLocation: mocks.setLocation });
@@ -197,7 +233,7 @@ describe('autopay collection review', () => {
         { ...uploaded, id: 'closed', status: 'processed' }] : [] }));
 
     show('2026-12');
-    const panel = await screen.findByRole('region', { name: '4 bank runs to finish' });
+    const panel = await screen.findByRole('region', { name: 'Bank runs to finish (4)' });
     expect(panel.compareDocumentPosition(screen.getByLabelText('Collection month')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(panel).getAllByRole('listitem')).toHaveLength(4);
     expect(within(panel).getByRole('button', { name: /Import results for MSB/ })).toBeVisible();

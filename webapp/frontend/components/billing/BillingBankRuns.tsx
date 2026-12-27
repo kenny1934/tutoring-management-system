@@ -12,12 +12,13 @@ import { BillingBankRunDetails } from './BillingBankRunDetails';
 export type BankFileMetadata = Omit<BillingAutopayBankFile, 'blob'>;
 export type SavedBankRun = { run: BillingBankRunDetail; downloaded?: BankFileMetadata; error?: string };
 
-export function BillingBankRuns({ scopeControls, collectionMonth, branch, onBusyChange, renderPrepare, initialRunId }: {
+export function BillingBankRuns({ scopeControls, collectionMonth, branch, onBusyChange, renderPrepare, initialRunId, followTask }: {
   scopeControls: ReactNode;
   collectionMonth: string;
   branch: BillingAutopayExportScope['branch'];
   onBusyChange: (busy: boolean) => void;
   initialRunId?: string;
+  followTask?: boolean;
   renderPrepare: (capabilities: Pick<BillingBankRunList, 'storage_available' | 'writes_available'>, onSaved: (value: SavedBankRun) => void, onHistory: () => void, onBusyChange: (busy: boolean) => void) => ReactNode;
 }) {
   const [view, setView] = useState<'prepare' | 'history'>(initialRunId ? 'history' : 'prepare');
@@ -25,7 +26,7 @@ export function BillingBankRuns({ scopeControls, collectionMonth, branch, onBusy
   const [generation, setGeneration] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<{ id: string; seed?: SavedBankRun } | null>(initialRunId ? { id: initialRunId } : null);
+  const [selected, setSelected] = useState<{ id: string; followTask?: boolean; seed?: SavedBankRun } | null>(initialRunId ? { id: initialRunId, followTask } : null);
   const busy = useRef(false);
   const workspace = useRef<HTMLDivElement | null>(null);
   const reportBusy = useCallback((value: boolean) => { busy.current = value; onBusyChange(value); }, [onBusyChange]);
@@ -47,7 +48,7 @@ export function BillingBankRuns({ scopeControls, collectionMonth, branch, onBusy
     {loading && <p role="status" className="text-sm text-ink-subtle">Loading bank runs…</p>}
     {error && <div role="alert" className="space-y-2 text-sm"><p>{error}</p><Button size="sm" onClick={() => setGeneration(value => value + 1)}>Retry bank runs</Button></div>}
     {!loading && !error && list && (view === 'prepare' ? renderPrepare(list, openSaved, () => { if (!busy.current) setView('history'); }, reportBusy) : !list.storage_available ? <p className="text-sm text-ink-subtle">Run history is not available yet.</p> : selected ? <>
-      <BillingBankRunDetails back={<Button size="sm" variant="quiet" icon={ArrowLeft} onClick={() => { if (!busy.current) { setSelected(null); workspace.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus(); } }}>Run history</Button>} key={selected.id} id={selected.id} scope={{ collection_month: collectionMonth, branch }} initial={selected.seed} canWrite={list.writes_available} onBusyChange={reportBusy} onChanged={update} />
+      <BillingBankRunDetails followTask={selected.followTask} back={<Button size="sm" variant="quiet" icon={ArrowLeft} onClick={() => { if (!busy.current) { setSelected(null); workspace.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus(); } }}>Run history</Button>} key={selected.id} id={selected.id} scope={{ collection_month: collectionMonth, branch }} initial={selected.seed} canWrite={list.writes_available} onBusyChange={reportBusy} onChanged={update} />
     </> : <>
       <div className="flex justify-end"><Button size="sm" icon={RefreshCw} onClick={() => setGeneration(value => value + 1)}>Refresh history</Button></div>
       {list.runs.length ? <div className="divide-y divide-line rounded border border-line">{list.runs.map(run => <RunRow key={run.id} run={run} onOpen={() => setSelected({ id: run.id })} />)}</div> : <p className="text-sm text-ink-subtle">No saved bank runs for this month and branch.</p>}
