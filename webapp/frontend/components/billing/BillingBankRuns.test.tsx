@@ -580,8 +580,9 @@ describe('payments after a rejected debit', () => {
     Object.assign(value.reports![0].rows[0], { reject_code: 'AT0063', reason: 'Direct debit agreement not found' });
     openPayment(value);
     await screen.findByText('Direct debit agreement not found');
-    expect(record()).toBeEnabled();
-    fireEvent.click(record()!);
+    const button = await screen.findByRole('button', { name: 'Record payment' });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
     expect(await screen.findByText('Bank transfer')).toBeVisible();
     expect(mocks.bankFollowUp).not.toHaveBeenCalled();
   });
