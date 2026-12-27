@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.47](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.46...v2.4.47) (2026-12-27)
+
+### Improvements
+
+* **Autopay**: Open a rejected payment from the student’s row to record a manual payment or prepare a bank retry.
+* **Bank runs**: See older collections that need attention first and open the next step directly.
+
 ## [2.4.46](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.45...v2.4.46) (2026-12-26)
 
 ### Improvements
