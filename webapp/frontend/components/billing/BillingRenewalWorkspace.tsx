@@ -34,6 +34,7 @@ export function BillingRenewalWorkspace({ row, initialAction, trigger, onClose, 
   const intakeOnly = allowPreparation && row.origin === 'draft' && !!row.draft_id && !row.enrollment_ids.length && !enrollments.length;
   const firstAction = !allowPreparation ? null : initialAction ?? (intakeOnly ? { kind: 'draft' as const, id: row.draft_id! } : null);
   const [enrollmentId, setEnrollmentId] = useState<number | null>(enrollments[0]?.enrollment_id ?? row.enrollment_ids[0] ?? null);
+  const choseEnrollment = useRef(false);
   const [action, setAction] = useState<BillingRenewalAction | null>(firstAction);
   const [panelAction, setPanelAction] = useState<BillingRenewalAction | null>(firstAction);
   const [tab, setTab] = useState<'details' | 'renewal'>(firstAction ? 'renewal' : 'details');
@@ -104,11 +105,11 @@ export function BillingRenewalWorkspace({ row, initialAction, trigger, onClose, 
     setDirty(false); setShowSuccess(false);
     setAction(next); setPanelAction(next); setTab('renewal');
   }
-  function renew() {
+  function renew(id?: number) {
     if (busy) return;
     if (created) return;
     if (action && (panelAction?.kind === 'renew' || panelAction?.kind === 'draft')) { setTab('renewal'); return; }
-    open(row.origin === 'draft' && row.draft_id ? { kind: 'draft', id: row.draft_id } : { kind: 'renew' });
+    open(row.origin === 'draft' && row.draft_id ? { kind: 'draft', id: row.draft_id } : { kind: 'renew', enrollmentId: choseEnrollment.current ? id : undefined });
   }
   function closePanel() {
     if (busy) return;
@@ -190,7 +191,7 @@ export function BillingRenewalWorkspace({ row, initialAction, trigger, onClose, 
           aria-labelledby={tabbed ? `${id}-details-tab` : undefined} hidden={tabbed && tab !== 'details'}
           className={cn('min-w-0 flex-1 flex-col outline-none', split && 'w-[22rem] flex-none', (!tabbed || tab === 'details') && 'flex')}>
           {detailTitle && <h3 className="mb-2 text-sm font-semibold">{detailTitle}</h3>}
-          {ids.length > 1 && <Field label="Enrollment details" id={`${id}-enrollment`} className="mb-2"><Select value={enrollmentId ?? ''} disabled={busy} onChange={event => setEnrollmentId(Number(event.target.value))}>{ids.map(value => {
+          {ids.length > 1 && <Field label="Enrollment details" id={`${id}-enrollment`} className="mb-2"><Select value={enrollmentId ?? ''} disabled={busy} onChange={event => { choseEnrollment.current = true; setEnrollmentId(Number(event.target.value)); }}>{ids.map(value => {
             const item = enrollments.find(enrollment => enrollment.enrollment_id === value);
             return <option key={value} value={value}>{item ? `${item.weekday ?? 'Day to confirm'} ${item.time_slot ?? ''} @ ${item.location ?? ''}` : `Enrollment #${value}`}</option>;
           })}</Select></Field>}
@@ -201,7 +202,7 @@ export function BillingRenewalWorkspace({ row, initialAction, trigger, onClose, 
               enrollmentId={enrollmentId} compact={split} onClose={() => dismiss()}
               showRenewalActions={row.origin === 'legacy'} onStatusChange={changed}
               onCreateBillingRenewal={canRenew && !preparing ? renew : undefined} onOpenBillingPayment={!allowPreparation ? undefined : paymentId => open({ kind: 'payment', id: paymentId })} />
-              : <div className="space-y-3 rounded border border-line p-4"><p className="text-sm">No enrollment is available to open.</p>{canRenew && !preparing && <Button onClick={renew}>Review renewal</Button>}</div>}
+              : <div className="space-y-3 rounded border border-line p-4"><p className="text-sm">No enrollment is available to open.</p>{canRenew && !preparing && <Button onClick={() => renew()}>Review renewal</Button>}</div>}
           </div>
         </div>}
         <AnimatePresence initial={false}>

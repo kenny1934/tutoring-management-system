@@ -733,7 +733,7 @@ def reconcile(db, run, reports, *, policy=POLICY, evidence=None):
         # amount and enrollment integrity. Recheck the raw status as well.
         if (retryable and group == 'unpaid' and not saved.allocations and main
                 and main.account_id in active_accounts and not changed
-                and all(r.reject_code == 'AT0311' and normalise_result_row(
+                and matches and all(normalise_result_row(
                     r.contract_no, r.amount, r.raw_status, r.reject_code)['outcome'] == 'rejected' for r in matches)):
             row.manual_payment_version = main.version
             row.coupon_value = main.coupon_value or 0

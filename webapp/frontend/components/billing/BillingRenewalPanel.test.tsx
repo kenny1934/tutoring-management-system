@@ -65,6 +65,32 @@ describe('renewal panel handoffs', () => {
     expect(mocks.payments.mock.lastCall![0].initialDetail).toBeUndefined();
   });
 
+  it('shows the covered class and recalculates only the selected classes without changing Manual', async () => {
+    const slots = ['Sun', 'Tue'].map((weekday, index) => ({
+      enrollment_id: 10 + index, weekday, time_slot: '10:00 - 11:30', location: 'MSA',
+      tutor_name: 'Tutor', selected: !!index, last_paid_original_date: null,
+      last_retained_original_date: index ? '2026-12-29' : '2027-02-28',
+      first_uncovered_date: index ? '2027-01-05' : '2027-03-07',
+    }));
+    mocks.context.mockImplementation(async (_, params) => ({ ...context(), recorded_payment_method: 'manual',
+      selected_enrollment_ids: params.selected_enrollment_ids ?? [11], slot_candidates: slots }));
+    show();
+    const sunday = await screen.findByRole('checkbox', { name: /Sun/ });
+    expect(sunday).not.toBeChecked();
+    expect(screen.getByText('Enrolled through Feb 28, 2027')).toBeVisible();
+    expect(screen.getByText('Every 2 months')).toBeVisible();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Tue/ }));
+    expect(screen.queryByLabelText('Focused calculation')).toBeNull();
+    fireEvent.click(sunday);
+    await screen.findByLabelText('Focused calculation');
+    expect(mocks.preview.mock.lastCall![0].draftContext.selectedEnrollmentIds).toEqual([10]);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Tue/ }));
+    await screen.findByLabelText('Focused calculation');
+    expect(screen.getByText('Monthly')).toBeVisible();
+    expect(mocks.preview.mock.lastCall![0]).toMatchObject({ initialRequest: { payment_method: 'manual' },
+      draftContext: { selectedEnrollmentIds: [10, 11] } });
+  });
+
   it('uses the queue coverage basis and waits for an explicit unknown-method choice', async () => {
     show();
     await screen.findByText('Choose Autopay or Manual for this renewal.');
