@@ -123,7 +123,7 @@ def test_submission_changes_only_public_follow_up_not_raw_financial_readiness(ru
 
 
 @pytest.mark.parametrize('outcome,expected', [
-    ('collected', 'record_payment'), ('rejected', 'rejected'), ('unknown', 'review'),
+    ('collected', 'record_payment'), ('rejected', 'rejected'), ('unknown', 'review'), ('failed', 'rejected'),
 ])
 def test_results_require_follow_up_before_financial_recording(run_env, outcome, expected):
     client, db, _actor, clock = run_env
@@ -131,7 +131,7 @@ def test_results_require_follow_up_before_financial_recording(run_env, outcome, 
     saved, _ = prepare(client)
     saved, _ = uploaded(client, saved)
     clock[0] = date(2026, 11, 22)
-    statuses = {'collected': ('Successed', ''), 'rejected': ('Rejected', 'AT0311'), 'unknown': ('?', '')}
+    statuses = {'failed': ('交易失敗', 'NEWCODE'), 'collected': ('Successed', ''), 'rejected': ('Rejected', 'AT0311'), 'unknown': ('?', '')}
     rows = native_rows(saved, status=statuses[outcome][0], code=statuses[outcome][1])
     reviewed = import_result(client, saved, source(saved, rows=rows))
     result, row = annotated(client, value, saved, expected)

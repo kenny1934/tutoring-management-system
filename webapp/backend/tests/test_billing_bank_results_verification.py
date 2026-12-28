@@ -226,3 +226,26 @@ def test_nonzero_service_charge_is_held_without_inventing_net_tuition():
     result = parse_bank_report(html_report(service_charge='1.00', credit_amount='4799.00'))
     assert result['total_amount'] == result['successful_amount'] == '4800.00'
     assert result['issues']
+
+
+@pytest.mark.parametrize('status,code', [('交易失敗', 'NEWCODE'), ('Failed', ''), ('Rejected', 'NEWCODE'),
+                                        ('FAILURE', 'NEWCODE')])
+def test_explicit_failure_does_not_require_a_known_reason(status, code):
+    rows = [(c, a, status, code) for c, a, _, _ in BASE_ROWS]
+    result = parse_bank_report(html_report(rows=rows, language='zh', success_count=0,
+        successful='0.00', failed_count=2, failed='4800.00'))
+    assert not result['issues']
+    assert all(row['outcome'] == 'rejected' and row['raw_status'] == status
+               and row['reject_code'] == code for row in result['rows'])
+    if status == '交易失敗':
+        # Same synthetic file parsed with 2.4.48, before explicit status support.
+        assert result['report_hash'] == '2a607d76727b713ea183e9f682de9f80e88347bf8453069fef5b4ef4f5fea321'
+
+
+def test_saved_unknown_failure_cannot_bypass_bank_totals():
+    from billing.bank_results import reviewed_report
+    report = parse_bank_report(html_report(rows=[(c, a, '?', 'NEWCODE') for c, a, _, _ in BASE_ROWS]))
+    assert not report['issues']
+    report['rows'][0]['raw_status'] = '交易失敗'
+    assert 'REJECTED_SUMMARY' in {issue['code'] for issue in reviewed_report(report)['issues']}
+    assert report['rows'][0]['outcome'] == 'unknown'

@@ -442,11 +442,19 @@ def test_reconcile_partial_reports_retry_and_close(env, monkeypatch):
     report = uploaded(client, run, report_for(first, outcomes={rejected['contract_no']: ('Rejected', 'AT0311')}))
     assert report['can_confirm'] and report['ready_count'] == 1
     assert unfinished_task(client, run) == {
-        'action': 'record', 'count': 1, 'report_id': report['id'], 'unpaid_count': 1}
+        'action': 'record', 'count': 1, 'report_id': report['id'], 'unpaid_count': 2}
     assert confirm(client, report)[0].status_code == 200
     current = client.get(url).json()
     assert current['status'] == 'needs_attention'
-    assert unfinished_task(client, run)['action'] == 'unpaid'
+    task = unfinished_task(client, run)
+    assert (task['action'], task['count']) == ('unpaid', 2)
+    absent = next(row for row in current['reconciliation']['rows'] if row['payment_id'] == missing.id)
+    assert absent['group'] == 'unpaid' and absent['status'] == 'Missing from reports'
+    assert not absent['retryable'] and not absent.get('manual_payment_version')
+    body = manual_request(current)
+    body['payment_ids'] = [missing.id]
+    body['payment']['expected_version'] = missing.version
+    assert client.post(url + '/follow-up', json=body).status_code == 409
     assert follow(client, current, 'prepare_retry', [missing.id]).status_code == 409
     result = follow(client, current, 'prepare_retry', [other.id])
     assert result.status_code == 200, result.text
@@ -461,7 +469,8 @@ def test_reconcile_partial_reports_retry_and_close(env, monkeypatch):
     db.commit()
     assert client.get(retry_url).content.startswith(b'PK')
     current = follow(client, current, 'submit_retry').json()
-    assert unfinished_task(client, run)['action'] == 'review'  # another contract is missing
+    task = unfinished_task(client, run)
+    assert (task['action'], task['count']) == ('unpaid', 1)  # another contract is missing
     assert client.get(retry_url).status_code == 409
     second = deepcopy(run)
     second['export_preview']['rows'] = [row for row in run['export_preview']['rows'] if row['payment_id'] != payment.id]
@@ -664,7 +673,7 @@ def test_rejection_manual_payment_blocked_during_retry(env, monkeypatch, stage):
 def test_manual_collection_requires_current_single_verified_rejection(env, monkeypatch, case):
     client, db, _, payment = env
     run = rejected_collection(client, monkeypatch, 'UNRECOGNIZED' if case == 'unknown' else 'AT0063',
-                              'Successed' if case == 'conflict' else 'Rejected')
+                              'Successed' if case == 'conflict' else 'Pending' if case == 'unknown' else 'Rejected')
     if case in ('unknown', 'conflict'):
         assert not run['reconciliation']['rows'][0].get('manual_payment_version')
     body = manual_request(run)
@@ -709,3 +718,33 @@ def test_late_debit_after_transfer_requires_review_without_second_payment(env, m
     assert not latest['reconciliation']['rows'][0]['retryable']
     assert db.query(BillingOperation).filter_by(kind='paid').count() == 1
     assert db.get(BillingPayment, payment.id).received_method == 'bank_transfer'
+
+
+@pytest.mark.parametrize('action', ['record_manual', 'prepare_retry'])
+def test_previously_unrecognised_failure_allows_either_existing_action(env, monkeypatch, action):
+    client, db, _, payment = env
+    run = rejected_collection(client, monkeypatch, 'NEWCODE', '交易失敗')
+    imported = db.query(BankRunImport).one()
+    saved = deepcopy(imported.report)
+    saved['rows'][0].update(outcome='unknown', reason='Check the bank result')
+    imported.report = saved
+    db.commit()
+    url = f"/api/billing/autopay/runs/{run['id']}"
+    current = client.get(url).json()
+    row = current['reconciliation']['rows'][0]
+    assert row['retryable'] and row['manual_payment_version'] == payment.version
+    assert current['task']['action'] == 'unpaid'
+    contract = current['export_preview']['rows'][0]['contract_no']
+    repeated = uploaded(client, current, report_for(current, outcomes={contract: ('交易失敗', 'NEWCODE')}))
+    assert repeated['id'] == imported.id and repeated['rows'][0]['outcome'] == 'rejected'
+    assert db.query(BankRunImport).one().report == saved
+    if action == 'record_manual':
+        response = client.post(url + '/follow-up', json=manual_request(current))
+        assert response.status_code == 200, response.text
+        assert db.get(BillingPayment, payment.id).received_method == 'bank_transfer'
+        assert follow(client, response.json(), 'prepare_retry', [payment.id]).status_code == 409
+    else:
+        response = follow(client, current, 'prepare_retry', [payment.id])
+        assert response.status_code == 200, response.text
+        assert response.json()['reconciliation']['retry_file']['payment_count'] == 1
+        assert client.post(url + '/follow-up', json=manual_request(response.json())).status_code == 409

@@ -27,7 +27,7 @@ export function BillingBankRunDetails({ back, id, scope, initial, followTask, ca
   const [run, setRun] = useState<BillingBankRunDetail | null>(() => initial ? checkBankRun(initial.run, id, scope) : null);
   const [tab, setTab] = useState<'collection' | 'reports' | 'activity'>('collection');
   const [reportId, setReportId] = useState<string>();
-  const [importRetry, setImportRetry] = useState(false);
+  const [importResults, setImportResults] = useState(false);
   const [recordedCount, setRecordedCount] = useState(0);
   const receiptFocus = useRef<HTMLDivElement>(null);
   const afterRecord = useRef(0);
@@ -91,7 +91,7 @@ export function BillingBankRunDetails({ back, id, scope, initial, followTask, ca
           setReportId(task.report_id);
           setTab('reports');
         } else if (task?.action === 'import_retry' && next.can_import_results && canWrite) {
-          setImportRetry(true);
+          setImportResults(true);
           setTab('reports');
         }
       }
@@ -177,7 +177,7 @@ export function BillingBankRunDetails({ back, id, scope, initial, followTask, ca
       {summary && !focused && <nav aria-label="Collection views" className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 border-b border-line sm:flex sm:gap-x-5">
         {(['collection', 'reports', 'activity'] as const).map(key => <button type="button" key={key} aria-pressed={tab === key}
           className="min-h-11 border-b-2 border-transparent py-1 text-balance text-sm max-[370px]:text-xs aria-pressed:border-accent-ink aria-pressed:font-semibold hover:text-accent-ink"
-          disabled={locked} onClick={() => { setImportRetry(false); setRecordedCount(0); setReportId(undefined); setTab(key); }}>
+          disabled={locked} onClick={() => { setImportResults(false); setRecordedCount(0); setReportId(undefined); setTab(key); }}>
           {key === 'collection' ? 'Collection' : key === 'reports' ? 'Bank submissions (' + (run.reports?.length ?? 0) + ')' : 'Activity'}
         </button>)}
       </nav>}
@@ -190,7 +190,7 @@ export function BillingBankRunDetails({ back, id, scope, initial, followTask, ca
         className="flex items-center gap-2 rounded-lg bg-green-500/10 p-3 text-sm font-semibold text-green-800 dark:text-green-300 motion-safe:animate-in motion-safe:fade-in">
         <Check size={18} aria-hidden />{plural(recordedCount, 'payment')} recorded
       </div>}
-      {summary && <div hidden={!reviewing}><BillingBankReconciliation followTask={followTask} advanceToUnpaid={recordedCount > 0} active={reviewing} onReports={id => {setReportId(id); setTab('reports');}} run={run} disabled={locked || !safe}
+      {summary && <div hidden={!reviewing}><BillingBankReconciliation followTask={followTask} advanceToUnpaid={recordedCount > 0} active={reviewing} onReports={(id, startImport = false) => {setImportResults(startImport); setReportId(id); setTab('reports');}} run={run} disabled={locked || !safe}
         writable={canWrite && safe} onBusy={reportChildBusy} onOpen={openPayment}
         reloadReview={async signal => {
           const next = checkBankRun(await billingAPI.bankRun(id, signal), id, scope);
@@ -202,7 +202,7 @@ export function BillingBankRunDetails({ back, id, scope, initial, followTask, ca
         }}
         onRefresh={() => { setRecordedCount(0); setStale(true); setGeneration(value => value + 1); }} /></div>}
       {(!summary || tab === 'reports') && <>
-      <BillingBankResults initialImport={importRetry} initialReport={reportId} onCollection={summary ? () => { setReportId(undefined); setTab('collection'); } : undefined} run={run} disabled={locked || !safe} canWrite={canWrite && safe} onBusyChange={reportChildBusy} onRunRefresh={(count = 0) => { afterRecord.current = count; setImportRetry(false); setStale(true); setGeneration(value => value + 1); }} onRunVersion={version => setRun(current => current && ({ ...current, version }))} onReviewChange={review => setRun(current => current && ({ ...current, version: review.run_version, latest_import_id: review.id, latest_import: review }))} onOpenPayment={openPayment} />
+      <BillingBankResults initialImport={importResults} initialReport={reportId} onCollection={summary ? () => { setReportId(undefined); setTab('collection'); } : undefined} run={run} disabled={locked || !safe} canWrite={canWrite && safe} onBusyChange={reportChildBusy} onRunRefresh={(count = 0) => { afterRecord.current = count; setImportResults(false); setStale(true); setGeneration(value => value + 1); }} onRunVersion={version => setRun(current => current && ({ ...current, version }))} onReviewChange={review => setRun(current => current && ({ ...current, version: review.run_version, latest_import_id: review.id, latest_import: review }))} onOpenPayment={openPayment} />
       {!submittedFile && fileSummary}
       {(!submittedFile || (canWrite && (run.can_submit || run.can_discard))) && <div className="flex flex-wrap gap-2">{!submittedFile && <Button size="sm" icon={Download} disabled={!safe || locked || !run.can_download} onClick={() => { void act('download'); }}>Download Excel</Button>}{canWrite && run.can_submit && <Button size="sm" variant={form === 'submit' ? 'secondary' : 'primary'} disabled={!safe || locked} onClick={() => { setForm(form === 'submit' ? null : 'submit'); setConfirmed(null); }}>Mark as uploaded</Button>}{canWrite && run.can_discard && <Button size="sm" variant="quiet" disabled={!safe || locked} onClick={() => { setForm(form === 'discard' ? null : 'discard'); setConfirmed(null); }}>Discard run</Button>}</div>}
       {form === 'discard' && <p className="text-sm">To revise this file, discard it and prepare a new one. Delete any downloaded copies. They cannot be withdrawn from the bank.</p>}
