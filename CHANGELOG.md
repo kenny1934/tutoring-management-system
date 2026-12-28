@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.4.49](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.48...v2.4.49) (2026-12-28)
+
+### Improvements
+
+* **Autopay**: Record a payment or retry a failed debit even when the bank’s rejection code is unfamiliar.
+* **Bank results**: Find unpaid fees missing from a bank report under Unpaid and import another file there.
+
 ## [2.4.48](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.47...v2.4.48) (2026-12-27)
 
 ### Improvements
