@@ -11,7 +11,7 @@ from .autopay import BAD_EVIDENCE, _shape, reason
 from .autopay_schemas import AutopayBankRun
 from .bank_export import bank_amount
 from .bank_export_schemas import BankExportPreview
-from .bank_results import REJECTIONS, _issues as report_issues, _row as normalise_result_row
+from .bank_results import _issues as report_issues, _row as normalise_result_row, reviewed_report
 from .bank_run_models import BankResultIdentity, BankRun, BankRunClaim, BankRunImport, BankRunOperation
 from .bank_runs import matches_recorded_collection, recorded_payment_operations, storage_enabled
 from .calculator import BillingPolicy
@@ -42,7 +42,7 @@ def _saved_export(run):
 def _matched_report(run, imported, frozen, identity, as_of):
     """Require an identified report whose rows are an exact subset of the run."""
     try:
-        report = imported.report
+        report = reviewed_report(imported.report)
         debit_date = date.fromisoformat(report['debit_date'])
         if (report.get('issues') or report_issues(report) or debit_date > as_of
                 or report['currency'] != 'MOP'
@@ -218,7 +218,7 @@ def apply_bank_run_follow_up(db, rows, *, as_of, policy=BillingPolicy()):
         elif outcome == 'collected':
             _annotate(row, run, 'record_payment', 'Record collected payment', attention=True, import_id=import_id)
         elif outcome == 'rejected':
-            _annotate(row, run, 'rejected', REJECTIONS.get(bank_row['reject_code'], 'Review bank results'),
+            _annotate(row, run, 'rejected', bank_row['reason'],
                       attention=True, import_id=import_id)
         else:
             _annotate(row, run, 'review', 'Review bank results', attention=True, import_id=import_id)

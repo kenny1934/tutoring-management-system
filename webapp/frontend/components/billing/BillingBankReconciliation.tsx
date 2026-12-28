@@ -5,7 +5,7 @@ import { BillingDraftFocus } from './BillingDraftReview';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { BillingBankChanges, changeLabel } from './BillingBankChanges';
 import { BillingBankPaymentNotes } from './BillingBankPaymentNotes';
-import { Check, CircleCheckBig, CalendarDays, CircleX, Users, ReceiptText, RotateCcw, CircleCheck, Banknote } from 'lucide-react';
+import { Upload, Check, CircleCheckBig, CalendarDays, CircleX, Users, ReceiptText, RotateCcw, CircleCheck, Banknote } from 'lucide-react';
 import { Badge, Button, Input } from '@/components/controls';
 import { billingAPI } from '@/lib/billing-api';
 import { checkBankExportPreview, readBankExport } from '@/lib/billing-bank-export';
@@ -45,7 +45,7 @@ export function BillingBankReconciliation({run, followTask, advanceToUnpaid, dis
   disabled: boolean;
   writable: boolean;
   active: boolean;
-  onReports: (report?: string) => void;
+  onReports: (report?: string, startImport?: boolean) => void;
   onBusy: (busy: boolean) => void;
   onRefresh: () => void;
   reloadReview: (signal: AbortSignal) => Promise<NonNullable<BillingBankRunDetail['reconciliation']>>;
@@ -106,7 +106,9 @@ export function BillingBankReconciliation({run, followTask, advanceToUnpaid, dis
     return [entry.student.student_name, entry.student.school_student_id, entry.contract_no].join(' ').toLowerCase().includes(search.trim().toLowerCase());
   });
   const pairs = new Map<string, Row[]>();
+  const missing = current === 'unpaid' ? visible.filter(row => row.status === 'Missing from reports') : [];
   const individual = visible.filter(row => {
+    if (current === 'unpaid' && row.status === 'Missing from reports') return false;
     if (current !== 'dates' || row.changed || !row.needs_verification || !dates(row) || search.trim()) return true;
     const label = dates(row);
     pairs.set(label, [...(pairs.get(label) ?? []), row]);
@@ -287,6 +289,28 @@ export function BillingBankReconciliation({run, followTask, advanceToUnpaid, dis
       <Input disabled={!!editing} type="search" className="max-w-full sm:max-w-64" aria-label="Search students" placeholder="Student name or number" value={search}
         onChange={event => setSearch(event.target.value)} />
     </div>}
+    {!!missing.length && <section className="overflow-hidden rounded-lg border border-line">
+      <header className="flex flex-wrap items-center justify-between gap-2 bg-wash px-3 py-2">
+        <Badge tone="warning">No bank result ({missing.length})</Badge>
+        {writable && run.can_import_results && !blockedReport && !summary.closed &&
+          <Button size="sm" variant="primary" icon={Upload} disabled={disabled || !!editing || !!selected.length}
+            onClick={() => onReports(undefined, true)}>Import another file</Button>}
+      </header>
+      {missing.map(row => {
+        const entry = saved.get(row.payment_id)!;
+        return <div key={row.payment_id} className="border-t border-line px-3 py-2">
+          <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[1fr_auto_auto_auto]">
+            <span className="min-w-0 [overflow-wrap:anywhere]"><span className="mr-2 font-mono text-xs text-ink-subtle">{entry.student.school_student_id}</span>
+              <strong>{entry.student.student_name}</strong></span>
+            <strong className="whitespace-nowrap text-right tabular-nums">{formatMOP(Number(entry.amount), 2)}</strong>
+            <span className="text-sm text-ink-subtle [overflow-wrap:anywhere]">Contract {entry.contract_no}</span>
+            <Button size="sm" variant="quiet" disabled={disabled || !!editing} aria-label={'Review ' + entry.student.student_name}
+              onClick={event => check(event.currentTarget, [row])}>Details</Button>
+          </div>
+          <BillingBankPaymentNotes notes={row.payment_notes} entry={entry} />
+        </div>;
+      })}
+    </section>}
     {!!pairs.size && <section className="space-y-2">
       <div className="divide-y divide-line rounded-lg border border-line">
         {[...pairs].map(([label, rows]) => <div key={label} className="grid grid-cols-2 items-center gap-3 p-3 md:grid-cols-[1fr_1fr_1fr_12rem]">
@@ -300,7 +324,7 @@ export function BillingBankReconciliation({run, followTask, advanceToUnpaid, dis
     </section>}
     {!!pairs.size && !!individual.length && <h4 className="font-semibold">Check separately ({individual.length})</h4>}
     {!current && <p className="rounded bg-wash p-3">No payments left to check.</p>}
-    {current && (!pairs.size || !!individual.length) && <div>
+    {current && (!visible.length || !!individual.length) && <div>
       <div className="min-w-0">
         {!individual.some(row => row.group === 'unpaid' || row.group === 'retry') && <div className="hidden grid-cols-[1.4fr_1fr_1fr_1fr_6rem] gap-5 border-y border-line bg-wash px-3 py-2 font-medium lg:grid">
           <span>Student</span><span className="text-right">Amount</span><span>Bank result</span><span>CSM payment</span><span />

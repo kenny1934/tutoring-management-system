@@ -12,7 +12,7 @@ from . import workflow
 from .autopay import BAD_EVIDENCE
 from .bank_export import bank_amount, preview_export, workbook_bytes
 from .bank_export_schemas import BankExportIssue, BankExportPreview
-from .bank_results import _row as normalise_result_row
+from .bank_results import _row as normalise_result_row, reviewed_report
 from .bank_run_models import BankRun, BankRunClaim, BankRunImport, BankResultIdentity, BankRunOperation
 from .bank_run_schemas import Reconciliation, ReconciliationRow, RunDetail, RunHistory, RunSummary, RunTask, ResultReview, ResultRow
 from .calculator import BillingPolicy
@@ -362,7 +362,7 @@ def review_result(db, run, imported, *, as_of, policy=POLICY, evidence=None):
         raise DraftConflict('Saved Autopay runs are not available yet.')
     from .autopay import _shape
     from .schemas import BillingDraftReview
-    report = imported.report
+    report = reviewed_report(imported.report)
     frozen = _preview(run)
     issues = [BankExportIssue.model_validate(i) for i in report.get('issues', [])]
     issues.extend(_file_issues(run))
@@ -604,6 +604,7 @@ def reconcile(db, run, reports, *, policy=POLICY, evidence=None):
     active_accounts = {a.id for a in evidence.accounts if a.active and a.academic_start == policy.academic_start}
     outcomes = defaultdict(list)
     dates = defaultdict(list)
+    reports_clear = bool(reports) and not any(report.issues for report in reports)
     for report in reports:
         if not report.issues:
             for row in report.rows:
@@ -662,7 +663,7 @@ def reconcile(db, run, reports, *, policy=POLICY, evidence=None):
             status = 'Check bank outcome'
         else:
             status = 'Rejected'
-            retryable = (not settled and not retry and not closed and not any(r.issues for r in reports)
+            retryable = (not settled and not retry and not closed and reports_clear
                          and all(row.record_status == 'unpaid' for row in matches))
         if not settled:
             can_close = False
@@ -714,7 +715,9 @@ def reconcile(db, run, reports, *, policy=POLICY, evidence=None):
             group = 'ready'
         elif payment_status == 'Cancelled' and not successes:
             group = 'cancelled'
-        elif status == 'Rejected' and payment_status == 'Pending Payment':
+        elif payment_status == 'Pending Payment' and (
+                status == 'Rejected' or (status == 'Missing from reports' and reports_clear)):
+            # A missing contract is unpaid, but only a rejection can authorise a retry.
             group = 'unpaid'
         elif saved.payment_id in pending and not successes:
             group = 'retry'

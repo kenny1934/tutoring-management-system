@@ -535,6 +535,26 @@ describe('payments after a rejected debit', () => {
         manual_payment_version:2, retryable:true, needs_verification:false, receipts:[], debit_dates:[]}]
     }});
   }
+  it('opens the importer for an unpaid contract absent from the results without offering collection', async () => {
+    const value = twoStudents();
+    value.reports![0].rows = [];
+    value.reconciliation!.rows.forEach(row => Object.assign(row, {
+      status: 'Missing from reports', retryable: false, manual_payment_version: undefined,
+    }));
+    value.task = { action: 'unpaid', count: 2, unpaid_count: 0 };
+    mocks.bankRuns.mockResolvedValue({storage_available:true, writes_available:true, runs:[value]});
+    mocks.bankRun.mockResolvedValue(value);
+    render(<BillingBankFileDialog collectionMonth={value.collection_month} defaultBranch={value.branch}
+      initialRunId={value.id} followTask trigger={{current:null}} onClose={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Unpaid (2)' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('No bank result (2)')).toBeVisible();
+    expect(record()).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Import another file' }));
+    expect(await screen.findByLabelText('Bank result file')).toBeVisible();
+    expect(mocks.bankFollowUp).not.toHaveBeenCalled();
+  });
+
   it('opens the exact actionable submission from fresh detail even when a different report was imported last', async () => {
     const value = rejected();
     const readyReport = review({id:'first', bank_batch_no:'00001'});

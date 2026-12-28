@@ -21,6 +21,7 @@ TOTAL_AMOUNT_LIMIT = Decimal('1000000000000000000')
 MONEY = re.compile(r'(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?\Z', re.ASCII)
 CONTRACT = re.compile(r'[A-Za-z1-9][A-Za-z0-9-]{0,19}\Z', re.ASCII)
 COLLECTED = {'successed', '交易成功', 'p'}
+FAILED = {'交易失敗', 'failed', 'failure', 'rejected'}
 REJECTIONS = {
     'AT0047': 'Contract not found',
     'AT0062': 'Contract number not found',
@@ -122,8 +123,8 @@ def _row(contract, amount, status, code):
         outcome, reason = 'conflict', 'Successful status has a rejection code'
     elif collected:
         outcome, reason = 'collected', 'Collected'
-    elif code in REJECTIONS:
-        outcome, reason = 'rejected', REJECTIONS[code]
+    elif code in REJECTIONS or status.casefold() in FAILED:
+        outcome, reason = 'rejected', REJECTIONS.get(code, 'Direct debit failed')
     else:
         outcome, reason = 'unknown', 'Check the bank result'
     return {'contract_no': contract, 'amount': amount, 'raw_status': status,
@@ -297,6 +298,23 @@ def _issues(report):
     return issues
 
 
+def reviewed_report(report):
+    """Apply explicit failures to older imports without rewriting the bank evidence."""
+    def previously_unknown(row):
+        return (row.get('outcome') == 'unknown' and row.get('raw_status', '').casefold() in FAILED
+                and row.get('reject_code') not in REJECTIONS)
+
+    if not any(previously_unknown(row) for row in report.get('rows', [])):
+        return report
+    rows = [_row(r['contract_no'], r['amount'], r['raw_status'], r['reject_code'])
+            if previously_unknown(r) else r for r in report['rows']]
+    updated = {**report, 'rows': rows}
+    # Newly classified failures must still agree with the bank's counts and amounts.
+    updated['issues'] = report.get('issues', []) + [issue for issue in _issues(updated)
+                                                   if issue not in report.get('issues', [])]
+    return updated
+
+
 def parse_bank_report(content: bytes) -> dict:
     """Return normalised, serialisable evidence for a reviewed import.
 
@@ -317,7 +335,10 @@ def parse_bank_report(content: bytes) -> dict:
     financial_rows = []
     for row in report['rows']:
         canonical = {key: row[key] for key in ('contract_no', 'amount', 'outcome', 'reject_code')}
-        if row['outcome'] in {'unknown', 'conflict'}:
+        # Keep the pre-2.4.49 identity for reuploads of the same bank file.
+        if row['outcome'] == 'rejected' and row['reject_code'] not in REJECTIONS:
+            canonical['outcome'] = 'unknown'
+        if canonical['outcome'] in {'unknown', 'conflict'}:
             canonical['raw_status'] = 'collected' if row['raw_status'].casefold() in COLLECTED else row['raw_status']
         financial_rows.append(canonical)
     payload = {key: report[key] for key in ('bank_identity_hash', 'debit_date', 'payment_count', 'total_amount',
