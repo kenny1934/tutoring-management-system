@@ -138,3 +138,22 @@ describe('reviewed manual KMS imports', () => {
     let finish!: (value: BillingCouponImport) => void; mocks.confirmCouponImport.mockImplementationOnce(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return new Promise(resolve => { finish = resolve; }); }); const { dialog } = await openImport(); await within(dialog).findByText('Changed (1)'); fireEvent.click(within(dialog).getByRole('checkbox', { name: 'I checked this KMS export and date.' })); fireEvent.click(within(dialog).getByRole('button', { name: 'Import coupon counts' })); expect(screen.getByRole('dialog')).toBe(dialog); await act(async () => finish(imported({ applied: true }))); await within(dialog).findByText('KMS list imported.');
   });
 });
+
+describe('student coupon card', () => {
+  it('shows reservations without opening the admin controls', async () => {
+    mocks.couponBalance.mockResolvedValue(balance({ kms_managed: true, kms_active_count: 3, usable_count: 2, reserved_count: 1, receipt_pending_count: 0, used_awaiting_sync_count: 0, issues: [] }));
+    render(<BillingCouponPanel profile studentId={4} branch="MSA" />, { wrapper: Wrapper });
+    expect(await screen.findByText('2 available')).toBeVisible();
+    expect(screen.getByText('1 on unpaid enrollments')).toBeVisible();
+    expect(screen.queryByText('Check KMS coupons')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Coupon details' }));
+    expect(screen.getByText('Check KMS coupons')).toBeVisible();
+  });
+  it('shows the issue and the remedy immediately for an unconfirmed balance', async () => {
+    mocks.couponBalance.mockResolvedValue(balance({ kms_managed: true, usable_count: null, issues: [{ code: 'COUPON_GROUP_REVIEW', message: 'Check expiry.' }] }));
+    render(<BillingCouponPanel profile studentId={4} branch="MSA" />, { wrapper: Wrapper });
+    expect(await screen.findByText('Check expiry.')).toBeVisible();
+    expect(screen.getByText('Check KMS coupons')).toBeVisible();
+    expect(screen.queryByText('0 available')).toBeNull();
+  });
+});

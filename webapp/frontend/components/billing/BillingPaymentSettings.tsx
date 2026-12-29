@@ -23,7 +23,7 @@ interface BillingPaymentSettingsProps {
   onAuthorisationOpenChange?: (open: boolean) => void;
   storageAvailable?: boolean;
   canWrite?: boolean;
-  presentation?: 'compact' | 'inline' | 'badge' | 'authorisation' | 'authorisation-inline' | 'authorisation-roster';
+  presentation?: 'profile' | 'compact' | 'inline' | 'badge' | 'authorisation' | 'authorisation-inline' | 'authorisation-roster';
   recordedMethod?: BillingMethod | null;
   mandateReady?: boolean | null;
   previewMethod?: BillingMethod | null;
@@ -201,6 +201,12 @@ function PaymentSettingsContent({ studentId, studentName, studentNumber, initial
       {settingsModal}
     </div>;
   }
+  if (presentation === 'profile') return <>
+    <PaymentMethodBadge method={savedMethod} />
+    {auth.isAdmin && !auth.isReadOnly && storageAvailable && canWrite &&
+      <Button ref={trigger} size="sm" icon={Pencil} variant="quiet" data-profile-action aria-label="Change payment plan" onClick={beginEditing}>Change</Button>}
+    {settingsModal}
+  </>;
   if (presentation === 'badge') return <>
     <Button ref={trigger} size="sm" variant="quiet" className="h-auto gap-1 px-0 py-0" aria-label={`Payment method: ${savedMethod === 'manual' ? 'Manual' : savedMethod === 'autopay' ? 'Autopay' : 'Not set'}`} title="Payment method" onClick={beginEditing}><PaymentMethodBadge method={savedMethod} /><Settings2 className="h-3 w-3 text-ink-subtle" aria-hidden="true" /></Button>
     {settingsModal}

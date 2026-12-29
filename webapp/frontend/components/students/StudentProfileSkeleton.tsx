@@ -27,18 +27,17 @@ export function StudentProfileSkeleton() {
         )}</div>
       </div>
       <div className={record.materialRecordContent}>
-        <div data-material-record-details className={cn('grid gap-4 md:grid-cols-2', profile.cards)}>
-          {[0, 1].map(index => <div key={index} className="rounded-lg border border-line bg-raised p-5 sm:p-6">
+        <div className={profile.cards}>
+          {[0, 1].map(index => <div key={index} className={profile.info}>
             <SkeletonBlock className="mb-4 h-4 w-32" /><SkeletonFieldRows />
           </div>)}
-          <section className="rounded-lg border border-line bg-raised p-4 md:col-span-2">
-            <div className="mb-3 flex items-center justify-between gap-3"><SkeletonBlock className="h-4 w-28" /><SkeletonBlock className="h-7 w-28" /></div>
-            <div className="flex flex-wrap gap-3"><SkeletonBlock className="h-4 w-28" /><SkeletonBlock className="h-7 w-24" /></div>
+          <section className={profile.enrollments}>
+            <SkeletonBlock className="h-8 w-36 mb-3" />
+            <SkeletonBlock className="h-14 w-full mb-2" />
+            <SkeletonBlock className="h-14 w-full" />
           </section>
-          <div className="rounded-lg border border-line bg-raised p-4 md:col-span-2"><SkeletonBlock className="mb-4 h-4 w-40" /><SkeletonBlock className="h-8 w-40" /></div>
-          <div className="rounded-lg border border-line bg-raised p-4 md:col-span-2">
-            <div className="mb-4 flex items-center justify-between gap-3"><SkeletonBlock className="h-4 w-32" /><SkeletonBlock className="h-7 w-28" /></div>
-            <div className="space-y-2"><SkeletonBlock className="h-24 w-full" /><SkeletonBlock className="h-24 w-full" /></div>
+          <div className={profile.settings}>
+            {[0, 1, 2].map(index => <SkeletonBlock key={index} className="h-20 w-full" />)}
           </div>
         </div>
       </div>

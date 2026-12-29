@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.4.50](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.49...v2.4.50) (2026-12-29)
+
+### Improvements
+
+* **Student profiles**: Find current and unpaid enrollments above payment settings, coupons and staff referrals.
+* **Sessions**: See the next three lessons and pending make-ups first, with older sessions available below.
+* **Student details**: Administrators can edit contact and academic details inline and retry a failed save without losing changes.
+
 ## [2.4.49](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.48...v2.4.49) (2026-12-28)
 
 ### Improvements

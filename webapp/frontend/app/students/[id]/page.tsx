@@ -9,9 +9,9 @@ import profileLayout from "@/components/students/StudentProfileLayout.module.css
 import { BillingCouponPanel } from '@/components/billing/BillingCouponPanel';
 import React, { useEffect, useState, useMemo, useCallback, useRef, memo } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useStudent, useStudentCoupon, useStudentEnrollments, useStudentSessions, useStudentParentContacts, useCalendarEvents, usePageTitle, useProposals, useExamsWithSlots, useHideSupersededSessions, useStudentHomework, preloadCurriculumSuggestions } from "@/lib/hooks";
+import { useNowMinutes, useStudent, useStudentCoupon, useStudentEnrollments, useStudentSessions, useStudentParentContacts, useCalendarEvents, usePageTitle, useProposals, useExamsWithSlots, useHideSupersededSessions, useStudentHomework, preloadCurriculumSuggestions } from "@/lib/hooks";
 import type { Session, CalendarEvent, Enrollment, Student, StudentContact, MakeupProposal, StudentCouponResponse, HandoverProspect, HomeworkCompletion, HomeworkStatus } from "@/types";
-import { SessionStatus, ATTENDABLE_STATUSES } from "@/types";
+import { SessionStatus } from "@/types";
 import type { ParentCommunication } from "@/lib/api";
 import { studentsAPI } from "@/lib/api";
 import { mutate } from "swr";
@@ -20,25 +20,24 @@ import {
   ArrowLeft, User, BookOpen, Calendar, FileText,
   GraduationCap, Phone, MapPin, ExternalLink, Clock, CreditCard, X,
   CheckCircle2, HandCoins, BookMarked, PenTool, Home, Pencil,
-  Palette, FlaskConical, Briefcase, ChevronDown, Tag, Search, BarChart3,
+  ChevronDown, Tag, Search, BarChart3,
   Users, UserCheck, Star, ArrowUp, ArrowDown, Plus, MessageSquarePlus, History, ChevronRight,
-Copy, Check, Gift, Trash2, Loader2, Printer, XCircle, CalendarX, Download, TrendingUp, StickyNote as StickyNoteIcon
+Copy, Check, Ticket, Loader2, Printer, XCircle, Download, TrendingUp, StickyNote as StickyNoteIcon
 } from "lucide-react";
 import { StarRating, parseStarRating } from "@/components/ui/star-rating";
-import { Button, IconButton, Field, Input, Select, Segmented, SegmentedSkeleton, type SegmentedOption } from "@/components/controls";
+import { Button, Field, Input, Select, Segmented, SegmentedSkeleton, type SegmentedOption } from "@/components/controls";
 import { PageSurface } from "@/components/layout/PageSurface";
 import { PageTransition, StickyNote } from "@/lib/design-system";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { cn, formatError } from "@/lib/utils";
-import { getSessionStatusConfig, getDisplayStatus, isSupersededSession } from "@/lib/session-status";
+import { getSessionStatusConfig, getDisplayStatus } from "@/lib/session-status";
 import { compareSessionChronology } from "@/lib/session-order";
 import { getExerciseDisplayName, getDisplayName } from "@/lib/exercise-utils";
 import { UrlBadge } from "@/components/ui/url-badge";
-import { Autocomplete } from "@/components/ui/autocomplete";
+import { StudentInfoEditor, useStudentInfoEditor } from "@/components/students/StudentInfoEditor";
 import { formatShortDate, formatCompactDateTimeSlot } from "@/lib/formatters";
 import { formatProspectCode } from "@/lib/summer-utils";
-import { getToday } from "@/lib/calendar-utils";
-import { getDisplayPaymentStatus } from "@/lib/enrollment-utils";
+import { groupStudentSessions, hasSessionEnded, isHiddenSession, isUpcomingSession, sessionLocalTime } from "@/lib/student-session-order";
 import { ExerciseModal } from "@/components/sessions/ExerciseModal";
 import { isFileSystemAccessSupported, openFileFromPathWithFallback, printFileFromPathWithFallback, printBulkFiles, downloadBulkFiles, downloadAllAnswerFiles, type PrintStampInfo } from "@/lib/file-system";
 
@@ -49,7 +48,7 @@ import { HideSupersededToggle, AllSessionsHiddenNote } from "@/components/sessio
 import { ProposalDetailModal } from "@/components/sessions/ProposalDetailModal";
 import { createSessionProposalMap } from "@/lib/proposal-utils";
 import { useAuth } from "@/contexts/AuthContext";
-import { StudentRenewalButton } from "@/components/billing/StudentRenewalButton";
+import { ProfileEnrollments } from "@/components/students/ProfileEnrollments";
 import { CreateEnrollmentModal } from "@/components/enrollments/CreateEnrollmentModal";
 import { EnrollmentDetailPopover } from "@/components/enrollments/EnrollmentDetailPopover";
 import { useToast } from "@/contexts/ToastContext";
@@ -162,15 +161,7 @@ export default function StudentDetailPage() {
   const [popoverEnrollment, setPopoverEnrollment] = useState<Enrollment | null>(null);
   const [enrollmentClickPosition, setEnrollmentClickPosition] = useState<{ x: number; y: number } | null>(null);
 
-  const [isEditingPersonal, setIsEditingPersonal] = useState(false);
-  const [isEditingAcademic, setIsEditingAcademic] = useState(false);
-  const [personalForm, setPersonalForm] = useState<Partial<Student>>({});
-  const [academicForm, setAcademicForm] = useState<Partial<Student>>({});
-  const [isSavingPersonal, setIsSavingPersonal] = useState(false);
-  const [isSavingAcademic, setIsSavingAcademic] = useState(false);
   const [isSavingStaffReferral, setIsSavingStaffReferral] = useState(false);
-  const [personalSaveError, setPersonalSaveError] = useState<string | null>(null);
-  const [academicSaveError, setAcademicSaveError] = useState<string | null>(null);
   const [staffReferralSaveError, setStaffReferralSaveError] = useState<string | null>(null);
   const [allSchools, setAllSchools] = useState<string[]>([]);
 
@@ -180,7 +171,7 @@ export default function StudentDetailPage() {
   // New Enrollment modal state (for header button)
   const [newEnrollmentModalOpen, setNewEnrollmentModalOpen] = useState(false);
 
-  const { data: enrollments = [], isLoading: enrollmentsLoading } = useStudentEnrollments(studentId);
+  const { data: enrollments = [], isLoading: enrollmentsLoading, error: enrollmentError, mutate: reloadEnrollments } = useStudentEnrollments(studentId);
 
   // Fetch student coupon info
   const { data: couponInfo, isLoading: couponLoading, mutate: mutateCoupon } =
@@ -196,7 +187,7 @@ export default function StudentDetailPage() {
   useEffect(() => {
     studentsAPI.getSchools().then(setAllSchools).catch(() => { /* non-critical */ });
   }, []);
-  const { data: sessions = [], isLoading: sessionsLoading } = useStudentSessions(studentId);
+  const { data: sessions = [], isLoading: sessionsLoading, error: sessionsError, mutate: reloadSessions } = useStudentSessions(studentId, 'all');
   const { data: calendarEvents = [] } = useCalendarEvents(60, true); // Include past tests
   const { data: parentContacts = [], isLoading: contactsLoading, mutate: mutateContacts } = useStudentParentContacts(studentId);
 
@@ -290,13 +281,6 @@ export default function StudentDetailPage() {
       );
   }, [sessions]);
 
-  // Get active enrollments
-  const activeEnrollments = useMemo(() => {
-    return enrollments.filter(e =>
-      e.payment_status === 'Paid' || e.payment_status === 'Pending Payment'
-    );
-  }, [enrollments]);
-
   // Get latest enrollment (by start date) for prefilling new enrollment tutor
   const latestEnrollment = useMemo(() => {
     if (enrollments.length === 0) return null;
@@ -307,90 +291,13 @@ export default function StudentDetailPage() {
     });
   }, [enrollments]);
 
-  const handleEditPersonal = () => {
-    if (!student) return;
-    setPersonalForm({
-      student_name: student.student_name,
-      phone: student.phone,
-      contacts: student.contacts,
-    });
-    setPersonalSaveError(null);
-    clearSaved("personal");
-    setIsEditingPersonal(true);
-  };
-
-  const handleEditAcademic = () => {
-    if (!student) return;
-    setAcademicForm({
-      school: student.school,
-      grade: student.grade,
-      lang_stream: student.lang_stream,
-      academic_stream: student.academic_stream,
-    });
-    setAcademicSaveError(null);
-    clearSaved("academic");
-    setIsEditingAcademic(true);
-  };
-
-  const handleCancelPersonal = () => {
-    setIsEditingPersonal(false);
-    setPersonalForm({});
-    setPersonalSaveError(null);
-  };
-
-  const handleCancelAcademic = () => {
-    setIsEditingAcademic(false);
-    setAcademicForm({});
-    setAcademicSaveError(null);
-  };
-
-  const handlePersonalFormChange = (field: string, value: string | boolean | StudentContact[] | null) => {
-    setPersonalForm(prev => ({ ...prev, [field]: value }));
-  };
-
-  const handleAcademicFormChange = (field: string, value: string | boolean | StudentContact[] | null) => {
-    setAcademicForm(prev => ({ ...prev, [field]: value }));
-  };
-
   const persistStudentUpdate = async (data: Partial<Student>) => {
     if (!student) return;
     const updatedStudent = await studentsAPI.update(student.id, data);
     mutate(['student', student.id], { ...student, ...updatedStudent }, false);
   };
 
-  const handleSavePersonal = async () => {
-    if (!student) return;
-    setIsSavingPersonal(true);
-    setPersonalSaveError(null);
-    try {
-      const { student_name, phone, contacts } = personalForm;
-      await persistStudentUpdate({ student_name, phone, contacts });
-      markSaved("personal");
-      setIsEditingPersonal(false);
-      setPersonalForm({});
-    } catch (error) {
-      setPersonalSaveError(formatError(error, 'Failed to save changes'));
-    } finally {
-      setIsSavingPersonal(false);
-    }
-  };
-
-  const handleSaveAcademic = async () => {
-    if (!student) return;
-    setIsSavingAcademic(true);
-    setAcademicSaveError(null);
-    try {
-      const { school, grade, lang_stream, academic_stream } = academicForm;
-      await persistStudentUpdate({ school, grade, lang_stream, academic_stream });
-      markSaved("academic");
-      setIsEditingAcademic(false);
-      setAcademicForm({});
-    } catch (error) {
-      setAcademicSaveError(formatError(error, 'Failed to save changes'));
-    } finally {
-      setIsSavingAcademic(false);
-    }
-  };
+  const infoEditor = useStudentInfoEditor(student, isAdmin && !isReadOnly, persistStudentUpdate, markSaved);
 
   const handleSaveStaffReferral = async (data: Pick<Student, 'is_staff_referral' | 'staff_referral_notes'>): Promise<boolean> => {
     if (!student) return false;
@@ -441,18 +348,26 @@ export default function StudentDetailPage() {
     <PageSurface fullHeight>
       <div ref={scrollerRef} className={cn("flex-1 min-h-0 overflow-y-auto", materialStyles.materialRecordScroller)}>
         <div className={cn("flex flex-col p-4 sm:p-6 xl:p-8", materialStyles.materialRecord)}>
-          <div ref={recordAnchorRef} className={materialStyles.materialRecordAnchor}>
+          <div data-student-anchor ref={recordAnchorRef} className={cn(materialStyles.materialRecordAnchor, profileLayout.anchor)}>
             <StudentRecordHeader
               student={student}
               journeyTab={user && !isGuest ? TABS.find(tab => tab.id === activeTab)?.label : undefined}
-              enrollments={activeEnrollments.length}
               progressOpen={progressOpen}
-              onBack={() => router.back()}
+              onBack={() => { if (infoEditor.confirmLeave()) router.back(); }}
               onProgress={() => {
                 if (!progressOpen && scrollerRef.current) scrollerRef.current.scrollTop = 0;
                 setProgressOpen(previous => !previous);
               }}
             />
+            <button type="button" className={profileLayout.compactName} aria-label={`Show full profile for ${student.student_name}`}
+              onClick={() => {
+                scrollerRef.current?.scrollTo({ top: 0 });
+                recordAnchorRef.current?.removeAttribute("data-compact");
+                recordAnchorRef.current?.querySelector<HTMLButtonElement>("header button")?.focus({ preventScroll: true });
+              }}>
+              <ArrowUp size={16} /><span>{student.student_name}</span>
+              <small>{student.school_student_id || `#${student.id}`}</small>
+            </button>
             <StudentRecordTabs
               tabs={TABS.map(tab => ({ ...tab, count: tabCounts[tab.id] }))}
               activeTab={activeTab}
@@ -511,25 +426,10 @@ export default function StudentDetailPage() {
                   selectedEnrollmentId={popoverEnrollment?.id}
                   couponInfo={couponInfo}
                   couponLoading={couponLoading}
-                  onEnrollmentStatusChange={handleEnrollmentStatusChange}
-                  isEditingPersonal={isEditingPersonal}
-                  isEditingAcademic={isEditingAcademic}
-                  personalForm={personalForm}
-                  academicForm={academicForm}
-                  onEditPersonal={handleEditPersonal}
-                  onEditAcademic={handleEditAcademic}
-                  onCancelPersonal={handleCancelPersonal}
-                  onCancelAcademic={handleCancelAcademic}
-                  onSavePersonal={handleSavePersonal}
-                  onSaveAcademic={handleSaveAcademic}
+                  retryEnrollments={enrollmentError ? () => void reloadEnrollments() : undefined}
+                  infoEditor={infoEditor}
                   onSaveStaffReferral={handleSaveStaffReferral}
-                  onPersonalFormChange={handlePersonalFormChange}
-                  onAcademicFormChange={handleAcademicFormChange}
-                  isSavingPersonal={isSavingPersonal}
-                  isSavingAcademic={isSavingAcademic}
                   isSavingStaffReferral={isSavingStaffReferral}
-                  personalSaveError={personalSaveError}
-                  academicSaveError={academicSaveError}
                   staffReferralSaveError={staffReferralSaveError}
                   allSchools={allSchools}
                   onNewTrial={() => setNewTrialModalOpen(true)}
@@ -540,7 +440,12 @@ export default function StudentDetailPage() {
               )}
 
               {/* Sessions Tab */}
-              {activeTab === "sessions" && (
+              {activeTab === "sessions" && (sessionsError && !sessionsLoading ? (
+                <div role="alert" className="flex items-center justify-center gap-3 py-8 text-sm">
+                  Couldn’t load sessions.
+                  <Button size="sm" onClick={() => void reloadSessions()}>Try again</Button>
+                </div>
+              ) : (
                 <SessionsTab
                   groupByEnrollment={searchParams.get("group") === "enrollment"}
                   sessions={sortedSessions}
@@ -557,7 +462,7 @@ export default function StudentDetailPage() {
                   showToast={showToast}
                   onEnrollmentStatusChange={handleEnrollmentStatusChange}
                 />
-              )}
+              ))}
 
               {/* Courseware Tab */}
               {activeTab === "courseware" && (
@@ -649,7 +554,8 @@ export default function StudentDetailPage() {
           prefillStudent={student}
           onSuccess={() => {
             // Refresh enrollments after creating trial
-            mutate(['student-enrollments', studentId]);
+            handleEnrollmentStatusChange();
+            void reloadSessions();
             setNewTrialModalOpen(false);
           }}
         />
@@ -663,7 +569,8 @@ export default function StudentDetailPage() {
           prefillStudent={student}
           prefillTutorId={latestEnrollment?.tutor_id}
           onSuccess={() => {
-            mutate(['student-enrollments', studentId]);
+            handleEnrollmentStatusChange();
+            void reloadSessions();
             setNewEnrollmentModalOpen(false);
           }}
         />
@@ -691,37 +598,6 @@ export default function StudentDetailPage() {
 }
 
 // Profile Tab Component
-const BASE_GRADE_OPTIONS = [
-  { value: "F1", label: "F1" },
-  { value: "F2", label: "F2" },
-  { value: "F3", label: "F3" },
-  { value: "F4", label: "F4" },
-  { value: "F5", label: "F5" },
-  { value: "F6", label: "F6" },
-  { value: "Graduated", label: "Graduated" },
-];
-
-// Build grade options for the edit dropdown. P6 is admin/summer-only — only
-// surface it when the student already has P6 (e.g. created via the summer
-// pre-grade flow) so admins can edit the value without losing it.
-function buildGradeOptions(currentGrade: string | undefined | null) {
-  if (currentGrade === "P6") {
-    return [{ value: "P6", label: "P6" }, ...BASE_GRADE_OPTIONS];
-  }
-  return BASE_GRADE_OPTIONS;
-}
-
-const STREAM_OPTIONS = [
-  { value: "C", label: "C" },
-  { value: "E", label: "E" },
-];
-
-const ACADEMIC_STREAM_OPTIONS = [
-  { value: "Arts", label: "Arts", icon: Palette, color: "#e2b1cc" },
-  { value: "Science", label: "Science", icon: FlaskConical, color: "#cedaf5" },
-  { value: "Commerce", label: "Commerce", icon: Briefcase, color: "#fbf2d0" },
-];
-
 function ProfileTab({
   savedRevisions,
   onClearSaved,
@@ -733,25 +609,10 @@ function ProfileTab({
   selectedEnrollmentId,
   couponInfo,
   couponLoading,
-  onEnrollmentStatusChange,
-  isEditingPersonal,
-  isEditingAcademic,
-  personalForm,
-  academicForm,
-  onEditPersonal,
-  onEditAcademic,
-  onCancelPersonal,
-  onCancelAcademic,
-  onSavePersonal,
-  onSaveAcademic,
+  retryEnrollments,
+  infoEditor,
   onSaveStaffReferral,
-  onPersonalFormChange,
-  onAcademicFormChange,
-  isSavingPersonal,
-  isSavingAcademic,
   isSavingStaffReferral,
-  personalSaveError,
-  academicSaveError,
   staffReferralSaveError,
   allSchools,
   onNewTrial,
@@ -769,25 +630,10 @@ function ProfileTab({
   selectedEnrollmentId?: number;
   couponInfo?: StudentCouponResponse;
   couponLoading?: boolean;
-  onEnrollmentStatusChange?: () => void;
-  isEditingPersonal: boolean;
-  isEditingAcademic: boolean;
-  personalForm: Partial<Student>;
-  academicForm: Partial<Student>;
-  onEditPersonal: () => void;
-  onEditAcademic: () => void;
-  onCancelPersonal: () => void;
-  onCancelAcademic: () => void;
-  onSavePersonal: () => void;
-  onSaveAcademic: () => void;
+  retryEnrollments?: () => void;
+  infoEditor: ReturnType<typeof useStudentInfoEditor>;
   onSaveStaffReferral: (data: Pick<Student, 'is_staff_referral' | 'staff_referral_notes'>) => Promise<boolean>;
-  onPersonalFormChange: (field: string, value: string | boolean | StudentContact[] | null) => void;
-  onAcademicFormChange: (field: string, value: string | boolean | StudentContact[] | null) => void;
-  isSavingPersonal: boolean;
-  isSavingAcademic: boolean;
   isSavingStaffReferral: boolean;
-  personalSaveError: string | null;
-  academicSaveError: string | null;
   staffReferralSaveError: string | null;
   allSchools: string[];
   onNewTrial: () => void;
@@ -796,8 +642,6 @@ function ProfileTab({
   readOnly?: boolean;
   isAdmin?: boolean;
 }) {
-  const personalActionRef = useRecordEditReturn(isEditingPersonal, isSavingPersonal);
-  const academicActionRef = useRecordEditReturn(isEditingAcademic, isSavingAcademic);
   // Staff referral edit state
   const [isEditingStaffReferral, setIsEditingStaffReferral] = useState(false);
   const referralActionRef = useRecordEditReturn(isEditingStaffReferral, isSavingStaffReferral);
@@ -832,401 +676,83 @@ function ProfileTab({
     if (ok) setIsEditingStaffReferral(false);
   };
 
+  const canEditReferral = isAdmin && !readOnly;
+  const showCoupons = isAdmin || student.is_staff_referral || couponInfo?.has_coupon;
+
   return (
     <div className="space-y-4">
       {student.handover_prospect && <HandoverFromP6Card prospect={student.handover_prospect} />}
 
-      <div data-material-record-details className={cn("grid gap-4 md:grid-cols-2", profileLayout.cards)}>
-      {/* Personal Info Card */}
-      <div className={cn(
-        "bg-raised border border-line rounded-lg min-w-0 p-5 sm:p-6 transition-all",
-        !isMobile && "paper-texture",
-        isEditingPersonal && "ring-2 ring-amber-400"
-      )}>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wide flex items-center gap-2">
-            <User className="h-4 w-4" />
-            Personal Info
-          </h3>
-          <div ref={personalActionRef} data-editing={isEditingPersonal} className={materialStyles.materialRecordEditActions}>
-          <RecordSaveFeedback revision={isEditingPersonal ? 0 : savedRevisions.personal} />
-          {isEditingPersonal ? (
-            <div className="flex items-center gap-2">
-              {personalSaveError && (
-                <span className="text-xs text-red-600 max-w-[120px] truncate" title={personalSaveError}>
-                  {personalSaveError}
-                </span>
-              )}
-              <Button variant="quiet" size="sm" onClick={onCancelPersonal} disabled={isSavingPersonal}>
-                Cancel
-              </Button>
-              <Button variant="primary" size="sm" onClick={onSavePersonal} loading={isSavingPersonal}>
-                {isSavingPersonal ? 'Saving...' : 'Save'}
-              </Button>
-            </div>
-          ) : (
-            <IconButton
-              label="Edit personal info"
-              icon={Pencil}
-              size="sm"
-              onClick={onEditPersonal}
-              disabled={readOnly}
-              title={readOnly ? "Read-only access" : "Edit personal info"}
-              className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-            />
-          )}
-          </div>
-        </div>
-        <div className="space-y-3">
-          {isEditingPersonal ? (
-            <>
-              <EditableInfoRow label="Name" field="student_name" value={personalForm.student_name} onChange={onPersonalFormChange} required />
-              <InfoRow label="Student ID" value={student.school_student_id} mono />
-              <ContactsEditor
-                contacts={personalForm.contacts || [{ phone: personalForm.phone || '', label: '' }]}
-                onChange={(contacts) => onPersonalFormChange('contacts', contacts)}
-              />
-              <InfoRow label="Location" value={student.home_location} icon={MapPin} />
-            </>
-          ) : (
-            <>
-              <InfoRow label="Name" value={student.student_name} />
-              <InfoRow label="Student ID" value={student.school_student_id} mono />
-              <ContactsDisplay contacts={student.contacts} fallbackPhone={student.phone} />
-              <InfoRow label="Location" value={student.home_location} icon={MapPin} />
-            </>
-          )}
-        </div>
-      </div>
+      <div className={profileLayout.cards}>
+      <StudentInfoEditor section="personal" editor={infoEditor} revision={savedRevisions.personal}>
+        <InfoRow label="Name" value={student.student_name} />
+        <InfoRow label="Student ID" value={student.school_student_id} mono />
+        <ContactsDisplay contacts={student.contacts} fallbackPhone={student.phone} />
+        <InfoRow label="Location" value={student.home_location} icon={MapPin} />
+      </StudentInfoEditor>
 
-      {/* Academic Info Card */}
-      <div className={cn(
-        "bg-raised border border-line rounded-lg min-w-0 p-5 sm:p-6 transition-all",
-        !isMobile && "paper-texture",
-        isEditingAcademic && "ring-2 ring-amber-400"
-      )}>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wide flex items-center gap-2">
-            <GraduationCap className="h-4 w-4" />
-            Academic Info
-          </h3>
-          <div ref={academicActionRef} data-editing={isEditingAcademic} className={materialStyles.materialRecordEditActions}>
-          <RecordSaveFeedback revision={isEditingAcademic ? 0 : savedRevisions.academic} />
-          {isEditingAcademic ? (
-            <div className="flex items-center gap-2">
-              {academicSaveError && (
-                <span className="text-xs text-red-600 max-w-[120px] truncate" title={academicSaveError}>
-                  {academicSaveError}
-                </span>
-              )}
-              <Button variant="quiet" size="sm" onClick={onCancelAcademic} disabled={isSavingAcademic}>
-                Cancel
-              </Button>
-              <Button variant="primary" size="sm" onClick={onSaveAcademic} loading={isSavingAcademic}>
-                {isSavingAcademic ? 'Saving...' : 'Save'}
-              </Button>
-            </div>
-          ) : (
-            <IconButton
-              label="Edit academic info"
-              icon={Pencil}
-              size="sm"
-              onClick={onEditAcademic}
-              disabled={readOnly}
-              title={readOnly ? "Read-only access" : "Edit academic info"}
-              className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-            />
-          )}
-          </div>
-        </div>
-        <div className="space-y-3">
-          {isEditingAcademic ? (
-            <>
-              <EditableInfoRow label="School" field="school" value={academicForm.school} onChange={onAcademicFormChange} type="autocomplete" suggestions={allSchools} />
-              <EditableInfoRow label="Grade" field="grade" value={academicForm.grade} onChange={onAcademicFormChange} type="select" options={buildGradeOptions(student.grade)} />
-              <EditableInfoRow label="Lang Stream" field="lang_stream" value={academicForm.lang_stream} onChange={onAcademicFormChange} type="select" options={STREAM_OPTIONS} />
-              <EditableInfoRow label="Acad. Stream" field="academic_stream" value={academicForm.academic_stream} onChange={onAcademicFormChange} type="icon-select" iconOptions={ACADEMIC_STREAM_OPTIONS} />
-            </>
-          ) : (
-            <>
-              <InfoRow label="School" value={student.school} />
-              <InfoRow label="Grade" value={student.grade} />
-              <InfoRow label="Lang Stream" value={student.lang_stream} />
-              <InfoRow label="Acad. Stream" value={student.academic_stream} />
-            </>
-          )}
-        </div>
-      </div>
+      <StudentInfoEditor section="academic" editor={infoEditor} revision={savedRevisions.academic} schools={allSchools}>
+        <InfoRow label="School" value={student.school} />
+        <InfoRow label="Grade" value={student.grade} />
+        <InfoRow label="Lang Stream" value={student.lang_stream} />
+        <InfoRow label="Acad. Stream" value={student.academic_stream} />
+      </StudentInfoEditor>
 
-      <StudentPaymentPlan hideJourney studentId={student.id} isMobile={isMobile} />
+      <ProfileEnrollments studentId={student.id} enrollments={enrollments} loading={enrollmentsLoading}
+        retry={retryEnrollments} selectedId={selectedEnrollmentId} onSelect={onEnrollmentClick}
+        readOnly={readOnly} isAdmin={!!isAdmin} onNewTrial={onNewTrial} onNewEnrollment={onNewEnrollment} />
 
-      {/* Discounts & Coupons Card - loading skeleton */}
-      {couponLoading && (
-        <div className={cn(
-          "bg-raised border border-line rounded-lg min-w-0 p-5 sm:p-6 md:col-span-2",
-          !isMobile && "paper-texture"
-        )}>
-          <div className="flex items-center gap-2 mb-3">
-            <div className="h-4 w-4 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
-            <div className="h-4 w-32 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
-          </div>
-          <div className="h-10 rounded-lg bg-gray-100 dark:bg-gray-800/50 animate-pulse" />
-        </div>
-      )}
-
-      {/* Discounts & Coupons Card - show for admins or if has coupons/staff referral */}
-      {!couponLoading && (couponInfo?.has_coupon || student.is_staff_referral || isAdmin) && (
-        <div className={cn(
-          "bg-raised border border-line rounded-lg min-w-0 p-5 sm:p-6 md:col-span-2 transition-all",
-          !isMobile && "paper-texture",
-          isEditingStaffReferral && "ring-2 ring-amber-400"
-        )}>
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wide flex items-center gap-2">
-              <Gift className="h-4 w-4" />
-              Discounts & Coupons
-            </h3>
-            <div ref={referralActionRef} data-editing={isEditingStaffReferral} className={materialStyles.materialRecordEditActions}>
-            <RecordSaveFeedback revision={isEditingStaffReferral ? 0 : savedRevisions.referral} />
-            {isAdmin && !isEditingStaffReferral && (
-              <IconButton label="Edit staff referral" icon={Pencil} size="sm" onClick={handleEditStaffReferral} />
-            )}
-            {isEditingStaffReferral && (
-              <div className="flex items-center gap-2">
-                {staffReferralSaveError && (
-                  <span className="text-xs text-red-600 max-w-[120px] truncate" title={staffReferralSaveError}>
-                    {staffReferralSaveError}
-                  </span>
-                )}
-                <Button variant="quiet" size="sm" onClick={handleCancelStaffReferralEdit} disabled={isSavingStaffReferral}>
-                  Cancel
-                </Button>
-                <Button variant="primary" size="sm" onClick={handleSaveStaffReferral} loading={isSavingStaffReferral}>
-                  {isSavingStaffReferral ? 'Saving...' : 'Save'}
-                </Button>
-              </div>
-            )}
-            </div>
-          </div>
-
-          <div className="mb-3"><BillingCouponPanel studentId={student.id} branch={student.home_location} legacyCount={couponInfo?.available} /></div>
-
-          {isEditingStaffReferral ? (
-            // Edit mode
-            <div className="space-y-3">
-              {/* Staff Referral Checkbox */}
-              <label className="flex items-center gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={staffReferralForm.is_staff_referral}
-                  onChange={(e) => setStaffReferralForm(prev => ({
-                    ...prev,
-                    is_staff_referral: e.target.checked
-                  }))}
-                  className="w-4 h-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500"
-                />
-                <div className="flex items-center gap-2">
-                  <Users className="h-5 w-5 text-purple-600 dark:text-purple-400" />
-                  <span className="text-sm font-medium text-purple-800 dark:text-purple-200">
-                    Staff Referral
-                  </span>
-                  <span className="text-xs text-purple-600 dark:text-purple-400">
-                    ($500 discount)
-                  </span>
-                </div>
-              </label>
-
-              {/* Staff Referral Notes */}
-              {staffReferralForm.is_staff_referral && (
-                <Field id="staff-referral-notes" label="Notes (e.g., which staff member, relationship)">
-                  <Input
-                    type="text"
-                    value={staffReferralForm.staff_referral_notes}
-                    onChange={(e) => setStaffReferralForm(prev => ({
-                      ...prev,
-                      staff_referral_notes: e.target.value
-                    }))}
-                    placeholder="Enter staff referral details..."
-                  />
-                </Field>
-              )}
-            </div>
-          ) : (
-            // View mode
-            <>
-              <div className="flex flex-wrap gap-4">
-                {/* Staff Referral */}
-                {student.is_staff_referral && (
-                  <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800">
-                    <Users className="h-5 w-5 text-purple-600 dark:text-purple-400" />
-                    <div>
-                      <span className="text-sm font-medium text-purple-800 dark:text-purple-200">
-                        Staff Referral
-                      </span>
-                      <span className="text-xs text-purple-600 dark:text-purple-400 ml-1">
-                        ($500 discount)
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-              {/* Staff Referral Notes */}
-              {student.is_staff_referral && student.staff_referral_notes && (
-                <p className="mt-2 text-sm text-gray-600 dark:text-gray-400 italic">
-                  {student.staff_referral_notes}
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Active Enrollments Card */}
-      {enrollmentsLoading ? (
-        <div className={cn(
-          "bg-raised border border-line rounded-lg p-4 md:col-span-2",
-          !isMobile && "paper-texture"
-        )}>
-          <div className="flex items-center gap-2 mb-3">
-            <div className="h-4 w-4 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
-            <div className="h-4 w-24 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
-          </div>
-          <div className="space-y-2">
-            <div className="h-12 rounded-lg bg-gray-100 dark:bg-gray-800/50 animate-pulse" />
-            <div className="h-12 rounded-lg bg-gray-100 dark:bg-gray-800/50 animate-pulse" />
-          </div>
-        </div>
-      ) : enrollments.length > 0 ? (
-        <div className={cn(
-          "bg-raised border border-line rounded-lg p-4 md:col-span-2",
-          !isMobile && "paper-texture"
-        )}>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h3 className="text-sm font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wide flex items-center gap-2">
-              <BookOpen className="h-4 w-4" />
-              Enrollments ({enrollments.length})
-            </h3>
-            <div className="flex flex-wrap items-center gap-2">
-              {enrollments.some(item => (!item.enrollment_type || item.enrollment_type === "Regular") && item.payment_status !== "Cancelled") && (
-                <StudentRenewalButton studentId={student.id} />
-              )}
-              <Button
-                size="sm"
-                icon={Plus}
-                onClick={onNewEnrollment}
-                disabled={!isAdmin}
-                title={!isAdmin ? "Admin access required" : undefined}
-                className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-              >
-                New
-              </Button>
-            </div>
-          </div>
-          <div className="space-y-2">
-            {enrollments.map((enrollment) => (
-              <div
-                key={enrollment.id}
-                onClick={(e) => onEnrollmentClick(enrollment, e)}
-                className={cn(
-                  "flex items-center justify-between p-2 rounded-lg cursor-pointer transition-all",
-                  "bg-tint/60 hover:bg-tint",
-                  selectedEnrollmentId === enrollment.id && "ring-2 ring-primary"
-                )}
-              >
-                <div className="flex items-center gap-3">
-                  <div className="flex flex-col">
-                    <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                      {enrollment.assigned_day} {enrollment.assigned_time}
-                    </span>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">
-                      {enrollment.location} • {enrollment.tutor_name || 'No tutor'}
-                      {enrollment.first_lesson_date && ` • Started ${formatShortDate(enrollment.first_lesson_date)}`}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {/* Summer unavailability flag — parent noted dates the student can't attend */}
-                  {enrollment.summer_unavailability_notes && (
-                    <span
-                      className="shrink-0 text-amber-700 dark:text-amber-400"
-                      title={`Unavailable: ${enrollment.summer_unavailability_notes}`}
-                    >
-                      <CalendarX className="h-3.5 w-3.5" />
-                    </span>
+      <div className={profileLayout.settings}>
+        <StudentPaymentPlan hideJourney studentId={student.id} isMobile={isMobile} />
+        {(couponLoading || showCoupons) && (
+          <section className={profileLayout.card}>
+            <h3><Ticket size={16} />Coupons</h3>
+            {couponLoading ? <p role="status">Checking coupons…</p> :
+              <BillingCouponPanel key={student.id} profile studentId={student.id} branch={student.home_location} legacyCount={couponInfo?.available} />}
+          </section>
+        )}
+        {(isAdmin || student.is_staff_referral) && (
+          <section className={profileLayout.card}>
+            <h3><Users size={16} />Staff referral</h3>
+            <div ref={referralActionRef} className={profileLayout.value}>
+              {canEditReferral && isEditingStaffReferral ? (
+                <>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={staffReferralForm.is_staff_referral} disabled={isSavingStaffReferral}
+                      onChange={event => setStaffReferralForm({ ...staffReferralForm, is_staff_referral: event.target.checked })} />
+                    MOP 500 discount
+                  </label>
+                  {staffReferralForm.is_staff_referral && (
+                    <Field id="staff-referral-notes" label="Notes">
+                      <Input value={staffReferralForm.staff_referral_notes} disabled={isSavingStaffReferral}
+                        onChange={event => setStaffReferralForm({ ...staffReferralForm, staff_referral_notes: event.target.value })} />
+                    </Field>
                   )}
-                  {/* Enrollment Type badge (only for non-Regular) */}
-                  {enrollment.enrollment_type && (
-                    <span className={cn(
-                      "text-xs px-2 py-0.5 rounded-full font-medium",
-                      enrollment.enrollment_type === 'Trial'
-                        ? "bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300"
-                        : enrollment.enrollment_type === 'One-Time'
-                        ? "bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300"
-                        : enrollment.enrollment_type === 'Summer'
-                        ? "bg-orange-100 text-orange-700 dark:bg-orange-900/50 dark:text-orange-300"
-                        : "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300"
-                    )}>
-                      {enrollment.enrollment_type}
-                    </span>
-                  )}
-                  {/* Payment Status badge */}
-                  {(() => {
-                    const displayStatus = getDisplayPaymentStatus(enrollment);
-                    return (
-                      <span className={cn(
-                        "text-xs px-2 py-0.5 rounded-full font-medium",
-                        displayStatus === 'Paid'
-                          ? "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300"
-                          : displayStatus === 'Cancelled'
-                            ? "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
-                            : displayStatus === 'Overdue'
-                              ? "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300"
-                              : "bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300"
-                      )}>
-                        {displayStatus}
-                      </span>
-                    );
-                  })()}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : (
-        /* No Enrollments - Show New Trial CTA */
-        <div className={cn(
-          "bg-raised border border-line rounded-lg p-4 md:col-span-2",
-          !isMobile && "paper-texture"
-        )}>
-          <div className="text-center py-4">
-            <BookOpen className="h-10 w-10 mx-auto text-gray-300 dark:text-gray-400 mb-3" />
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-              No enrollments yet
-            </p>
-            <div className="flex items-center justify-center gap-2 flex-wrap">
-              <Button
-                variant="primary"
-                icon={Plus}
-                onClick={onNewTrial}
-                disabled={readOnly}
-                title={readOnly ? "Read-only access" : undefined}
-                className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-              >
-                New trial
-              </Button>
-              <Button
-                icon={Plus}
-                onClick={onNewEnrollment}
-                disabled={!isAdmin}
-                title={!isAdmin ? "Admin access required" : "Create a Regular or One-Time enrollment"}
-                className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-              >
-                New enrollment
-              </Button>
+                  {staffReferralSaveError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{staffReferralSaveError}</p>}
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="quiet" size="sm" onClick={handleCancelStaffReferralEdit} disabled={isSavingStaffReferral}>Cancel</Button>
+                    <Button variant="primary" size="sm" onClick={handleSaveStaffReferral} loading={isSavingStaffReferral}
+                      disabled={staffReferralForm.is_staff_referral === !!student.is_staff_referral &&
+                        staffReferralForm.staff_referral_notes === (student.staff_referral_notes ?? '')}>Save</Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span>{student.is_staff_referral ? "MOP 500 discount" : "None"}</span>
+                  {canEditReferral && <>
+                    <Button variant="quiet" size="sm" icon={student.is_staff_referral ? Pencil : Plus}
+                      data-profile-action aria-label={student.is_staff_referral ? "Edit staff referral" : "Add staff referral"}
+                      onClick={handleEditStaffReferral}>{student.is_staff_referral ? "Edit" : "Add"}</Button>
+                    <RecordSaveFeedback revision={savedRevisions.referral} />
+                  </>}
+                  {student.is_staff_referral && student.staff_referral_notes &&
+                    <p className="w-full text-ink-subtle">{student.staff_referral_notes}</p>}
+                </>
+              )}
             </div>
-          </div>
-        </div>
-      )}
+          </section>
+        )}
+      </div>
       </div>
     </div>
   );
@@ -1308,10 +834,6 @@ function HandoverFromP6Card({ prospect }: { prospect: HandoverProspect }) {
   );
 }
 
-// Contact label presets
-const CONTACT_LABEL_PRESETS = ['Mother', 'Father', 'Grandparent', 'Student', 'Guardian'];
-
-// Contacts display (read-only)
 function ContactsDisplay({ contacts, fallbackPhone }: { contacts?: StudentContact[]; fallbackPhone?: string }) {
   const displayContacts = contacts && contacts.length > 0
     ? contacts
@@ -1346,71 +868,6 @@ function ContactsDisplay({ contacts, fallbackPhone }: { contacts?: StudentContac
   );
 }
 
-// Contacts editor (edit mode)
-function ContactsEditor({ contacts, onChange }: { contacts: StudentContact[]; onChange: (contacts: StudentContact[]) => void }) {
-  const inputClass = cn(
-    "px-2 py-1 rounded border text-sm",
-    "bg-white dark:bg-gray-900",
-    "border-amber-300 dark:border-amber-700",
-    "focus:outline-none focus:ring-2 focus:ring-amber-400",
-    "transition-all"
-  );
-
-  const updateContact = (index: number, field: 'phone' | 'label', value: string) => {
-    const updated = [...contacts];
-    updated[index] = { ...updated[index], [field]: value };
-    onChange(updated);
-  };
-
-  const removeContact = (index: number) => {
-    onChange(contacts.filter((_, i) => i !== index));
-  };
-
-  const addContact = () => {
-    onChange([...contacts, { phone: '', label: '' }]);
-  };
-
-  return (
-    <div className="space-y-2">
-      <span className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
-        <Phone className="h-3 w-3" />
-        Contacts
-      </span>
-      {contacts.map((contact, i) => (
-        <div key={i} className="flex items-center gap-1.5 ml-4">
-          <input
-            type="tel"
-            value={contact.phone}
-            onChange={(e) => updateContact(i, 'phone', e.target.value)}
-            placeholder="Phone"
-            className={cn(inputClass, "w-28 flex-shrink-0")}
-          />
-          <input
-            list="contact-label-presets"
-            value={contact.label || ''}
-            onChange={(e) => updateContact(i, 'label', e.target.value)}
-            placeholder="Label"
-            className={cn(inputClass, "w-24 flex-shrink-0")}
-          />
-          {contacts.length > 1 && (
-            <IconButton label="Remove contact" icon={Trash2} size="sm" tone="danger" onClick={() => removeContact(i)} />
-          )}
-        </div>
-      ))}
-      <datalist id="contact-label-presets">
-        {CONTACT_LABEL_PRESETS.map(label => (
-          <option key={label} value={label} />
-        ))}
-      </datalist>
-      {contacts.length < 5 && (
-        <Button variant="quiet" size="sm" icon={Plus} onClick={addContact} className="ml-4">
-          Add contact
-        </Button>
-      )}
-    </div>
-  );
-}
-
 // Info Row helper
 function InfoRow({ label, value, icon: Icon, mono }: { label: string; value?: string | null; icon?: React.ElementType; mono?: boolean }) {
   if (!value) return null;
@@ -1430,162 +887,16 @@ function InfoRow({ label, value, icon: Icon, mono }: { label: string; value?: st
   );
 }
 
-// Icon Select component for Academic Stream
-function IconSelect({ value, onChange, options, className }: {
-  value: string;
-  onChange: (val: string) => void;
-  options: { value: string; label: string; icon: React.ElementType; color: string }[];
-  className: string;
-}) {
-  const [isOpen, setIsOpen] = useState(false);
-  const selected = options.find(o => o.value === value);
-
-  return (
-    <div className="relative flex-1">
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        onBlur={() => setTimeout(() => setIsOpen(false), 150)}
-        className={cn(className, "flex items-center justify-between text-left w-full")}
-      >
-        <span className="flex items-center gap-2">
-          {selected ? (
-            <>
-              <selected.icon className="h-3.5 w-3.5" style={{ color: selected.color }} />
-              {selected.label}
-            </>
-          ) : (
-            <span className="text-gray-500">None</span>
-          )}
-        </span>
-        <ChevronDown className="h-3 w-3 text-gray-500" />
-      </button>
-      {isOpen && (
-        <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-gray-900 border border-amber-300 dark:border-amber-700 rounded-md shadow-lg z-10">
-          {/* None/clear option */}
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => { onChange(""); setIsOpen(false); }}
-            className={cn(
-              "w-full px-2 py-1.5 text-left text-sm text-gray-500",
-              "hover:bg-amber-50 dark:hover:bg-amber-900/20",
-              !value && "bg-amber-100 dark:bg-amber-900/40"
-            )}
-          >
-            None
-          </button>
-          {options.map(opt => (
-            <button
-              key={opt.value}
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { onChange(opt.value); setIsOpen(false); }}
-              className={cn(
-                "w-full px-2 py-1.5 text-left text-sm flex items-center gap-2",
-                "hover:bg-amber-50 dark:hover:bg-amber-900/20",
-                value === opt.value && "bg-amber-100 dark:bg-amber-900/40"
-              )}
-            >
-              <opt.icon className="h-3.5 w-3.5" style={{ color: opt.color }} />
-              {opt.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// Editable Info Row helper for edit mode
-function EditableInfoRow({
-  label,
-  field,
-  value,
-  onChange,
-  type = "text",
-  required = false,
-  options,
-  suggestions,
-  iconOptions,
-}: {
-  label: string;
-  field: string;
-  value?: string;
-  onChange: (field: string, value: string) => void;
-  type?: "text" | "tel" | "select" | "autocomplete" | "icon-select";
-  required?: boolean;
-  options?: { value: string; label: string }[];
-  suggestions?: string[];
-  iconOptions?: { value: string; label: string; icon: React.ElementType; color: string }[];
-}) {
-  const inputClass = cn(
-    "flex-1 px-2 py-1 rounded border text-sm",
-    "bg-white dark:bg-gray-900",
-    "border-amber-300 dark:border-amber-700",
-    "focus:outline-none focus:ring-2 focus:ring-amber-400",
-    "transition-all"
-  );
-
-  return (
-    <div className="flex items-center gap-3">
-      <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap w-20 flex-shrink-0">
-        {label}
-        {required && <span className="text-red-600 ml-0.5">*</span>}
-      </span>
-      {type === "autocomplete" && suggestions ? (
-        <Autocomplete
-          value={value || ""}
-          onChange={(val) => onChange(field, val)}
-          suggestions={suggestions}
-          className={inputClass}
-        />
-      ) : type === "icon-select" && iconOptions ? (
-        <IconSelect
-          value={value || ""}
-          onChange={(val) => onChange(field, val)}
-          options={iconOptions}
-          className={inputClass}
-        />
-      ) : type === "select" && options ? (
-        <select
-          value={value || ""}
-          onChange={(e) => onChange(field, e.target.value)}
-          className={inputClass}
-        >
-          <option value="">Select...</option>
-          {options.map(opt => (
-            <option key={opt.value} value={opt.value}>{opt.label}</option>
-          ))}
-        </select>
-      ) : (
-        <input
-          type={type === "autocomplete" || type === "icon-select" ? "text" : type}
-          value={value || ""}
-          onChange={(e) => onChange(field, e.target.value)}
-          className={inputClass}
-          required={required}
-        />
-      )}
-    </div>
-  );
-}
-
 // Copy Lesson Dates Button Component
 type DateFormat = 'compact' | 'detailed';
 type CopyScope = 'upcoming' | 'past' | 'all';
 
 const SCOPE_ORDER: CopyScope[] = ['upcoming', 'past', 'all'];
-const ATTENDABLE_SET = new Set<string>(ATTENDABLE_STATUSES);
 
 const FORMAT_OPTIONS: { key: DateFormat; label: string; example: string }[] = [
   { key: 'compact', label: 'Compact', example: '15/2 (Sat) 09:00-10:00' },
   { key: 'detailed', label: 'Detailed', example: 'Feb 15, 2026 (Saturday) 09:00 - 10:00' },
 ];
-
-function isPastSession(session: Session, today: Date): boolean {
-  return new Date(session.session_date + 'T00:00:00') < today;
-}
 
 function formatSessionDate(session: Session, format: DateFormat, includeStatus: boolean): string {
   const date = new Date(session.session_date + 'T00:00:00');
@@ -1603,21 +914,23 @@ function formatSessionDate(session: Session, format: DateFormat, includeStatus: 
   return `${base} — ${getDisplayStatus(session)}`;
 }
 
-function shouldIncludeStatus(session: Session, scope: CopyScope, today: Date): boolean {
+function shouldIncludeStatus(session: Session, scope: CopyScope, now: string): boolean {
   if (scope === 'upcoming') return false;
   // For 'all', preserve clean upcoming rows (no suffix on future sessions).
-  if (scope === 'all' && !isPastSession(session, today)) return false;
+  if (scope === 'all' && !hasSessionEnded(session, now)) return false;
   // Past Scheduled rows are usually data-hygiene gaps — skip the noisy "— Scheduled" suffix.
   return getDisplayStatus(session) !== SessionStatus.SCHEDULED;
 }
 
 function CopyLessonDatesButton({
+  now,
   sessions,
   showToast,
   inEnrollment = false,
 }: {
   sessions: Session[];
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
+  now: string;
   inEnrollment?: boolean;
 }) {
   const [dateFormat, setDateFormat] = useState<DateFormat>('compact');
@@ -1639,7 +952,6 @@ function CopyLessonDatesButton({
   }, [isOpen]);
 
   const sessionsByScope = useMemo<Record<CopyScope, Session[]>>(() => {
-    const today = getToday();
     const upcoming: Session[] = [];
     const past: Session[] = [];
     const all: Session[] = [];
@@ -1647,9 +959,9 @@ function CopyLessonDatesButton({
       const status = getDisplayStatus(session);
       if (status === SessionStatus.CANCELLED) continue;
       all.push(session);
-      if (isPastSession(session, today)) {
+      if (hasSessionEnded(session, now)) {
         past.push(session);
-      } else if (ATTENDABLE_SET.has(status)) {
+      } else if (isUpcomingSession(session, now)) {
         upcoming.push(session);
       }
     }
@@ -1658,7 +970,7 @@ function CopyLessonDatesButton({
     past.sort(byDate);
     all.sort(byDate);
     return { upcoming, past, all };
-  }, [sessions]);
+  }, [sessions, now]);
 
   const handleCopy = async (
     targetScope: CopyScope = scope,
@@ -1670,9 +982,8 @@ function CopyLessonDatesButton({
       return;
     }
 
-    const today = getToday();
     const formattedDates = target
-      .map(session => formatSessionDate(session, targetFormat, shouldIncludeStatus(session, targetScope, today)))
+      .map(session => formatSessionDate(session, targetFormat, shouldIncludeStatus(session, targetScope, now)))
       .join('\n');
 
     try {
@@ -1797,8 +1108,7 @@ type SortOrder = 'asc' | 'desc';
 
 // Rows the declutter toggle hides: cancelled or make-up-booked sessions, plus
 // every session of a cancelled enrollment (the 50%-opacity rows).
-const isHiddenSession = (session: Session) =>
-  isSupersededSession(session) || session.enrollment_payment_status === 'Cancelled';
+const UPCOMING_PREVIEW = 3;
 
 function SessionsTab({
   groupByEnrollment,
@@ -1828,6 +1138,10 @@ function SessionsTab({
   // View mode and sort order state
   const [viewMode, setViewMode] = useState<SessionViewMode>(groupByEnrollment ? 'by-enrollment' : 'by-date');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
+  const [dateOrder, setDateOrder] = useState<SortOrder | 'next'>('next');
+  const [showAllUpcoming, setShowAllUpcoming] = useState(false);
+  useNowMinutes();
+  const now = sessionLocalTime();
   const [hideSuperseded, setHideSuperseded] = useHideSupersededSessions();
 
   const visibleSessions = useMemo(() => {
@@ -1895,12 +1209,14 @@ function SessionsTab({
   }, [sessionsByEnrollment, enrollmentMap, sortOrder]);
 
   // Flat sorted sessions for by-date view
-  const sortedSessions = useMemo(() => {
-    if (viewMode !== 'by-date') return visibleSessions;
-    return [...visibleSessions].sort((a, b) => {
-      return sortOrder === 'desc' ? compareSessionChronology(b, a) : compareSessionChronology(a, b);
-    });
-  }, [visibleSessions, viewMode, sortOrder]);
+  const groups = useMemo(() => viewMode === 'by-date' && dateOrder === 'next'
+    ? groupStudentSessions(visibleSessions, now)
+    : null, [visibleSessions, viewMode, dateOrder, now]);
+
+  // The parent already passes sessions in newest-first order.
+  const sortedSessions = useMemo(() => dateOrder === 'asc'
+    ? [...visibleSessions].reverse()
+    : visibleSessions, [visibleSessions, dateOrder]);
 
   if (loading) {
     return (
@@ -2039,6 +1355,32 @@ function SessionsTab({
     );
   };
 
+  const renderGroup = (label: string, rows: Session[], preview = false) => {
+    if (!rows.length) return null;
+    const remaining = rows.length - UPCOMING_PREVIEW;
+    const shown = preview && !showAllUpcoming ? rows.slice(0, UPCOMING_PREVIEW) : rows;
+    return (
+      <section aria-label={label}>
+        <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+          {label}
+          <span className="rounded-full bg-tint px-2 py-0.5 text-xs">{rows.length}</span>
+        </h3>
+        <div className="space-y-2">{shown.map(renderSessionCard)}</div>
+        {preview && remaining > 0 && (
+          <button
+            type="button"
+            aria-expanded={showAllUpcoming}
+            onClick={() => setShowAllUpcoming(value => !value)}
+            className="mx-auto mt-1 flex items-center gap-2 rounded-md px-3 py-2 text-[13px] font-semibold text-accent-ink hover:bg-tint pointer-coarse:min-h-11"
+          >
+            {showAllUpcoming ? 'Show fewer' : `Show ${remaining} more upcoming`}
+            <ChevronRight className={cn("h-4 w-4 motion-safe:transition-transform", showAllUpcoming ? "-rotate-90" : "rotate-90")} />
+          </button>
+        )}
+      </section>
+    );
+  };
+
   return (
     <div className="space-y-4">
       {/* View Mode Toggle */}
@@ -2051,9 +1393,10 @@ function SessionsTab({
           options={LESSON_VIEW_OPTIONS}
         />
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
           {/* Copy lesson dates (Upcoming / Past / All) */}
           <CopyLessonDatesButton
+            now={now}
             sessions={sessions}
             showToast={showToast}
           />
@@ -2064,15 +1407,27 @@ function SessionsTab({
             hiddenCount={sessions.length - visibleSessions.length}
           />
 
-          {/* Sort Order Toggle (shown in both modes) */}
-          <Button
-            variant="quiet"
-            size="sm"
-            icon={sortOrder === 'desc' ? ArrowDown : ArrowUp}
-            onClick={() => setSortOrder(prev => prev === 'desc' ? 'asc' : 'desc')}
-          >
-            {sortOrder === 'desc' ? 'Newest first' : 'Oldest first'}
-          </Button>
+          {viewMode === 'by-date' ? (
+            <select
+              aria-label="Sort lessons"
+              value={dateOrder}
+              onChange={e => setDateOrder(e.target.value as typeof dateOrder)}
+              className="h-9 rounded-lg border border-line bg-raised px-1 text-[13px] sm:px-2 pointer-coarse:h-11"
+            >
+              <option value="next">Next lesson</option>
+              <option value="desc">Newest first</option>
+              <option value="asc">Oldest first</option>
+            </select>
+          ) : (
+            <Button
+              variant="quiet"
+              size="sm"
+              icon={sortOrder === 'desc' ? ArrowDown : ArrowUp}
+              onClick={() => setSortOrder(prev => prev === 'desc' ? 'asc' : 'desc')}
+            >
+              {sortOrder === 'desc' ? 'Newest first' : 'Oldest first'}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -2134,6 +1489,7 @@ function SessionsTab({
                   </button>
                   {/* Copy Button for this enrollment */}
                   <CopyLessonDatesButton
+                    now={now}
                     sessions={enrollmentSessions}
                     showToast={showToast}
                     inEnrollment
@@ -2148,8 +1504,14 @@ function SessionsTab({
             );
           })}
         </div>
+      ) : groups ? (
+        <>
+          {renderGroup('Upcoming', groups.upcoming, true)}
+          {renderGroup('Pending make-up', groups.makeups)}
+          {renderGroup('Other sessions', groups.other)}
+          {renderGroup('Past', groups.past)}
+        </>
       ) : (
-        // Flat list by date view
         <div className="space-y-2">
           {sortedSessions.map(renderSessionCard)}
         </div>
