@@ -41,11 +41,25 @@ export function useRecordTabJourney<T extends string>({ recordId, activeTab, ord
     if (!scroller || !content) return;
     const target = positions.current.get(activeTab) ?? 0;
     const previousPadding = scroller.style.scrollPaddingTop;
+    const anchor = anchorRef.current;
+    const header = anchor?.querySelector("header");
+    const mobile = window.matchMedia("(max-width: 767px)");
+    let slide = 0;
+    // Keep the full header in flow so switching to the pinned name never moves the record.
+    const pinName = () => {
+      if (!anchor || !header) return;
+      const clipped = scroller.getBoundingClientRect().top - anchor.getBoundingClientRect().top;
+      anchor.toggleAttribute("data-compact", slide > 0 && clipped >= slide - 1);
+    };
     const padForIdentity = () => {
-      scroller.style.scrollPaddingTop = `${(anchorRef.current?.offsetHeight ?? 0) + 12}px`;
+      slide = mobile.matches && header ? Math.max(0, header.offsetHeight - 44) : 0;
+      anchor?.style.setProperty("--profile-offset", `-${slide}px`);
+      scroller.style.scrollPaddingTop = `${(anchor?.offsetHeight ?? 0) - slide + 12}px`;
+      pinName();
     };
     const anchorObserver = new ResizeObserver(padForIdentity);
     if (anchorRef.current) anchorObserver.observe(anchorRef.current);
+    mobile.addEventListener("change", padForIdentity);
     padForIdentity();
     let restoring = true;
     restoringTab.current = activeTab;
@@ -68,6 +82,7 @@ export function useRecordTabJourney<T extends string>({ recordId, activeTab, ord
       if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Tab"].includes(event.key)) takeOver();
     };
     const remember = () => {
+      pinName();
       if (!restoring) positions.current.set(activeTab, scroller.scrollTop);
     };
     const observer = new ResizeObserver(restore);
@@ -85,6 +100,7 @@ export function useRecordTabJourney<T extends string>({ recordId, activeTab, ord
       cancelAnimationFrame(frame);
       observer?.disconnect();
       anchorObserver.disconnect();
+      mobile.removeEventListener("change", padForIdentity);
       scroller.style.scrollPaddingTop = previousPadding;
       scroller.removeEventListener("scroll", remember);
       scroller.removeEventListener("wheel", takeOver);

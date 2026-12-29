@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { ChevronDown, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
 import { Button, Field, Input, Select, Textarea } from '@/components/controls';
@@ -16,11 +17,12 @@ import { couponInventoryWarning, inventoryWarnings } from './renewal-coupon-opti
 import { BillingPayments } from './BillingPayments';
 import { BillingCouponImportButton } from './BillingCouponImport';
 
-export function BillingCouponPanel({ studentId, branch, legacyCount, onSelect, onChanged, onVersion }: { studentId: number; branch?: string | null; legacyCount?: number; onSelect?: (group: BillingCouponGroup) => void; onChanged?: () => void; onVersion?: (version: number) => void }) {
+export function BillingCouponPanel({ studentId, branch, legacyCount, onSelect, onChanged, onVersion, profile = false }: { profile?: boolean; studentId: number; branch?: string | null; legacyCount?: number; onSelect?: (group: BillingCouponGroup) => void; onChanged?: () => void; onVersion?: (version: number) => void }) {
+  const [expanded, setExpanded] = useState(false);
   const panel = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (window.location.hash !== '#student-coupons') return;
-    const frame = requestAnimationFrame(() => { panel.current?.scrollIntoView?.({ block: 'start' }); panel.current?.focus({ preventScroll: true }); });
+    const frame = requestAnimationFrame(() => { setExpanded(true); panel.current?.scrollIntoView?.({ block: 'start' }); panel.current?.focus({ preventScroll: true }); });
     return () => cancelAnimationFrame(frame);
   }, [studentId]);
   const auth = useAuth();
@@ -37,23 +39,48 @@ export function BillingCouponPanel({ studentId, branch, legacyCount, onSelect, o
   const warning = couponInventoryWarning(balance);
   const details = balance?.issues.filter(issue => !inventoryWarnings.has(issue.code)) ?? [];
   const nextCheck = balance?.kms_managed ? 'Update coupons from KMS' : !balance?.observation ? 'Import a current KMS list' : balance.issues.some(issue => ['COUPON_RECONCILIATION_REQUIRED', 'UNTRACKED_COUPON_PAYMENT', 'COUPON_GROUP_REVIEW'].includes(issue.code)) ? 'Check earlier coupon uses' : balance.issues.some(issue => issue.code.includes('EXPIRY') || issue.code.includes('REDEMPTION')) ? 'Check coupon expiry' : 'Check coupon values and expiry';
-  return <section ref={panel} tabIndex={-1} id="student-coupons" aria-label="KMS coupon balance" className="scroll-mt-24 space-y-3 text-xs">
+  const review = !balance?.storage_available || balance.usable_count == null || !!balance.issues.length
+    || !!balance.receipt_pending_count || !!balance.used_awaiting_sync_count;
+  const profileAlert = profile && !checking && balance?.usable_count == null && !warning;
+  const showTools = !profile || review || expanded;
+  const remaining = profileAlert ? details.slice(1) : details;
+  const count = balance?.kms_active_count ?? balance?.observation?.remaining_count;
+  return <section ref={panel} tabIndex={-1} id="student-coupons" data-coupon-info={profile || undefined} aria-label="KMS coupon balance" className={profile ? 'space-y-2 text-sm' : 'scroll-mt-24 space-y-3 text-xs'}>
     {state.error && <div role="alert" className="flex flex-wrap items-center gap-2"><span>Could not check coupons.</span><Button size="sm" onClick={() => { void state.mutate(); }}>Retry coupons</Button></div>}
     {!balance && !state.error && <p role="status" className="text-ink-subtle">Checking coupons…</p>}
     {balance && <>
-      {!balance.storage_available ? <p className="text-ink-subtle">Cached KMS count: {balance.legacy_display?.remaining_count ?? legacyCount ?? 'Unknown'} · Check KMS</p> : <>
-        <div className="space-y-1"><p className="text-base font-semibold" role="status">{checking ? 'Checking coupons…' : balance.usable_count == null ? nextCheck : `${plural(balance.usable_count, 'coupon')} available`}</p><p className="text-ink-subtle">KMS count: {balance.kms_active_count ?? balance.observation?.remaining_count ?? 'Unknown'}{balance.kms_active_count == null && balance.observation ? ` · ${formatShortDate(balance.observation.observed_on)}` : ''}</p></div>
-        <div className="flex flex-wrap gap-2">{[
-          { label: 'On unpaid enrollments', count: balance.reserved_count, hint: 'These coupons are reserved for enrollments that have not been paid.' },
+      {!balance.storage_available ? <p className="text-ink-subtle">Cached KMS count: {balance.legacy_display?.remaining_count ?? legacyCount ?? 'Unknown'}{profile ? '. ' : ' · '}Check KMS</p> : <>
+        {profile ? <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {checking ? <span role="status">Checking coupons…</span>
+            : balance.usable_count != null ? <span role="status">{balance.usable_count} available</span>
+            : profileAlert && <span role="alert" className="flex items-start gap-2 text-amber-800 dark:text-amber-300">
+              <TriangleAlert size={16} className="mt-0.5 shrink-0" />{details[0]?.message ?? nextCheck}
+            </span>}
+          {!review && <Button size="sm" variant="quiet" data-profile-action aria-expanded={expanded} aria-label="Coupon details"
+            icon={ChevronDown} onClick={() => setExpanded(!expanded)}>Details</Button>}
+        </div> :
+        <div className="space-y-1"><p className="text-base font-semibold" role="status">{checking ? 'Checking coupons…' : balance.usable_count == null ? nextCheck : `${plural(balance.usable_count, 'coupon')} available`}</p><p className="text-ink-subtle">KMS count: {balance.kms_active_count ?? balance.observation?.remaining_count ?? 'Unknown'}{balance.kms_active_count == null && balance.observation ? ` · ${formatShortDate(balance.observation.observed_on)}` : ''}</p></div>}
+        {profile && balance.reserved_count > 0 && <p className="text-ink-subtle">{balance.reserved_count} on unpaid enrollments</p>}
+        {!!((!profile && balance.reserved_count) || balance.receipt_pending_count || balance.used_awaiting_sync_count) && <div className="flex flex-wrap gap-2">{[
+          { label: 'On unpaid enrollments', count: profile ? 0 : balance.reserved_count, hint: 'These coupons are reserved for enrollments that have not been paid.' },
           { label: balance.kms_managed ? 'Unlinked receipts' : 'Receipts to record', count: balance.receipt_pending_count, hint: balance.kms_managed ? 'A missing receipt link does not reduce the next KMS count.' : 'Record the issued KMS receipt reference for these paid enrollments.' },
           { label: 'Used coupons to check', count: balance.used_awaiting_sync_count, hint: balance.kms_managed ? 'Check these receipts against KMS usage records.' : 'These uses stay unavailable until you check whether the KMS count already includes their deduction.' },
-        ].filter(item => item.count > 0).map(item => <Tooltip key={item.label} content={item.hint} className="group-focus-within:opacity-100 group-focus-within:scale-100"><button type="button" title={item.hint} aria-label={`${item.label}: ${item.count}. ${item.hint}`} className="rounded border border-line px-2 py-1 text-ink-subtle underline decoration-dotted underline-offset-4">{item.label} <strong className="text-ink-strong">{item.count}</strong></button></Tooltip>)}</div>
-        {!!balance.groups.length && <div className="divide-y divide-line rounded border border-line">{balance.groups.map(group => <div key={group.key} className="flex flex-wrap items-center justify-between gap-2 p-2"><div><span className="font-medium">{formatMOP(group.value, 0)} {group.kind === 'staff' ? 'staff voucher' : 'coupon'}</span><p className="mt-1 text-ink-subtle">{group.usable_count == null ? 'Check details' : `${group.usable_count} available`} · {group.quantity} in KMS</p><p className="mt-1 text-ink-subtle">Expires {formatShortDate(group.expires_on)}</p></div>{onSelect && <Button size="sm" disabled={checking || !balance.usable_count || !group.usable_count} onClick={() => onSelect(group)}>Use coupon</Button>}</div>)}</div>}
-        {balance.kms_active_count == null && balance.checked_at && <p className="text-ink-subtle">Checked {formatShortDate(balance.checked_at)}{balance.checked_by ? ` by ${balance.checked_by}` : ''}</p>}
+        ].filter(item => item.count > 0).map(item => <Tooltip key={item.label} content={item.hint} className="group-focus-within:opacity-100 group-focus-within:scale-100"><button type="button" title={item.hint} aria-label={`${item.label}: ${item.count}. ${item.hint}`} className="rounded border border-line px-2 py-1 text-ink-subtle underline decoration-dotted underline-offset-4">{item.label} <strong className="text-ink-strong">{item.count}</strong></button></Tooltip>)}</div>}
+        {profile && balance.groups.map(group => <p key={group.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <span>{group.usable_count != null && `${group.usable_count} × `}{formatMOP(group.value, 0)}{group.kind === 'staff' ? ' staff voucher' : ''}</span>
+          <span className="text-ink-subtle">{group.expires_on ? `Expires ${formatShortDate(group.expires_on)}` : 'Check expiry'}</span>
+          {showTools && <span className="text-ink-subtle">{group.quantity} in KMS</span>}
+        </p>)}
+        {profile && showTools && <p className="text-ink-subtle">KMS count: {count ?? 'Unknown'}
+          {balance.kms_active_count == null && balance.observation && ` as of ${formatShortDate(balance.observation.observed_on)}`}</p>}
+        {!profile && !!balance.groups.length && <div className="divide-y divide-line rounded border border-line">{balance.groups.map(group => <div key={group.key} className="flex flex-wrap items-center justify-between gap-2 p-2"><div><span className="font-medium">{formatMOP(group.value, 0)} {group.kind === 'staff' ? 'staff voucher' : 'coupon'}</span><p className="mt-1 text-ink-subtle">{group.usable_count == null ? 'Check details' : `${group.usable_count} available`} · {group.quantity} in KMS</p><p className="mt-1 text-ink-subtle">Expires {formatShortDate(group.expires_on)}</p></div>{onSelect && <Button size="sm" disabled={checking || !balance.usable_count || !group.usable_count} onClick={() => onSelect(group)}>Use coupon</Button>}</div>)}</div>}
+        {showTools && balance.kms_active_count == null && balance.checked_at && <p className="text-ink-subtle">Checked {formatShortDate(balance.checked_at)}{balance.checked_by ? ` by ${balance.checked_by}` : ''}</p>}
         {warning && <p role="alert" className="text-amber-800 dark:text-amber-300">{warning}</p>}
-        {!!details.length && <details><summary className="cursor-pointer text-amber-800 dark:text-amber-300">{plural(details.length, 'check')}</summary><ul className="mt-2 space-y-1">{details.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul></details>}
+        {!!remaining.length && (profile
+          ? <ul className="space-y-1 text-amber-800 dark:text-amber-300">{remaining.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>
+          : <details><summary className="cursor-pointer text-amber-800 dark:text-amber-300">{plural(details.length, 'check')}</summary><ul className="mt-2 space-y-1">{details.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul></details>)}
       </>}
-      {auth.isAdmin && !auth.isReadOnly && <div className="flex flex-wrap gap-2">{balance.storage_available && !balance.kms_managed && <Button ref={trigger} size="sm" disabled={checking || !balance.can_verify} title={!balance.observation ? 'Import a current KMS list first.' : undefined} onClick={() => setOpen({ scope, balance })}>Verify coupon details</Button>}<BillingCouponImportButton defaultBranch={branch ?? undefined} storageAvailable={balance.storage_available} writesAvailable={balance.writes_available} onChanged={changed} manualFallback={!balance.kms_managed} /></div>}
+      {showTools && auth.isAdmin && !auth.isReadOnly && <div className="flex flex-wrap gap-2">{balance.storage_available && !balance.kms_managed && <Button ref={trigger} size="sm" disabled={checking || !balance.can_verify} title={!balance.observation ? 'Import a current KMS list first.' : undefined} onClick={() => setOpen({ scope, balance })}>Verify coupon details</Button>}<BillingCouponImportButton defaultBranch={branch ?? undefined} storageAvailable={balance.storage_available} writesAvailable={balance.writes_available} onChanged={changed} manualFallback={!balance.kms_managed} /></div>}
       {open?.scope === scope && auth.isAdmin && !auth.isReadOnly && balance.writes_available && <VerifyDialog key={scope} balance={open.balance} trigger={trigger} onClose={() => setOpen(null)} onSaved={changed} onStale={changed} />}
     </>}
   </section>;

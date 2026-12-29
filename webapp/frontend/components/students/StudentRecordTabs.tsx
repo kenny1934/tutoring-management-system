@@ -17,16 +17,25 @@ export function StudentRecordTabs<T extends string>({ tabs, activeTab, onChange 
     const active = root?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (!root || !active) return;
     // Only reveal the tab horizontally. scrollIntoView also moves the record itself.
+    const showEdges = () => {
+      root.toggleAttribute("data-more-left", root.scrollLeft > 1);
+      root.toggleAttribute("data-more-right", root.scrollLeft + root.clientWidth < root.scrollWidth - 1);
+    };
     const reveal = () => {
       const bounds = root.getBoundingClientRect(), tab = active.getBoundingClientRect();
       if (tab.left < bounds.left) root.scrollLeft -= bounds.left - tab.left + 6;
       else if (tab.right > bounds.right) root.scrollLeft += tab.right - bounds.right + 6;
+      showEdges();
     };
     reveal();
     const observer = new ResizeObserver(reveal);
     observer.observe(root);
     observer.observe(active);
-    return () => observer.disconnect();
+    root.addEventListener("scroll", showEdges, { passive: true });
+    return () => {
+      root.removeEventListener("scroll", showEdges);
+      observer.disconnect();
+    };
   }, [activeTab]);
 
   return <LayoutGroup id={group}>

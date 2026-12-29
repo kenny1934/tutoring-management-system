@@ -22,7 +22,7 @@ import {
   CheckCircle2, HandCoins, BookMarked, PenTool, Home, Pencil,
   Palette, FlaskConical, Briefcase, ChevronDown, Tag, Search, BarChart3,
   Users, UserCheck, Star, ArrowUp, ArrowDown, Plus, MessageSquarePlus, History, ChevronRight,
-Copy, Check, Gift, Trash2, Loader2, Printer, XCircle, CalendarX, Download, TrendingUp, StickyNote as StickyNoteIcon
+Copy, Check, Ticket, Trash2, Loader2, Printer, XCircle, Download, TrendingUp, StickyNote as StickyNoteIcon
 } from "lucide-react";
 import { StarRating, parseStarRating } from "@/components/ui/star-rating";
 import { Button, IconButton, Field, Input, Select, Segmented, SegmentedSkeleton, type SegmentedOption } from "@/components/controls";
@@ -38,7 +38,6 @@ import { Autocomplete } from "@/components/ui/autocomplete";
 import { formatShortDate, formatCompactDateTimeSlot } from "@/lib/formatters";
 import { formatProspectCode } from "@/lib/summer-utils";
 import { getToday } from "@/lib/calendar-utils";
-import { getDisplayPaymentStatus } from "@/lib/enrollment-utils";
 import { ExerciseModal } from "@/components/sessions/ExerciseModal";
 import { isFileSystemAccessSupported, openFileFromPathWithFallback, printFileFromPathWithFallback, printBulkFiles, downloadBulkFiles, downloadAllAnswerFiles, type PrintStampInfo } from "@/lib/file-system";
 
@@ -49,7 +48,7 @@ import { HideSupersededToggle, AllSessionsHiddenNote } from "@/components/sessio
 import { ProposalDetailModal } from "@/components/sessions/ProposalDetailModal";
 import { createSessionProposalMap } from "@/lib/proposal-utils";
 import { useAuth } from "@/contexts/AuthContext";
-import { StudentRenewalButton } from "@/components/billing/StudentRenewalButton";
+import { ProfileEnrollments } from "@/components/students/ProfileEnrollments";
 import { CreateEnrollmentModal } from "@/components/enrollments/CreateEnrollmentModal";
 import { EnrollmentDetailPopover } from "@/components/enrollments/EnrollmentDetailPopover";
 import { useToast } from "@/contexts/ToastContext";
@@ -180,7 +179,7 @@ export default function StudentDetailPage() {
   // New Enrollment modal state (for header button)
   const [newEnrollmentModalOpen, setNewEnrollmentModalOpen] = useState(false);
 
-  const { data: enrollments = [], isLoading: enrollmentsLoading } = useStudentEnrollments(studentId);
+  const { data: enrollments = [], isLoading: enrollmentsLoading, error: enrollmentError, mutate: reloadEnrollments } = useStudentEnrollments(studentId);
 
   // Fetch student coupon info
   const { data: couponInfo, isLoading: couponLoading, mutate: mutateCoupon } =
@@ -196,7 +195,7 @@ export default function StudentDetailPage() {
   useEffect(() => {
     studentsAPI.getSchools().then(setAllSchools).catch(() => { /* non-critical */ });
   }, []);
-  const { data: sessions = [], isLoading: sessionsLoading } = useStudentSessions(studentId);
+  const { data: sessions = [], isLoading: sessionsLoading, mutate: reloadSessions } = useStudentSessions(studentId);
   const { data: calendarEvents = [] } = useCalendarEvents(60, true); // Include past tests
   const { data: parentContacts = [], isLoading: contactsLoading, mutate: mutateContacts } = useStudentParentContacts(studentId);
 
@@ -289,13 +288,6 @@ export default function StudentDetailPage() {
         }))
       );
   }, [sessions]);
-
-  // Get active enrollments
-  const activeEnrollments = useMemo(() => {
-    return enrollments.filter(e =>
-      e.payment_status === 'Paid' || e.payment_status === 'Pending Payment'
-    );
-  }, [enrollments]);
 
   // Get latest enrollment (by start date) for prefilling new enrollment tutor
   const latestEnrollment = useMemo(() => {
@@ -441,11 +433,10 @@ export default function StudentDetailPage() {
     <PageSurface fullHeight>
       <div ref={scrollerRef} className={cn("flex-1 min-h-0 overflow-y-auto", materialStyles.materialRecordScroller)}>
         <div className={cn("flex flex-col p-4 sm:p-6 xl:p-8", materialStyles.materialRecord)}>
-          <div ref={recordAnchorRef} className={materialStyles.materialRecordAnchor}>
+          <div data-student-anchor ref={recordAnchorRef} className={cn(materialStyles.materialRecordAnchor, profileLayout.anchor)}>
             <StudentRecordHeader
               student={student}
               journeyTab={user && !isGuest ? TABS.find(tab => tab.id === activeTab)?.label : undefined}
-              enrollments={activeEnrollments.length}
               progressOpen={progressOpen}
               onBack={() => router.back()}
               onProgress={() => {
@@ -453,6 +444,15 @@ export default function StudentDetailPage() {
                 setProgressOpen(previous => !previous);
               }}
             />
+            <button type="button" className={profileLayout.compactName} aria-label={`Show full profile for ${student.student_name}`}
+              onClick={() => {
+                scrollerRef.current?.scrollTo({ top: 0 });
+                recordAnchorRef.current?.removeAttribute("data-compact");
+                recordAnchorRef.current?.querySelector<HTMLButtonElement>("header button")?.focus({ preventScroll: true });
+              }}>
+              <ArrowUp size={16} /><span>{student.student_name}</span>
+              <small>{student.school_student_id || `#${student.id}`}</small>
+            </button>
             <StudentRecordTabs
               tabs={TABS.map(tab => ({ ...tab, count: tabCounts[tab.id] }))}
               activeTab={activeTab}
@@ -511,7 +511,7 @@ export default function StudentDetailPage() {
                   selectedEnrollmentId={popoverEnrollment?.id}
                   couponInfo={couponInfo}
                   couponLoading={couponLoading}
-                  onEnrollmentStatusChange={handleEnrollmentStatusChange}
+                  retryEnrollments={enrollmentError ? () => void reloadEnrollments() : undefined}
                   isEditingPersonal={isEditingPersonal}
                   isEditingAcademic={isEditingAcademic}
                   personalForm={personalForm}
@@ -649,7 +649,8 @@ export default function StudentDetailPage() {
           prefillStudent={student}
           onSuccess={() => {
             // Refresh enrollments after creating trial
-            mutate(['student-enrollments', studentId]);
+            handleEnrollmentStatusChange();
+            void reloadSessions();
             setNewTrialModalOpen(false);
           }}
         />
@@ -663,7 +664,8 @@ export default function StudentDetailPage() {
           prefillStudent={student}
           prefillTutorId={latestEnrollment?.tutor_id}
           onSuccess={() => {
-            mutate(['student-enrollments', studentId]);
+            handleEnrollmentStatusChange();
+            void reloadSessions();
             setNewEnrollmentModalOpen(false);
           }}
         />
@@ -733,7 +735,7 @@ function ProfileTab({
   selectedEnrollmentId,
   couponInfo,
   couponLoading,
-  onEnrollmentStatusChange,
+  retryEnrollments,
   isEditingPersonal,
   isEditingAcademic,
   personalForm,
@@ -769,7 +771,7 @@ function ProfileTab({
   selectedEnrollmentId?: number;
   couponInfo?: StudentCouponResponse;
   couponLoading?: boolean;
-  onEnrollmentStatusChange?: () => void;
+  retryEnrollments?: () => void;
   isEditingPersonal: boolean;
   isEditingAcademic: boolean;
   personalForm: Partial<Student>;
@@ -832,15 +834,17 @@ function ProfileTab({
     if (ok) setIsEditingStaffReferral(false);
   };
 
+  const canEditReferral = isAdmin && !readOnly;
+  const showCoupons = isAdmin || student.is_staff_referral || couponInfo?.has_coupon;
+
   return (
     <div className="space-y-4">
       {student.handover_prospect && <HandoverFromP6Card prospect={student.handover_prospect} />}
 
-      <div data-material-record-details className={cn("grid gap-4 md:grid-cols-2", profileLayout.cards)}>
+      <div className={profileLayout.cards}>
       {/* Personal Info Card */}
       <div className={cn(
-        "bg-raised border border-line rounded-lg min-w-0 p-5 sm:p-6 transition-all",
-        !isMobile && "paper-texture",
+        profileLayout.info,
         isEditingPersonal && "ring-2 ring-amber-400"
       )}>
         <div className="flex items-center justify-between mb-3">
@@ -851,9 +855,9 @@ function ProfileTab({
           <div ref={personalActionRef} data-editing={isEditingPersonal} className={materialStyles.materialRecordEditActions}>
           <RecordSaveFeedback revision={isEditingPersonal ? 0 : savedRevisions.personal} />
           {isEditingPersonal ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {personalSaveError && (
-                <span className="text-xs text-red-600 max-w-[120px] truncate" title={personalSaveError}>
+                <span role="alert" className="text-sm text-red-700 dark:text-red-300" title={personalSaveError}>
                   {personalSaveError}
                 </span>
               )}
@@ -901,8 +905,7 @@ function ProfileTab({
 
       {/* Academic Info Card */}
       <div className={cn(
-        "bg-raised border border-line rounded-lg min-w-0 p-5 sm:p-6 transition-all",
-        !isMobile && "paper-texture",
+        profileLayout.info,
         isEditingAcademic && "ring-2 ring-amber-400"
       )}>
         <div className="flex items-center justify-between mb-3">
@@ -913,9 +916,9 @@ function ProfileTab({
           <div ref={academicActionRef} data-editing={isEditingAcademic} className={materialStyles.materialRecordEditActions}>
           <RecordSaveFeedback revision={isEditingAcademic ? 0 : savedRevisions.academic} />
           {isEditingAcademic ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {academicSaveError && (
-                <span className="text-xs text-red-600 max-w-[120px] truncate" title={academicSaveError}>
+                <span role="alert" className="text-sm text-red-700 dark:text-red-300" title={academicSaveError}>
                   {academicSaveError}
                 </span>
               )}
@@ -958,275 +961,61 @@ function ProfileTab({
         </div>
       </div>
 
-      <StudentPaymentPlan hideJourney studentId={student.id} isMobile={isMobile} />
+      <ProfileEnrollments studentId={student.id} enrollments={enrollments} loading={enrollmentsLoading}
+        retry={retryEnrollments} selectedId={selectedEnrollmentId} onSelect={onEnrollmentClick}
+        readOnly={readOnly} isAdmin={!!isAdmin} onNewTrial={onNewTrial} onNewEnrollment={onNewEnrollment} />
 
-      {/* Discounts & Coupons Card - loading skeleton */}
-      {couponLoading && (
-        <div className={cn(
-          "bg-raised border border-line rounded-lg min-w-0 p-5 sm:p-6 md:col-span-2",
-          !isMobile && "paper-texture"
-        )}>
-          <div className="flex items-center gap-2 mb-3">
-            <div className="h-4 w-4 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
-            <div className="h-4 w-32 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
-          </div>
-          <div className="h-10 rounded-lg bg-gray-100 dark:bg-gray-800/50 animate-pulse" />
-        </div>
-      )}
-
-      {/* Discounts & Coupons Card - show for admins or if has coupons/staff referral */}
-      {!couponLoading && (couponInfo?.has_coupon || student.is_staff_referral || isAdmin) && (
-        <div className={cn(
-          "bg-raised border border-line rounded-lg min-w-0 p-5 sm:p-6 md:col-span-2 transition-all",
-          !isMobile && "paper-texture",
-          isEditingStaffReferral && "ring-2 ring-amber-400"
-        )}>
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wide flex items-center gap-2">
-              <Gift className="h-4 w-4" />
-              Discounts & Coupons
-            </h3>
-            <div ref={referralActionRef} data-editing={isEditingStaffReferral} className={materialStyles.materialRecordEditActions}>
-            <RecordSaveFeedback revision={isEditingStaffReferral ? 0 : savedRevisions.referral} />
-            {isAdmin && !isEditingStaffReferral && (
-              <IconButton label="Edit staff referral" icon={Pencil} size="sm" onClick={handleEditStaffReferral} />
-            )}
-            {isEditingStaffReferral && (
-              <div className="flex items-center gap-2">
-                {staffReferralSaveError && (
-                  <span className="text-xs text-red-600 max-w-[120px] truncate" title={staffReferralSaveError}>
-                    {staffReferralSaveError}
-                  </span>
-                )}
-                <Button variant="quiet" size="sm" onClick={handleCancelStaffReferralEdit} disabled={isSavingStaffReferral}>
-                  Cancel
-                </Button>
-                <Button variant="primary" size="sm" onClick={handleSaveStaffReferral} loading={isSavingStaffReferral}>
-                  {isSavingStaffReferral ? 'Saving...' : 'Save'}
-                </Button>
-              </div>
-            )}
-            </div>
-          </div>
-
-          <div className="mb-3"><BillingCouponPanel studentId={student.id} branch={student.home_location} legacyCount={couponInfo?.available} /></div>
-
-          {isEditingStaffReferral ? (
-            // Edit mode
-            <div className="space-y-3">
-              {/* Staff Referral Checkbox */}
-              <label className="flex items-center gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={staffReferralForm.is_staff_referral}
-                  onChange={(e) => setStaffReferralForm(prev => ({
-                    ...prev,
-                    is_staff_referral: e.target.checked
-                  }))}
-                  className="w-4 h-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500"
-                />
-                <div className="flex items-center gap-2">
-                  <Users className="h-5 w-5 text-purple-600 dark:text-purple-400" />
-                  <span className="text-sm font-medium text-purple-800 dark:text-purple-200">
-                    Staff Referral
-                  </span>
-                  <span className="text-xs text-purple-600 dark:text-purple-400">
-                    ($500 discount)
-                  </span>
-                </div>
-              </label>
-
-              {/* Staff Referral Notes */}
-              {staffReferralForm.is_staff_referral && (
-                <Field id="staff-referral-notes" label="Notes (e.g., which staff member, relationship)">
-                  <Input
-                    type="text"
-                    value={staffReferralForm.staff_referral_notes}
-                    onChange={(e) => setStaffReferralForm(prev => ({
-                      ...prev,
-                      staff_referral_notes: e.target.value
-                    }))}
-                    placeholder="Enter staff referral details..."
-                  />
-                </Field>
-              )}
-            </div>
-          ) : (
-            // View mode
-            <>
-              <div className="flex flex-wrap gap-4">
-                {/* Staff Referral */}
-                {student.is_staff_referral && (
-                  <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800">
-                    <Users className="h-5 w-5 text-purple-600 dark:text-purple-400" />
-                    <div>
-                      <span className="text-sm font-medium text-purple-800 dark:text-purple-200">
-                        Staff Referral
-                      </span>
-                      <span className="text-xs text-purple-600 dark:text-purple-400 ml-1">
-                        ($500 discount)
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-              {/* Staff Referral Notes */}
-              {student.is_staff_referral && student.staff_referral_notes && (
-                <p className="mt-2 text-sm text-gray-600 dark:text-gray-400 italic">
-                  {student.staff_referral_notes}
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Active Enrollments Card */}
-      {enrollmentsLoading ? (
-        <div className={cn(
-          "bg-raised border border-line rounded-lg p-4 md:col-span-2",
-          !isMobile && "paper-texture"
-        )}>
-          <div className="flex items-center gap-2 mb-3">
-            <div className="h-4 w-4 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
-            <div className="h-4 w-24 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
-          </div>
-          <div className="space-y-2">
-            <div className="h-12 rounded-lg bg-gray-100 dark:bg-gray-800/50 animate-pulse" />
-            <div className="h-12 rounded-lg bg-gray-100 dark:bg-gray-800/50 animate-pulse" />
-          </div>
-        </div>
-      ) : enrollments.length > 0 ? (
-        <div className={cn(
-          "bg-raised border border-line rounded-lg p-4 md:col-span-2",
-          !isMobile && "paper-texture"
-        )}>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <h3 className="text-sm font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wide flex items-center gap-2">
-              <BookOpen className="h-4 w-4" />
-              Enrollments ({enrollments.length})
-            </h3>
-            <div className="flex flex-wrap items-center gap-2">
-              {enrollments.some(item => (!item.enrollment_type || item.enrollment_type === "Regular") && item.payment_status !== "Cancelled") && (
-                <StudentRenewalButton studentId={student.id} />
-              )}
-              <Button
-                size="sm"
-                icon={Plus}
-                onClick={onNewEnrollment}
-                disabled={!isAdmin}
-                title={!isAdmin ? "Admin access required" : undefined}
-                className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-              >
-                New
-              </Button>
-            </div>
-          </div>
-          <div className="space-y-2">
-            {enrollments.map((enrollment) => (
-              <div
-                key={enrollment.id}
-                onClick={(e) => onEnrollmentClick(enrollment, e)}
-                className={cn(
-                  "flex items-center justify-between p-2 rounded-lg cursor-pointer transition-all",
-                  "bg-tint/60 hover:bg-tint",
-                  selectedEnrollmentId === enrollment.id && "ring-2 ring-primary"
-                )}
-              >
-                <div className="flex items-center gap-3">
-                  <div className="flex flex-col">
-                    <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                      {enrollment.assigned_day} {enrollment.assigned_time}
-                    </span>
-                    <span className="text-xs text-gray-500 dark:text-gray-400">
-                      {enrollment.location} • {enrollment.tutor_name || 'No tutor'}
-                      {enrollment.first_lesson_date && ` • Started ${formatShortDate(enrollment.first_lesson_date)}`}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {/* Summer unavailability flag — parent noted dates the student can't attend */}
-                  {enrollment.summer_unavailability_notes && (
-                    <span
-                      className="shrink-0 text-amber-700 dark:text-amber-400"
-                      title={`Unavailable: ${enrollment.summer_unavailability_notes}`}
-                    >
-                      <CalendarX className="h-3.5 w-3.5" />
-                    </span>
+      <div className={profileLayout.settings}>
+        <StudentPaymentPlan hideJourney studentId={student.id} isMobile={isMobile} />
+        {(couponLoading || showCoupons) && (
+          <section className={profileLayout.card}>
+            <h3><Ticket size={16} />Coupons</h3>
+            {couponLoading ? <p role="status">Checking coupons…</p> :
+              <BillingCouponPanel key={student.id} profile studentId={student.id} branch={student.home_location} legacyCount={couponInfo?.available} />}
+          </section>
+        )}
+        {(isAdmin || student.is_staff_referral) && (
+          <section className={profileLayout.card}>
+            <h3><Users size={16} />Staff referral</h3>
+            <div ref={referralActionRef} className={profileLayout.value}>
+              {canEditReferral && isEditingStaffReferral ? (
+                <>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" checked={staffReferralForm.is_staff_referral} disabled={isSavingStaffReferral}
+                      onChange={event => setStaffReferralForm({ ...staffReferralForm, is_staff_referral: event.target.checked })} />
+                    MOP 500 discount
+                  </label>
+                  {staffReferralForm.is_staff_referral && (
+                    <Field id="staff-referral-notes" label="Notes">
+                      <Input value={staffReferralForm.staff_referral_notes} disabled={isSavingStaffReferral}
+                        onChange={event => setStaffReferralForm({ ...staffReferralForm, staff_referral_notes: event.target.value })} />
+                    </Field>
                   )}
-                  {/* Enrollment Type badge (only for non-Regular) */}
-                  {enrollment.enrollment_type && (
-                    <span className={cn(
-                      "text-xs px-2 py-0.5 rounded-full font-medium",
-                      enrollment.enrollment_type === 'Trial'
-                        ? "bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300"
-                        : enrollment.enrollment_type === 'One-Time'
-                        ? "bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300"
-                        : enrollment.enrollment_type === 'Summer'
-                        ? "bg-orange-100 text-orange-700 dark:bg-orange-900/50 dark:text-orange-300"
-                        : "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300"
-                    )}>
-                      {enrollment.enrollment_type}
-                    </span>
-                  )}
-                  {/* Payment Status badge */}
-                  {(() => {
-                    const displayStatus = getDisplayPaymentStatus(enrollment);
-                    return (
-                      <span className={cn(
-                        "text-xs px-2 py-0.5 rounded-full font-medium",
-                        displayStatus === 'Paid'
-                          ? "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300"
-                          : displayStatus === 'Cancelled'
-                            ? "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
-                            : displayStatus === 'Overdue'
-                              ? "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300"
-                              : "bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300"
-                      )}>
-                        {displayStatus}
-                      </span>
-                    );
-                  })()}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : (
-        /* No Enrollments - Show New Trial CTA */
-        <div className={cn(
-          "bg-raised border border-line rounded-lg p-4 md:col-span-2",
-          !isMobile && "paper-texture"
-        )}>
-          <div className="text-center py-4">
-            <BookOpen className="h-10 w-10 mx-auto text-gray-300 dark:text-gray-400 mb-3" />
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-              No enrollments yet
-            </p>
-            <div className="flex items-center justify-center gap-2 flex-wrap">
-              <Button
-                variant="primary"
-                icon={Plus}
-                onClick={onNewTrial}
-                disabled={readOnly}
-                title={readOnly ? "Read-only access" : undefined}
-                className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-              >
-                New trial
-              </Button>
-              <Button
-                icon={Plus}
-                onClick={onNewEnrollment}
-                disabled={!isAdmin}
-                title={!isAdmin ? "Admin access required" : "Create a Regular or One-Time enrollment"}
-                className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-              >
-                New enrollment
-              </Button>
+                  {staffReferralSaveError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{staffReferralSaveError}</p>}
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="quiet" size="sm" onClick={handleCancelStaffReferralEdit} disabled={isSavingStaffReferral}>Cancel</Button>
+                    <Button variant="primary" size="sm" onClick={handleSaveStaffReferral} loading={isSavingStaffReferral}
+                      disabled={staffReferralForm.is_staff_referral === !!student.is_staff_referral &&
+                        staffReferralForm.staff_referral_notes === (student.staff_referral_notes ?? '')}>Save</Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span>{student.is_staff_referral ? "MOP 500 discount" : "None"}</span>
+                  {canEditReferral && <>
+                    <Button variant="quiet" size="sm" icon={student.is_staff_referral ? Pencil : Plus}
+                      data-profile-action aria-label={student.is_staff_referral ? "Edit staff referral" : "Add staff referral"}
+                      onClick={handleEditStaffReferral}>{student.is_staff_referral ? "Edit" : "Add"}</Button>
+                    <RecordSaveFeedback revision={savedRevisions.referral} />
+                  </>}
+                  {student.is_staff_referral && student.staff_referral_notes &&
+                    <p className="w-full text-ink-subtle">{student.staff_referral_notes}</p>}
+                </>
+              )}
             </div>
-          </div>
-        </div>
-      )}
+          </section>
+        )}
+      </div>
       </div>
     </div>
   );

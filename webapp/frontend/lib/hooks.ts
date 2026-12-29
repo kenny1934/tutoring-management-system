@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, RefObject, useMemo, useCallback } from 'react';
 import useSWR, { mutate, preload } from 'swr';
+import { loadStudentEnrollments } from './student-enrollments';
 import { employmentAPI, homeworkAPI, sessionsAPI, tutorsAPI, calendarAPI, studentsAPI, enrollmentsAPI, revenueAPI, coursewareAPI, curriculumAPI, holidaysAPI, terminationsAPI, messagesAPI, proposalsAPI, examRevisionAPI, parentCommunicationsAPI, extensionRequestsAPI, unlistedLessonsAPI, summerAPI, regularAPI, prospectsAPI, api, ApiError, type ParentCommunication } from './api';
 import { CODE_TO_LOCATION, INACTIVE_APP_STATUSES } from './summer-utils';
 import { pickableTutors } from './employment';
@@ -481,7 +482,7 @@ export function useStudentCoupon(studentId: number | null | undefined) {
 export function useStudentEnrollments(studentId: number | null | undefined) {
   return useSWR<Enrollment[]>(
     studentId ? ['enrollments', studentId] : null,
-    () => enrollmentsAPI.getAll(studentId!),
+    () => loadStudentEnrollments(studentId!, enrollmentsAPI.getAll),
     { revalidateOnFocus: false, keepPreviousData: false }
   );
 }

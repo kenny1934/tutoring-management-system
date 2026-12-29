@@ -63,3 +63,18 @@ describe('student profile payment plan', () => {
     expect(screen.queryByRole('button', { name: 'Payment method: Not set' })).not.toBeInTheDocument();
   });
 });
+
+it('pairs the profile value with Change and keeps authorisation separate for editors', async () => {
+  mocks.preferences.mockResolvedValue({ student_id: 4, payment_method: 'autopay', mandate_ready: false, version: 1 });
+  render(<StudentPaymentPlan hideJourney studentId={4} isMobile={false} />, { wrapper: Wrapper });
+  expect(await screen.findByRole('button', { name: 'Change payment plan' })).toBeVisible();
+  expect(screen.getByText('Record authorisation')).toBeVisible();
+  expect(screen.queryByText('Payment journey')).toBeNull();
+});
+
+it('shows the saved choice without edit controls when writes are unavailable', async () => {
+  mocks.options.mockResolvedValue({ workflow_available: true, preferences_writes_available: false });
+  render(<StudentPaymentPlan hideJourney studentId={4} isMobile />, { wrapper: Wrapper });
+  expect(await screen.findByText('Autopay')).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+});
