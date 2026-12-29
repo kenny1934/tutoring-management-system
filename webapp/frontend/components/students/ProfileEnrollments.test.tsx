@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Enrollment } from '@/types';
-import { loadStudentEnrollments } from '@/lib/student-enrollments';
+import { loadStudentRecords } from '@/lib/student-record-pages';
 import { groupProfileEnrollments, ProfileEnrollments } from './ProfileEnrollments';
 
 vi.mock('@/components/billing/StudentRenewalButton', () => ({ StudentRenewalButton: () => <button>Renew</button> }));
@@ -62,7 +62,7 @@ describe('student profile enrollments', () => {
   it('loads a past unpaid enrollment beyond the default first 100, without duplicating overlapping entries', async () => {
     const page = Array.from({ length: 100 }, (_, index) => record(index, '2026-12-01'));
     const fetchPage = vi.fn().mockResolvedValueOnce(page).mockResolvedValueOnce([page[99], record(101, '2026-11-01', 'Pending Payment')]);
-    const rows = await loadStudentEnrollments(1, fetchPage);
+    const rows = await loadStudentRecords<Enrollment>(1, fetchPage);
     expect(fetchPage).toHaveBeenLastCalledWith({ student_id: 1, offset: 100, limit: 100 });
     expect(rows).toHaveLength(101);
     expect(groupProfileEnrollments(rows, '2026-12-29').visible[0].id).toEqual(101);

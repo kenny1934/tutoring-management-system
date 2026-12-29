@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, RefObject, useMemo, useCallback } from 'react';
 import useSWR, { mutate, preload } from 'swr';
-import { loadStudentEnrollments } from './student-enrollments';
+import { loadStudentRecords } from './student-record-pages';
 import { employmentAPI, homeworkAPI, sessionsAPI, tutorsAPI, calendarAPI, studentsAPI, enrollmentsAPI, revenueAPI, coursewareAPI, curriculumAPI, holidaysAPI, terminationsAPI, messagesAPI, proposalsAPI, examRevisionAPI, parentCommunicationsAPI, extensionRequestsAPI, unlistedLessonsAPI, summerAPI, regularAPI, prospectsAPI, api, ApiError, type ParentCommunication } from './api';
 import { CODE_TO_LOCATION, INACTIVE_APP_STATUSES } from './summer-utils';
 import { pickableTutors } from './employment';
@@ -482,7 +482,7 @@ export function useStudentCoupon(studentId: number | null | undefined) {
 export function useStudentEnrollments(studentId: number | null | undefined) {
   return useSWR<Enrollment[]>(
     studentId ? ['enrollments', studentId] : null,
-    () => loadStudentEnrollments(studentId!, enrollmentsAPI.getAll),
+    () => loadStudentRecords(studentId!, enrollmentsAPI.getAll),
     { revalidateOnFocus: false, keepPreviousData: false }
   );
 }
@@ -520,10 +520,12 @@ export function useAllStudents(location?: string, tutorId?: number) {
  * Opts out of keepPreviousData for the same reason as useStudent: an
  * attendance list has to belong to the student whose page it sits on.
  */
-export function useStudentSessions(studentId: number | null | undefined, limit: number = 100) {
+export function useStudentSessions(studentId: number | null | undefined, limit: number | 'all' = 100) {
   return useSWR<Session[]>(
     studentId ? ['student-sessions', studentId, limit] : null,
-    () => sessionsAPI.getAll({ student_id: studentId!, limit }),
+    () => limit === 'all'
+      ? loadStudentRecords(studentId!, sessionsAPI.getAll, 250)
+      : sessionsAPI.getAll({ student_id: studentId!, limit }),
     { keepPreviousData: false }
   );
 }
@@ -2065,7 +2067,7 @@ export function invalidateCaches(
         mutate(['enrollment', context.enrollmentId]);
       }
       if (context?.studentId) {
-        mutate(['student-sessions', context.studentId]);
+        mutate(key => Array.isArray(key) && key[0] === 'student-sessions' && key[1] === context.studentId);
       }
       // Dashboard stats might change (sessions this week/month)
       revalidateMatchingKeys(/^dashboard-stats|^activity-feed/);

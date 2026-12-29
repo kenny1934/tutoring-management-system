@@ -9,9 +9,9 @@ import profileLayout from "@/components/students/StudentProfileLayout.module.css
 import { BillingCouponPanel } from '@/components/billing/BillingCouponPanel';
 import React, { useEffect, useState, useMemo, useCallback, useRef, memo } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useStudent, useStudentCoupon, useStudentEnrollments, useStudentSessions, useStudentParentContacts, useCalendarEvents, usePageTitle, useProposals, useExamsWithSlots, useHideSupersededSessions, useStudentHomework, preloadCurriculumSuggestions } from "@/lib/hooks";
+import { useNowMinutes, useStudent, useStudentCoupon, useStudentEnrollments, useStudentSessions, useStudentParentContacts, useCalendarEvents, usePageTitle, useProposals, useExamsWithSlots, useHideSupersededSessions, useStudentHomework, preloadCurriculumSuggestions } from "@/lib/hooks";
 import type { Session, CalendarEvent, Enrollment, Student, StudentContact, MakeupProposal, StudentCouponResponse, HandoverProspect, HomeworkCompletion, HomeworkStatus } from "@/types";
-import { SessionStatus, ATTENDABLE_STATUSES } from "@/types";
+import { SessionStatus } from "@/types";
 import type { ParentCommunication } from "@/lib/api";
 import { studentsAPI } from "@/lib/api";
 import { mutate } from "swr";
@@ -30,14 +30,14 @@ import { PageSurface } from "@/components/layout/PageSurface";
 import { PageTransition, StickyNote } from "@/lib/design-system";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { cn, formatError } from "@/lib/utils";
-import { getSessionStatusConfig, getDisplayStatus, isSupersededSession } from "@/lib/session-status";
+import { getSessionStatusConfig, getDisplayStatus } from "@/lib/session-status";
 import { compareSessionChronology } from "@/lib/session-order";
 import { getExerciseDisplayName, getDisplayName } from "@/lib/exercise-utils";
 import { UrlBadge } from "@/components/ui/url-badge";
 import { Autocomplete } from "@/components/ui/autocomplete";
 import { formatShortDate, formatCompactDateTimeSlot } from "@/lib/formatters";
 import { formatProspectCode } from "@/lib/summer-utils";
-import { getToday } from "@/lib/calendar-utils";
+import { groupStudentSessions, hasSessionEnded, isHiddenSession, isUpcomingSession, sessionLocalTime } from "@/lib/student-session-order";
 import { ExerciseModal } from "@/components/sessions/ExerciseModal";
 import { isFileSystemAccessSupported, openFileFromPathWithFallback, printFileFromPathWithFallback, printBulkFiles, downloadBulkFiles, downloadAllAnswerFiles, type PrintStampInfo } from "@/lib/file-system";
 
@@ -195,7 +195,7 @@ export default function StudentDetailPage() {
   useEffect(() => {
     studentsAPI.getSchools().then(setAllSchools).catch(() => { /* non-critical */ });
   }, []);
-  const { data: sessions = [], isLoading: sessionsLoading, mutate: reloadSessions } = useStudentSessions(studentId);
+  const { data: sessions = [], isLoading: sessionsLoading, error: sessionsError, mutate: reloadSessions } = useStudentSessions(studentId, 'all');
   const { data: calendarEvents = [] } = useCalendarEvents(60, true); // Include past tests
   const { data: parentContacts = [], isLoading: contactsLoading, mutate: mutateContacts } = useStudentParentContacts(studentId);
 
@@ -540,7 +540,12 @@ export default function StudentDetailPage() {
               )}
 
               {/* Sessions Tab */}
-              {activeTab === "sessions" && (
+              {activeTab === "sessions" && (sessionsError && !sessionsLoading ? (
+                <div role="alert" className="flex items-center justify-center gap-3 py-8 text-sm">
+                  Couldn’t load sessions.
+                  <Button size="sm" onClick={() => void reloadSessions()}>Try again</Button>
+                </div>
+              ) : (
                 <SessionsTab
                   groupByEnrollment={searchParams.get("group") === "enrollment"}
                   sessions={sortedSessions}
@@ -557,7 +562,7 @@ export default function StudentDetailPage() {
                   showToast={showToast}
                   onEnrollmentStatusChange={handleEnrollmentStatusChange}
                 />
-              )}
+              ))}
 
               {/* Courseware Tab */}
               {activeTab === "courseware" && (
@@ -1365,16 +1370,11 @@ type DateFormat = 'compact' | 'detailed';
 type CopyScope = 'upcoming' | 'past' | 'all';
 
 const SCOPE_ORDER: CopyScope[] = ['upcoming', 'past', 'all'];
-const ATTENDABLE_SET = new Set<string>(ATTENDABLE_STATUSES);
 
 const FORMAT_OPTIONS: { key: DateFormat; label: string; example: string }[] = [
   { key: 'compact', label: 'Compact', example: '15/2 (Sat) 09:00-10:00' },
   { key: 'detailed', label: 'Detailed', example: 'Feb 15, 2026 (Saturday) 09:00 - 10:00' },
 ];
-
-function isPastSession(session: Session, today: Date): boolean {
-  return new Date(session.session_date + 'T00:00:00') < today;
-}
 
 function formatSessionDate(session: Session, format: DateFormat, includeStatus: boolean): string {
   const date = new Date(session.session_date + 'T00:00:00');
@@ -1392,21 +1392,23 @@ function formatSessionDate(session: Session, format: DateFormat, includeStatus: 
   return `${base} — ${getDisplayStatus(session)}`;
 }
 
-function shouldIncludeStatus(session: Session, scope: CopyScope, today: Date): boolean {
+function shouldIncludeStatus(session: Session, scope: CopyScope, now: string): boolean {
   if (scope === 'upcoming') return false;
   // For 'all', preserve clean upcoming rows (no suffix on future sessions).
-  if (scope === 'all' && !isPastSession(session, today)) return false;
+  if (scope === 'all' && !hasSessionEnded(session, now)) return false;
   // Past Scheduled rows are usually data-hygiene gaps — skip the noisy "— Scheduled" suffix.
   return getDisplayStatus(session) !== SessionStatus.SCHEDULED;
 }
 
 function CopyLessonDatesButton({
+  now,
   sessions,
   showToast,
   inEnrollment = false,
 }: {
   sessions: Session[];
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
+  now: string;
   inEnrollment?: boolean;
 }) {
   const [dateFormat, setDateFormat] = useState<DateFormat>('compact');
@@ -1428,7 +1430,6 @@ function CopyLessonDatesButton({
   }, [isOpen]);
 
   const sessionsByScope = useMemo<Record<CopyScope, Session[]>>(() => {
-    const today = getToday();
     const upcoming: Session[] = [];
     const past: Session[] = [];
     const all: Session[] = [];
@@ -1436,9 +1437,9 @@ function CopyLessonDatesButton({
       const status = getDisplayStatus(session);
       if (status === SessionStatus.CANCELLED) continue;
       all.push(session);
-      if (isPastSession(session, today)) {
+      if (hasSessionEnded(session, now)) {
         past.push(session);
-      } else if (ATTENDABLE_SET.has(status)) {
+      } else if (isUpcomingSession(session, now)) {
         upcoming.push(session);
       }
     }
@@ -1447,7 +1448,7 @@ function CopyLessonDatesButton({
     past.sort(byDate);
     all.sort(byDate);
     return { upcoming, past, all };
-  }, [sessions]);
+  }, [sessions, now]);
 
   const handleCopy = async (
     targetScope: CopyScope = scope,
@@ -1459,9 +1460,8 @@ function CopyLessonDatesButton({
       return;
     }
 
-    const today = getToday();
     const formattedDates = target
-      .map(session => formatSessionDate(session, targetFormat, shouldIncludeStatus(session, targetScope, today)))
+      .map(session => formatSessionDate(session, targetFormat, shouldIncludeStatus(session, targetScope, now)))
       .join('\n');
 
     try {
@@ -1586,8 +1586,7 @@ type SortOrder = 'asc' | 'desc';
 
 // Rows the declutter toggle hides: cancelled or make-up-booked sessions, plus
 // every session of a cancelled enrollment (the 50%-opacity rows).
-const isHiddenSession = (session: Session) =>
-  isSupersededSession(session) || session.enrollment_payment_status === 'Cancelled';
+const UPCOMING_PREVIEW = 3;
 
 function SessionsTab({
   groupByEnrollment,
@@ -1617,6 +1616,10 @@ function SessionsTab({
   // View mode and sort order state
   const [viewMode, setViewMode] = useState<SessionViewMode>(groupByEnrollment ? 'by-enrollment' : 'by-date');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
+  const [dateOrder, setDateOrder] = useState<SortOrder | 'next'>('next');
+  const [showAllUpcoming, setShowAllUpcoming] = useState(false);
+  useNowMinutes();
+  const now = sessionLocalTime();
   const [hideSuperseded, setHideSuperseded] = useHideSupersededSessions();
 
   const visibleSessions = useMemo(() => {
@@ -1684,12 +1687,14 @@ function SessionsTab({
   }, [sessionsByEnrollment, enrollmentMap, sortOrder]);
 
   // Flat sorted sessions for by-date view
-  const sortedSessions = useMemo(() => {
-    if (viewMode !== 'by-date') return visibleSessions;
-    return [...visibleSessions].sort((a, b) => {
-      return sortOrder === 'desc' ? compareSessionChronology(b, a) : compareSessionChronology(a, b);
-    });
-  }, [visibleSessions, viewMode, sortOrder]);
+  const groups = useMemo(() => viewMode === 'by-date' && dateOrder === 'next'
+    ? groupStudentSessions(visibleSessions, now)
+    : null, [visibleSessions, viewMode, dateOrder, now]);
+
+  // The parent already passes sessions in newest-first order.
+  const sortedSessions = useMemo(() => dateOrder === 'asc'
+    ? [...visibleSessions].reverse()
+    : visibleSessions, [visibleSessions, dateOrder]);
 
   if (loading) {
     return (
@@ -1828,6 +1833,32 @@ function SessionsTab({
     );
   };
 
+  const renderGroup = (label: string, rows: Session[], preview = false) => {
+    if (!rows.length) return null;
+    const remaining = rows.length - UPCOMING_PREVIEW;
+    const shown = preview && !showAllUpcoming ? rows.slice(0, UPCOMING_PREVIEW) : rows;
+    return (
+      <section aria-label={label}>
+        <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+          {label}
+          <span className="rounded-full bg-tint px-2 py-0.5 text-xs">{rows.length}</span>
+        </h3>
+        <div className="space-y-2">{shown.map(renderSessionCard)}</div>
+        {preview && remaining > 0 && (
+          <button
+            type="button"
+            aria-expanded={showAllUpcoming}
+            onClick={() => setShowAllUpcoming(value => !value)}
+            className="mx-auto mt-1 flex items-center gap-2 rounded-md px-3 py-2 text-[13px] font-semibold text-accent-ink hover:bg-tint pointer-coarse:min-h-11"
+          >
+            {showAllUpcoming ? 'Show fewer' : `Show ${remaining} more upcoming`}
+            <ChevronRight className={cn("h-4 w-4 motion-safe:transition-transform", showAllUpcoming ? "-rotate-90" : "rotate-90")} />
+          </button>
+        )}
+      </section>
+    );
+  };
+
   return (
     <div className="space-y-4">
       {/* View Mode Toggle */}
@@ -1840,9 +1871,10 @@ function SessionsTab({
           options={LESSON_VIEW_OPTIONS}
         />
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
           {/* Copy lesson dates (Upcoming / Past / All) */}
           <CopyLessonDatesButton
+            now={now}
             sessions={sessions}
             showToast={showToast}
           />
@@ -1853,15 +1885,27 @@ function SessionsTab({
             hiddenCount={sessions.length - visibleSessions.length}
           />
 
-          {/* Sort Order Toggle (shown in both modes) */}
-          <Button
-            variant="quiet"
-            size="sm"
-            icon={sortOrder === 'desc' ? ArrowDown : ArrowUp}
-            onClick={() => setSortOrder(prev => prev === 'desc' ? 'asc' : 'desc')}
-          >
-            {sortOrder === 'desc' ? 'Newest first' : 'Oldest first'}
-          </Button>
+          {viewMode === 'by-date' ? (
+            <select
+              aria-label="Sort lessons"
+              value={dateOrder}
+              onChange={e => setDateOrder(e.target.value as typeof dateOrder)}
+              className="h-9 rounded-lg border border-line bg-raised px-1 text-[13px] sm:px-2 pointer-coarse:h-11"
+            >
+              <option value="next">Next lesson</option>
+              <option value="desc">Newest first</option>
+              <option value="asc">Oldest first</option>
+            </select>
+          ) : (
+            <Button
+              variant="quiet"
+              size="sm"
+              icon={sortOrder === 'desc' ? ArrowDown : ArrowUp}
+              onClick={() => setSortOrder(prev => prev === 'desc' ? 'asc' : 'desc')}
+            >
+              {sortOrder === 'desc' ? 'Newest first' : 'Oldest first'}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -1923,6 +1967,7 @@ function SessionsTab({
                   </button>
                   {/* Copy Button for this enrollment */}
                   <CopyLessonDatesButton
+                    now={now}
                     sessions={enrollmentSessions}
                     showToast={showToast}
                     inEnrollment
@@ -1937,8 +1982,14 @@ function SessionsTab({
             );
           })}
         </div>
+      ) : groups ? (
+        <>
+          {renderGroup('Upcoming', groups.upcoming, true)}
+          {renderGroup('Pending make-up', groups.makeups)}
+          {renderGroup('Other sessions', groups.other)}
+          {renderGroup('Past', groups.past)}
+        </>
       ) : (
-        // Flat list by date view
         <div className="space-y-2">
           {sortedSessions.map(renderSessionCard)}
         </div>
