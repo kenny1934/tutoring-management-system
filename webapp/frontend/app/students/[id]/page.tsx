@@ -20,12 +20,12 @@ import {
   ArrowLeft, User, BookOpen, Calendar, FileText,
   GraduationCap, Phone, MapPin, ExternalLink, Clock, CreditCard, X,
   CheckCircle2, HandCoins, BookMarked, PenTool, Home, Pencil,
-  Palette, FlaskConical, Briefcase, ChevronDown, Tag, Search, BarChart3,
+  ChevronDown, Tag, Search, BarChart3,
   Users, UserCheck, Star, ArrowUp, ArrowDown, Plus, MessageSquarePlus, History, ChevronRight,
-Copy, Check, Ticket, Trash2, Loader2, Printer, XCircle, Download, TrendingUp, StickyNote as StickyNoteIcon
+Copy, Check, Ticket, Loader2, Printer, XCircle, Download, TrendingUp, StickyNote as StickyNoteIcon
 } from "lucide-react";
 import { StarRating, parseStarRating } from "@/components/ui/star-rating";
-import { Button, IconButton, Field, Input, Select, Segmented, SegmentedSkeleton, type SegmentedOption } from "@/components/controls";
+import { Button, Field, Input, Select, Segmented, SegmentedSkeleton, type SegmentedOption } from "@/components/controls";
 import { PageSurface } from "@/components/layout/PageSurface";
 import { PageTransition, StickyNote } from "@/lib/design-system";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
@@ -34,7 +34,7 @@ import { getSessionStatusConfig, getDisplayStatus } from "@/lib/session-status";
 import { compareSessionChronology } from "@/lib/session-order";
 import { getExerciseDisplayName, getDisplayName } from "@/lib/exercise-utils";
 import { UrlBadge } from "@/components/ui/url-badge";
-import { Autocomplete } from "@/components/ui/autocomplete";
+import { StudentInfoEditor, useStudentInfoEditor } from "@/components/students/StudentInfoEditor";
 import { formatShortDate, formatCompactDateTimeSlot } from "@/lib/formatters";
 import { formatProspectCode } from "@/lib/summer-utils";
 import { groupStudentSessions, hasSessionEnded, isHiddenSession, isUpcomingSession, sessionLocalTime } from "@/lib/student-session-order";
@@ -161,15 +161,7 @@ export default function StudentDetailPage() {
   const [popoverEnrollment, setPopoverEnrollment] = useState<Enrollment | null>(null);
   const [enrollmentClickPosition, setEnrollmentClickPosition] = useState<{ x: number; y: number } | null>(null);
 
-  const [isEditingPersonal, setIsEditingPersonal] = useState(false);
-  const [isEditingAcademic, setIsEditingAcademic] = useState(false);
-  const [personalForm, setPersonalForm] = useState<Partial<Student>>({});
-  const [academicForm, setAcademicForm] = useState<Partial<Student>>({});
-  const [isSavingPersonal, setIsSavingPersonal] = useState(false);
-  const [isSavingAcademic, setIsSavingAcademic] = useState(false);
   const [isSavingStaffReferral, setIsSavingStaffReferral] = useState(false);
-  const [personalSaveError, setPersonalSaveError] = useState<string | null>(null);
-  const [academicSaveError, setAcademicSaveError] = useState<string | null>(null);
   const [staffReferralSaveError, setStaffReferralSaveError] = useState<string | null>(null);
   const [allSchools, setAllSchools] = useState<string[]>([]);
 
@@ -299,90 +291,13 @@ export default function StudentDetailPage() {
     });
   }, [enrollments]);
 
-  const handleEditPersonal = () => {
-    if (!student) return;
-    setPersonalForm({
-      student_name: student.student_name,
-      phone: student.phone,
-      contacts: student.contacts,
-    });
-    setPersonalSaveError(null);
-    clearSaved("personal");
-    setIsEditingPersonal(true);
-  };
-
-  const handleEditAcademic = () => {
-    if (!student) return;
-    setAcademicForm({
-      school: student.school,
-      grade: student.grade,
-      lang_stream: student.lang_stream,
-      academic_stream: student.academic_stream,
-    });
-    setAcademicSaveError(null);
-    clearSaved("academic");
-    setIsEditingAcademic(true);
-  };
-
-  const handleCancelPersonal = () => {
-    setIsEditingPersonal(false);
-    setPersonalForm({});
-    setPersonalSaveError(null);
-  };
-
-  const handleCancelAcademic = () => {
-    setIsEditingAcademic(false);
-    setAcademicForm({});
-    setAcademicSaveError(null);
-  };
-
-  const handlePersonalFormChange = (field: string, value: string | boolean | StudentContact[] | null) => {
-    setPersonalForm(prev => ({ ...prev, [field]: value }));
-  };
-
-  const handleAcademicFormChange = (field: string, value: string | boolean | StudentContact[] | null) => {
-    setAcademicForm(prev => ({ ...prev, [field]: value }));
-  };
-
   const persistStudentUpdate = async (data: Partial<Student>) => {
     if (!student) return;
     const updatedStudent = await studentsAPI.update(student.id, data);
     mutate(['student', student.id], { ...student, ...updatedStudent }, false);
   };
 
-  const handleSavePersonal = async () => {
-    if (!student) return;
-    setIsSavingPersonal(true);
-    setPersonalSaveError(null);
-    try {
-      const { student_name, phone, contacts } = personalForm;
-      await persistStudentUpdate({ student_name, phone, contacts });
-      markSaved("personal");
-      setIsEditingPersonal(false);
-      setPersonalForm({});
-    } catch (error) {
-      setPersonalSaveError(formatError(error, 'Failed to save changes'));
-    } finally {
-      setIsSavingPersonal(false);
-    }
-  };
-
-  const handleSaveAcademic = async () => {
-    if (!student) return;
-    setIsSavingAcademic(true);
-    setAcademicSaveError(null);
-    try {
-      const { school, grade, lang_stream, academic_stream } = academicForm;
-      await persistStudentUpdate({ school, grade, lang_stream, academic_stream });
-      markSaved("academic");
-      setIsEditingAcademic(false);
-      setAcademicForm({});
-    } catch (error) {
-      setAcademicSaveError(formatError(error, 'Failed to save changes'));
-    } finally {
-      setIsSavingAcademic(false);
-    }
-  };
+  const infoEditor = useStudentInfoEditor(student, isAdmin && !isReadOnly, persistStudentUpdate, markSaved);
 
   const handleSaveStaffReferral = async (data: Pick<Student, 'is_staff_referral' | 'staff_referral_notes'>): Promise<boolean> => {
     if (!student) return false;
@@ -438,7 +353,7 @@ export default function StudentDetailPage() {
               student={student}
               journeyTab={user && !isGuest ? TABS.find(tab => tab.id === activeTab)?.label : undefined}
               progressOpen={progressOpen}
-              onBack={() => router.back()}
+              onBack={() => { if (infoEditor.confirmLeave()) router.back(); }}
               onProgress={() => {
                 if (!progressOpen && scrollerRef.current) scrollerRef.current.scrollTop = 0;
                 setProgressOpen(previous => !previous);
@@ -512,24 +427,9 @@ export default function StudentDetailPage() {
                   couponInfo={couponInfo}
                   couponLoading={couponLoading}
                   retryEnrollments={enrollmentError ? () => void reloadEnrollments() : undefined}
-                  isEditingPersonal={isEditingPersonal}
-                  isEditingAcademic={isEditingAcademic}
-                  personalForm={personalForm}
-                  academicForm={academicForm}
-                  onEditPersonal={handleEditPersonal}
-                  onEditAcademic={handleEditAcademic}
-                  onCancelPersonal={handleCancelPersonal}
-                  onCancelAcademic={handleCancelAcademic}
-                  onSavePersonal={handleSavePersonal}
-                  onSaveAcademic={handleSaveAcademic}
+                  infoEditor={infoEditor}
                   onSaveStaffReferral={handleSaveStaffReferral}
-                  onPersonalFormChange={handlePersonalFormChange}
-                  onAcademicFormChange={handleAcademicFormChange}
-                  isSavingPersonal={isSavingPersonal}
-                  isSavingAcademic={isSavingAcademic}
                   isSavingStaffReferral={isSavingStaffReferral}
-                  personalSaveError={personalSaveError}
-                  academicSaveError={academicSaveError}
                   staffReferralSaveError={staffReferralSaveError}
                   allSchools={allSchools}
                   onNewTrial={() => setNewTrialModalOpen(true)}
@@ -698,37 +598,6 @@ export default function StudentDetailPage() {
 }
 
 // Profile Tab Component
-const BASE_GRADE_OPTIONS = [
-  { value: "F1", label: "F1" },
-  { value: "F2", label: "F2" },
-  { value: "F3", label: "F3" },
-  { value: "F4", label: "F4" },
-  { value: "F5", label: "F5" },
-  { value: "F6", label: "F6" },
-  { value: "Graduated", label: "Graduated" },
-];
-
-// Build grade options for the edit dropdown. P6 is admin/summer-only — only
-// surface it when the student already has P6 (e.g. created via the summer
-// pre-grade flow) so admins can edit the value without losing it.
-function buildGradeOptions(currentGrade: string | undefined | null) {
-  if (currentGrade === "P6") {
-    return [{ value: "P6", label: "P6" }, ...BASE_GRADE_OPTIONS];
-  }
-  return BASE_GRADE_OPTIONS;
-}
-
-const STREAM_OPTIONS = [
-  { value: "C", label: "C" },
-  { value: "E", label: "E" },
-];
-
-const ACADEMIC_STREAM_OPTIONS = [
-  { value: "Arts", label: "Arts", icon: Palette, color: "#e2b1cc" },
-  { value: "Science", label: "Science", icon: FlaskConical, color: "#cedaf5" },
-  { value: "Commerce", label: "Commerce", icon: Briefcase, color: "#fbf2d0" },
-];
-
 function ProfileTab({
   savedRevisions,
   onClearSaved,
@@ -741,24 +610,9 @@ function ProfileTab({
   couponInfo,
   couponLoading,
   retryEnrollments,
-  isEditingPersonal,
-  isEditingAcademic,
-  personalForm,
-  academicForm,
-  onEditPersonal,
-  onEditAcademic,
-  onCancelPersonal,
-  onCancelAcademic,
-  onSavePersonal,
-  onSaveAcademic,
+  infoEditor,
   onSaveStaffReferral,
-  onPersonalFormChange,
-  onAcademicFormChange,
-  isSavingPersonal,
-  isSavingAcademic,
   isSavingStaffReferral,
-  personalSaveError,
-  academicSaveError,
   staffReferralSaveError,
   allSchools,
   onNewTrial,
@@ -777,24 +631,9 @@ function ProfileTab({
   couponInfo?: StudentCouponResponse;
   couponLoading?: boolean;
   retryEnrollments?: () => void;
-  isEditingPersonal: boolean;
-  isEditingAcademic: boolean;
-  personalForm: Partial<Student>;
-  academicForm: Partial<Student>;
-  onEditPersonal: () => void;
-  onEditAcademic: () => void;
-  onCancelPersonal: () => void;
-  onCancelAcademic: () => void;
-  onSavePersonal: () => void;
-  onSaveAcademic: () => void;
+  infoEditor: ReturnType<typeof useStudentInfoEditor>;
   onSaveStaffReferral: (data: Pick<Student, 'is_staff_referral' | 'staff_referral_notes'>) => Promise<boolean>;
-  onPersonalFormChange: (field: string, value: string | boolean | StudentContact[] | null) => void;
-  onAcademicFormChange: (field: string, value: string | boolean | StudentContact[] | null) => void;
-  isSavingPersonal: boolean;
-  isSavingAcademic: boolean;
   isSavingStaffReferral: boolean;
-  personalSaveError: string | null;
-  academicSaveError: string | null;
   staffReferralSaveError: string | null;
   allSchools: string[];
   onNewTrial: () => void;
@@ -803,8 +642,6 @@ function ProfileTab({
   readOnly?: boolean;
   isAdmin?: boolean;
 }) {
-  const personalActionRef = useRecordEditReturn(isEditingPersonal, isSavingPersonal);
-  const academicActionRef = useRecordEditReturn(isEditingAcademic, isSavingAcademic);
   // Staff referral edit state
   const [isEditingStaffReferral, setIsEditingStaffReferral] = useState(false);
   const referralActionRef = useRecordEditReturn(isEditingStaffReferral, isSavingStaffReferral);
@@ -847,124 +684,19 @@ function ProfileTab({
       {student.handover_prospect && <HandoverFromP6Card prospect={student.handover_prospect} />}
 
       <div className={profileLayout.cards}>
-      {/* Personal Info Card */}
-      <div className={cn(
-        profileLayout.info,
-        isEditingPersonal && "ring-2 ring-amber-400"
-      )}>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wide flex items-center gap-2">
-            <User className="h-4 w-4" />
-            Personal Info
-          </h3>
-          <div ref={personalActionRef} data-editing={isEditingPersonal} className={materialStyles.materialRecordEditActions}>
-          <RecordSaveFeedback revision={isEditingPersonal ? 0 : savedRevisions.personal} />
-          {isEditingPersonal ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {personalSaveError && (
-                <span role="alert" className="text-sm text-red-700 dark:text-red-300" title={personalSaveError}>
-                  {personalSaveError}
-                </span>
-              )}
-              <Button variant="quiet" size="sm" onClick={onCancelPersonal} disabled={isSavingPersonal}>
-                Cancel
-              </Button>
-              <Button variant="primary" size="sm" onClick={onSavePersonal} loading={isSavingPersonal}>
-                {isSavingPersonal ? 'Saving...' : 'Save'}
-              </Button>
-            </div>
-          ) : (
-            <IconButton
-              label="Edit personal info"
-              icon={Pencil}
-              size="sm"
-              onClick={onEditPersonal}
-              disabled={readOnly}
-              title={readOnly ? "Read-only access" : "Edit personal info"}
-              className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-            />
-          )}
-          </div>
-        </div>
-        <div className="space-y-3">
-          {isEditingPersonal ? (
-            <>
-              <EditableInfoRow label="Name" field="student_name" value={personalForm.student_name} onChange={onPersonalFormChange} required />
-              <InfoRow label="Student ID" value={student.school_student_id} mono />
-              <ContactsEditor
-                contacts={personalForm.contacts || [{ phone: personalForm.phone || '', label: '' }]}
-                onChange={(contacts) => onPersonalFormChange('contacts', contacts)}
-              />
-              <InfoRow label="Location" value={student.home_location} icon={MapPin} />
-            </>
-          ) : (
-            <>
-              <InfoRow label="Name" value={student.student_name} />
-              <InfoRow label="Student ID" value={student.school_student_id} mono />
-              <ContactsDisplay contacts={student.contacts} fallbackPhone={student.phone} />
-              <InfoRow label="Location" value={student.home_location} icon={MapPin} />
-            </>
-          )}
-        </div>
-      </div>
+      <StudentInfoEditor section="personal" editor={infoEditor} revision={savedRevisions.personal}>
+        <InfoRow label="Name" value={student.student_name} />
+        <InfoRow label="Student ID" value={student.school_student_id} mono />
+        <ContactsDisplay contacts={student.contacts} fallbackPhone={student.phone} />
+        <InfoRow label="Location" value={student.home_location} icon={MapPin} />
+      </StudentInfoEditor>
 
-      {/* Academic Info Card */}
-      <div className={cn(
-        profileLayout.info,
-        isEditingAcademic && "ring-2 ring-amber-400"
-      )}>
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-gray-600 dark:text-gray-400 uppercase tracking-wide flex items-center gap-2">
-            <GraduationCap className="h-4 w-4" />
-            Academic Info
-          </h3>
-          <div ref={academicActionRef} data-editing={isEditingAcademic} className={materialStyles.materialRecordEditActions}>
-          <RecordSaveFeedback revision={isEditingAcademic ? 0 : savedRevisions.academic} />
-          {isEditingAcademic ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {academicSaveError && (
-                <span role="alert" className="text-sm text-red-700 dark:text-red-300" title={academicSaveError}>
-                  {academicSaveError}
-                </span>
-              )}
-              <Button variant="quiet" size="sm" onClick={onCancelAcademic} disabled={isSavingAcademic}>
-                Cancel
-              </Button>
-              <Button variant="primary" size="sm" onClick={onSaveAcademic} loading={isSavingAcademic}>
-                {isSavingAcademic ? 'Saving...' : 'Save'}
-              </Button>
-            </div>
-          ) : (
-            <IconButton
-              label="Edit academic info"
-              icon={Pencil}
-              size="sm"
-              onClick={onEditAcademic}
-              disabled={readOnly}
-              title={readOnly ? "Read-only access" : "Edit academic info"}
-              className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-            />
-          )}
-          </div>
-        </div>
-        <div className="space-y-3">
-          {isEditingAcademic ? (
-            <>
-              <EditableInfoRow label="School" field="school" value={academicForm.school} onChange={onAcademicFormChange} type="autocomplete" suggestions={allSchools} />
-              <EditableInfoRow label="Grade" field="grade" value={academicForm.grade} onChange={onAcademicFormChange} type="select" options={buildGradeOptions(student.grade)} />
-              <EditableInfoRow label="Lang Stream" field="lang_stream" value={academicForm.lang_stream} onChange={onAcademicFormChange} type="select" options={STREAM_OPTIONS} />
-              <EditableInfoRow label="Acad. Stream" field="academic_stream" value={academicForm.academic_stream} onChange={onAcademicFormChange} type="icon-select" iconOptions={ACADEMIC_STREAM_OPTIONS} />
-            </>
-          ) : (
-            <>
-              <InfoRow label="School" value={student.school} />
-              <InfoRow label="Grade" value={student.grade} />
-              <InfoRow label="Lang Stream" value={student.lang_stream} />
-              <InfoRow label="Acad. Stream" value={student.academic_stream} />
-            </>
-          )}
-        </div>
-      </div>
+      <StudentInfoEditor section="academic" editor={infoEditor} revision={savedRevisions.academic} schools={allSchools}>
+        <InfoRow label="School" value={student.school} />
+        <InfoRow label="Grade" value={student.grade} />
+        <InfoRow label="Lang Stream" value={student.lang_stream} />
+        <InfoRow label="Acad. Stream" value={student.academic_stream} />
+      </StudentInfoEditor>
 
       <ProfileEnrollments studentId={student.id} enrollments={enrollments} loading={enrollmentsLoading}
         retry={retryEnrollments} selectedId={selectedEnrollmentId} onSelect={onEnrollmentClick}
@@ -1102,10 +834,6 @@ function HandoverFromP6Card({ prospect }: { prospect: HandoverProspect }) {
   );
 }
 
-// Contact label presets
-const CONTACT_LABEL_PRESETS = ['Mother', 'Father', 'Grandparent', 'Student', 'Guardian'];
-
-// Contacts display (read-only)
 function ContactsDisplay({ contacts, fallbackPhone }: { contacts?: StudentContact[]; fallbackPhone?: string }) {
   const displayContacts = contacts && contacts.length > 0
     ? contacts
@@ -1140,71 +868,6 @@ function ContactsDisplay({ contacts, fallbackPhone }: { contacts?: StudentContac
   );
 }
 
-// Contacts editor (edit mode)
-function ContactsEditor({ contacts, onChange }: { contacts: StudentContact[]; onChange: (contacts: StudentContact[]) => void }) {
-  const inputClass = cn(
-    "px-2 py-1 rounded border text-sm",
-    "bg-white dark:bg-gray-900",
-    "border-amber-300 dark:border-amber-700",
-    "focus:outline-none focus:ring-2 focus:ring-amber-400",
-    "transition-all"
-  );
-
-  const updateContact = (index: number, field: 'phone' | 'label', value: string) => {
-    const updated = [...contacts];
-    updated[index] = { ...updated[index], [field]: value };
-    onChange(updated);
-  };
-
-  const removeContact = (index: number) => {
-    onChange(contacts.filter((_, i) => i !== index));
-  };
-
-  const addContact = () => {
-    onChange([...contacts, { phone: '', label: '' }]);
-  };
-
-  return (
-    <div className="space-y-2">
-      <span className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1.5">
-        <Phone className="h-3 w-3" />
-        Contacts
-      </span>
-      {contacts.map((contact, i) => (
-        <div key={i} className="flex items-center gap-1.5 ml-4">
-          <input
-            type="tel"
-            value={contact.phone}
-            onChange={(e) => updateContact(i, 'phone', e.target.value)}
-            placeholder="Phone"
-            className={cn(inputClass, "w-28 flex-shrink-0")}
-          />
-          <input
-            list="contact-label-presets"
-            value={contact.label || ''}
-            onChange={(e) => updateContact(i, 'label', e.target.value)}
-            placeholder="Label"
-            className={cn(inputClass, "w-24 flex-shrink-0")}
-          />
-          {contacts.length > 1 && (
-            <IconButton label="Remove contact" icon={Trash2} size="sm" tone="danger" onClick={() => removeContact(i)} />
-          )}
-        </div>
-      ))}
-      <datalist id="contact-label-presets">
-        {CONTACT_LABEL_PRESETS.map(label => (
-          <option key={label} value={label} />
-        ))}
-      </datalist>
-      {contacts.length < 5 && (
-        <Button variant="quiet" size="sm" icon={Plus} onClick={addContact} className="ml-4">
-          Add contact
-        </Button>
-      )}
-    </div>
-  );
-}
-
 // Info Row helper
 function InfoRow({ label, value, icon: Icon, mono }: { label: string; value?: string | null; icon?: React.ElementType; mono?: boolean }) {
   if (!value) return null;
@@ -1220,147 +883,6 @@ function InfoRow({ label, value, icon: Icon, mono }: { label: string; value?: st
       )}>
         {value}
       </span>
-    </div>
-  );
-}
-
-// Icon Select component for Academic Stream
-function IconSelect({ value, onChange, options, className }: {
-  value: string;
-  onChange: (val: string) => void;
-  options: { value: string; label: string; icon: React.ElementType; color: string }[];
-  className: string;
-}) {
-  const [isOpen, setIsOpen] = useState(false);
-  const selected = options.find(o => o.value === value);
-
-  return (
-    <div className="relative flex-1">
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        onBlur={() => setTimeout(() => setIsOpen(false), 150)}
-        className={cn(className, "flex items-center justify-between text-left w-full")}
-      >
-        <span className="flex items-center gap-2">
-          {selected ? (
-            <>
-              <selected.icon className="h-3.5 w-3.5" style={{ color: selected.color }} />
-              {selected.label}
-            </>
-          ) : (
-            <span className="text-gray-500">None</span>
-          )}
-        </span>
-        <ChevronDown className="h-3 w-3 text-gray-500" />
-      </button>
-      {isOpen && (
-        <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-gray-900 border border-amber-300 dark:border-amber-700 rounded-md shadow-lg z-10">
-          {/* None/clear option */}
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => { onChange(""); setIsOpen(false); }}
-            className={cn(
-              "w-full px-2 py-1.5 text-left text-sm text-gray-500",
-              "hover:bg-amber-50 dark:hover:bg-amber-900/20",
-              !value && "bg-amber-100 dark:bg-amber-900/40"
-            )}
-          >
-            None
-          </button>
-          {options.map(opt => (
-            <button
-              key={opt.value}
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { onChange(opt.value); setIsOpen(false); }}
-              className={cn(
-                "w-full px-2 py-1.5 text-left text-sm flex items-center gap-2",
-                "hover:bg-amber-50 dark:hover:bg-amber-900/20",
-                value === opt.value && "bg-amber-100 dark:bg-amber-900/40"
-              )}
-            >
-              <opt.icon className="h-3.5 w-3.5" style={{ color: opt.color }} />
-              {opt.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// Editable Info Row helper for edit mode
-function EditableInfoRow({
-  label,
-  field,
-  value,
-  onChange,
-  type = "text",
-  required = false,
-  options,
-  suggestions,
-  iconOptions,
-}: {
-  label: string;
-  field: string;
-  value?: string;
-  onChange: (field: string, value: string) => void;
-  type?: "text" | "tel" | "select" | "autocomplete" | "icon-select";
-  required?: boolean;
-  options?: { value: string; label: string }[];
-  suggestions?: string[];
-  iconOptions?: { value: string; label: string; icon: React.ElementType; color: string }[];
-}) {
-  const inputClass = cn(
-    "flex-1 px-2 py-1 rounded border text-sm",
-    "bg-white dark:bg-gray-900",
-    "border-amber-300 dark:border-amber-700",
-    "focus:outline-none focus:ring-2 focus:ring-amber-400",
-    "transition-all"
-  );
-
-  return (
-    <div className="flex items-center gap-3">
-      <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap w-20 flex-shrink-0">
-        {label}
-        {required && <span className="text-red-600 ml-0.5">*</span>}
-      </span>
-      {type === "autocomplete" && suggestions ? (
-        <Autocomplete
-          value={value || ""}
-          onChange={(val) => onChange(field, val)}
-          suggestions={suggestions}
-          className={inputClass}
-        />
-      ) : type === "icon-select" && iconOptions ? (
-        <IconSelect
-          value={value || ""}
-          onChange={(val) => onChange(field, val)}
-          options={iconOptions}
-          className={inputClass}
-        />
-      ) : type === "select" && options ? (
-        <select
-          value={value || ""}
-          onChange={(e) => onChange(field, e.target.value)}
-          className={inputClass}
-        >
-          <option value="">Select...</option>
-          {options.map(opt => (
-            <option key={opt.value} value={opt.value}>{opt.label}</option>
-          ))}
-        </select>
-      ) : (
-        <input
-          type={type === "autocomplete" || type === "icon-select" ? "text" : type}
-          value={value || ""}
-          onChange={(e) => onChange(field, e.target.value)}
-          className={inputClass}
-          required={required}
-        />
-      )}
     </div>
   );
 }
