@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.4.51](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.50...v2.4.51) (2026-12-30)
+
+### Improvements
+
+* **Courseware**: Filter homework by status and see how many exercises still need checking.
+* **Parent contacts**: Find flagged follow-ups across the full contact history and clear notes or follow-up dates when editing.
+* **Tests**: See past tests immediately when there are no upcoming tests.
+* **Ratings**: Read lesson comments without an empty chart when there are no ratings.
+
 ## [2.4.50](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.49...v2.4.50) (2026-12-29)
 
 ### Improvements

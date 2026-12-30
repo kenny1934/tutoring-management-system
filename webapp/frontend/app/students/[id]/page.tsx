@@ -13,16 +13,18 @@ import { useNowMinutes, useStudent, useStudentCoupon, useStudentEnrollments, use
 import type { Session, CalendarEvent, Enrollment, Student, StudentContact, MakeupProposal, StudentCouponResponse, HandoverProspect, HomeworkCompletion, HomeworkStatus } from "@/types";
 import { SessionStatus } from "@/types";
 import type { ParentCommunication } from "@/lib/api";
-import { studentsAPI } from "@/lib/api";
-import { mutate } from "swr";
+import tabStyles from "@/components/students/StudentDetailTabs.module.css";
+import { contactStatusForDate, daysBetween } from "@/lib/student-record-dates";
+import { studentsAPI, locationSettingsAPI } from "@/lib/api";
+import useSWR, { mutate } from "swr";
 import Link from "next/link";
 import {
-  ArrowLeft, User, BookOpen, Calendar, FileText,
-  GraduationCap, Phone, MapPin, ExternalLink, Clock, CreditCard, X,
+  User, BookOpen, Calendar,
+  GraduationCap, Phone, MapPin, ExternalLink, Clock,
   CheckCircle2, HandCoins, BookMarked, PenTool, Home, Pencil,
-  ChevronDown, Tag, Search, BarChart3,
+  ChevronDown, Search,
   Users, UserCheck, Star, ArrowUp, ArrowDown, Plus, MessageSquarePlus, History, ChevronRight,
-Copy, Check, Ticket, Loader2, Printer, XCircle, Download, TrendingUp, StickyNote as StickyNoteIcon
+  Copy, Check, Ticket, Loader2, Printer, XCircle, Download, StickyNote as StickyNoteIcon
 } from "lucide-react";
 import { StarRating, parseStarRating } from "@/components/ui/star-rating";
 import { Button, Field, Input, Select, Segmented, SegmentedSkeleton, type SegmentedOption } from "@/components/controls";
@@ -32,7 +34,7 @@ import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { cn, formatError } from "@/lib/utils";
 import { getSessionStatusConfig, getDisplayStatus } from "@/lib/session-status";
 import { compareSessionChronology } from "@/lib/session-order";
-import { getExerciseDisplayName, getDisplayName } from "@/lib/exercise-utils";
+import { getExerciseDisplayName } from "@/lib/exercise-utils";
 import { UrlBadge } from "@/components/ui/url-badge";
 import { StudentInfoEditor, useStudentInfoEditor } from "@/components/students/StudentInfoEditor";
 import { formatShortDate, formatCompactDateTimeSlot } from "@/lib/formatters";
@@ -68,17 +70,6 @@ import type { CheckItem } from "@/lib/homework-check";
 import { HOMEWORK_STATES, HomeworkStatusGlyph, homeworkState } from "@/components/homework/homework-status";
 import { useHomeworkMarked } from "@/components/homework/useHomeworkMarked";
 import { isChecked } from "@/lib/homework-utils";
-import {
-  useFloating,
-  autoUpdate,
-  offset,
-  flip,
-  shift,
-  useDismiss,
-  useInteractions,
-  FloatingPortal,
-} from "@floating-ui/react";
-import { GradeBadge } from "@/components/ui/grade-label";
 
 // Tab types
 type TabId = "profile" | "sessions" | "courseware" | "tests" | "ratings" | "contacts";
@@ -188,8 +179,8 @@ export default function StudentDetailPage() {
     studentsAPI.getSchools().then(setAllSchools).catch(() => { /* non-critical */ });
   }, []);
   const { data: sessions = [], isLoading: sessionsLoading, error: sessionsError, mutate: reloadSessions } = useStudentSessions(studentId, 'all');
-  const { data: calendarEvents = [] } = useCalendarEvents(60, true); // Include past tests
-  const { data: parentContacts = [], isLoading: contactsLoading, mutate: mutateContacts } = useStudentParentContacts(studentId);
+  const { data: calendarEvents = [], isLoading: testsLoading, error: testsError, mutate: reloadTests } = useCalendarEvents(60, true); // Include past tests
+  const { data: parentContacts = [], isLoading: contactsLoading, error: contactsError, mutate: mutateContacts } = useStudentParentContacts(isGuest ? null : studentId);
 
   // Fetch all pending proposals and filter for this student's sessions
   const { data: allProposals = [] } = useProposals({ status: 'pending', includeSession: true });
@@ -218,18 +209,6 @@ export default function StudentDetailPage() {
   // Parent contact modal state
   const [contactModalOpen, setContactModalOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<ParentCommunication | null>(null);
-
-  // Calculate contact status for the student
-  const contactStatus = useMemo(() => {
-    if (parentContacts.length === 0) return 'Never Contacted';
-    const lastContact = parentContacts[0]; // Already sorted by date desc
-    const daysSince = Math.floor(
-      (Date.now() - new Date(lastContact.contact_date).getTime()) / (1000 * 60 * 60 * 24)
-    );
-    if (daysSince <= 30) return 'Recent';
-    if (daysSince <= 60) return 'Been a While';
-    return 'Contact Needed';
-  }, [parentContacts]);
 
   // Sync popover session with updated data from SWR (e.g., after marking attended)
   useEffect(() => {
@@ -407,7 +386,7 @@ export default function StudentDetailPage() {
               initial={reduceMotion ? false : { opacity: 0.4, x: direction * 10 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.2, 0.7, 0.2, 1] }}
-              className="min-w-0"
+              className={cn("min-w-0", activeTab !== "profile" && activeTab !== "sessions" && tabStyles.panel)}
             >
               {/* Profile Tab */}
               {activeTab === "profile" && (
@@ -441,10 +420,7 @@ export default function StudentDetailPage() {
 
               {/* Sessions Tab */}
               {activeTab === "sessions" && (sessionsError && !sessionsLoading ? (
-                <div role="alert" className="flex items-center justify-center gap-3 py-8 text-sm">
-                  Couldn’t load sessions.
-                  <Button size="sm" onClick={() => void reloadSessions()}>Try again</Button>
-                </div>
+                <RecordLoadError label="sessions" retry={reloadSessions} />
               ) : (
                 <SessionsTab
                   groupByEnrollment={searchParams.get("group") === "enrollment"}
@@ -465,24 +441,29 @@ export default function StudentDetailPage() {
               ))}
 
               {/* Courseware Tab */}
-              {activeTab === "courseware" && (
+              {activeTab === "courseware" && (sessionsError ? (
+                <RecordLoadError label="sessions" retry={reloadSessions} />
+              ) : (
                 <CoursewareTab
                   coursewareHistory={coursewareHistory}
                   sessions={sessions}
                   studentId={studentId}
                   loading={sessionsLoading}
-                  isMobile={isMobile}
                   isReadOnly={isReadOnly}
                 />
-              )}
+              ))}
 
               {/* Tests Tab */}
-              {activeTab === "tests" && (
+              {activeTab === "tests" && (testsError ? (
+                <RecordLoadError label="tests" retry={reloadTests} />
+              ) : testsLoading ? <p role="status">Loading tests…</p> : (
                 <TestsTab tests={filteredTests} student={student} isMobile={isMobile} />
-              )}
+              ))}
 
               {/* Ratings Tab */}
-              {activeTab === "ratings" && (
+              {activeTab === "ratings" && (sessionsError ? (
+                <RecordLoadError label="sessions" retry={reloadSessions} />
+              ) : sessionsLoading ? <p role="status">Loading ratings…</p> : (
                 <RatingsTab
                   sessions={sortedSessions}
                   isMobile={isMobile}
@@ -491,14 +472,15 @@ export default function StudentDetailPage() {
                     setPopoverSession(session);
                   }}
                 />
-              )}
+              ))}
 
               {/* Parent Contacts Tab */}
-              {activeTab === "contacts" && (
+              {activeTab === "contacts" && (isGuest ? <p>Parent contacts are unavailable to guests.</p> : contactsError ? (
+                <RecordLoadError label="parent contacts" retry={mutateContacts} />
+              ) : (
                 <ParentContactsTab
                   contacts={parentContacts}
                   loading={contactsLoading}
-                  isMobile={isMobile}
                   onRecordContact={() => {
                     setEditingContact(null);
                     setContactModalOpen(true);
@@ -507,10 +489,10 @@ export default function StudentDetailPage() {
                     setEditingContact(contact);
                     setContactModalOpen(true);
                   }}
-                  contactStatus={contactStatus}
+                  location={student.home_location}
                   readOnly={isReadOnly}
                 />
-              )}
+              ))}
             </motion.div>
           </div>
         </div>
@@ -994,7 +976,7 @@ function CopyLessonDatesButton({
       setIsOpen(false);
       showToast(`Copied ${target.length} lesson${target.length !== 1 ? 's' : ''} to clipboard`, 'success');
       setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
+    } catch {
       showToast('Failed to copy to clipboard', 'error');
     }
   };
@@ -1536,21 +1518,28 @@ function SessionsTab({
   );
 }
 
-// Tests Tab Component
+function RecordLoadError({ label, retry }: { label: string; retry: () => void }) {
+  return (
+    <div role="alert" className="flex items-center justify-center gap-3 py-8 text-sm">
+      Couldn’t load {label}.
+      <Button size="sm" onClick={() => retry()}>Try again</Button>
+    </div>
+  );
+}
+
 function TestsTab({ tests, student, isMobile }: { tests: CalendarEvent[]; student: Student; isMobile: boolean }) {
-  const [showPast, setShowPast] = useState(false);
+  const [pastChoice, setShowPast] = useState<boolean | null>(null);
+  useNowMinutes();
+  const today = sessionLocalTime().slice(0, 10);
 
   // Separate past and upcoming tests
   const { upcomingTests, pastTests } = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
 
     const upcoming: CalendarEvent[] = [];
     const past: CalendarEvent[] = [];
 
     tests.forEach(test => {
-      const testDate = new Date(test.start_date + 'T00:00:00');
-      if (testDate < today) {
+      if (test.start_date < today) {
         past.push(test);
       } else {
         upcoming.push(test);
@@ -1562,11 +1551,12 @@ function TestsTab({ tests, student, isMobile }: { tests: CalendarEvent[]; studen
     past.sort((a, b) => new Date(b.start_date).getTime() - new Date(a.start_date).getTime()); // Most recent past first
 
     return { upcomingTests: upcoming, pastTests: past };
-  }, [tests]);
+  }, [tests, today]);
+  const showPast = pastChoice ?? (upcomingTests.length === 0 && pastTests.length > 0);
 
   // Calculate date range for fetching exam revision data
   const examsDateRange = useMemo(() => {
-    if (tests.length === 0) return null;
+    if (tests.length === 0) return undefined;
     const dates = tests.map(t => new Date(t.start_date));
     const minDate = new Date(Math.min(...dates.map(d => d.getTime())));
     const maxDate = new Date(Math.max(...dates.map(d => d.getTime())));
@@ -1597,9 +1587,7 @@ function TestsTab({ tests, student, isMobile }: { tests: CalendarEvent[]; studen
   // Helper to render a test card
   const renderTestCard = (test: CalendarEvent, index: number) => {
     const testDate = new Date(test.start_date + 'T00:00:00');
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const daysUntil = Math.ceil((testDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    const daysUntil = daysBetween(today, test.start_date);
     const isPast = daysUntil < 0;
 
     // Build URL to exam revision page with highlight param
@@ -1709,8 +1697,7 @@ function TestsTab({ tests, student, isMobile }: { tests: CalendarEvent[]; studen
 
   return (
     <div className="space-y-4">
-      {/* Header with stats and toggle */}
-      <div className="flex items-center justify-between">
+      <div className={tabStyles.testHeader}>
         <span className="text-sm font-medium text-gray-900 dark:text-gray-300">
           {upcomingTests.length} upcoming{pastTests.length > 0 && `, ${pastTests.length} past`}
         </span>
@@ -1789,7 +1776,7 @@ const CoursewareExerciseActions = memo(function CoursewareExerciseActions({
     );
   }
 
-  if (!canBrowseFiles) return null;
+  if (!canBrowseFiles || !pdfName) return null;
 
   const handleOpen = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -1848,7 +1835,7 @@ const BulkExerciseActions = memo(function BulkExerciseActions({
   studentName,
   exerciseType,
 }: {
-  exercises: { pdf_name: string; page_start?: number; page_end?: number; answer_pdf_name?: string; answer_page_start?: number; answer_page_end?: number }[];
+  exercises: CoursewareExercise[];
   stamp?: PrintStampInfo;
   sessionDate: string;
   schoolStudentId?: string;
@@ -1863,7 +1850,7 @@ const BulkExerciseActions = memo(function BulkExerciseActions({
 
   if (!canBrowseFiles || exercises.length === 0) return null;
 
-  const withPdfs = exercises.filter(ex => ex.pdf_name?.trim());
+  const withPdfs = exercises.filter((ex): ex is CoursewareExercise & { pdf_name: string } => !!ex.pdf_name?.trim());
   if (withPdfs.length === 0) return null;
 
   const dateStr = sessionDate.replace(/-/g, '');
@@ -1956,105 +1943,17 @@ function homeworkTally(items: (HomeworkCompletion | undefined)[]) {
     const status = hw?.completion_status || "Not Checked";
     counts.set(status, (counts.get(status) || 0) + 1);
   });
-  const total = items.length;
-
   const openCount = HOMEWORK_STATES.filter(
     (state) => !isChecked({ completion_status: state.status })
   ).reduce((sum, state) => sum + (counts.get(state.status) || 0), 0);
 
-  return { counts, total, openCount };
+  return { counts, openCount };
 }
 
-/** Proportion bar and counts, for the tab's summary strip. */
-function HomeworkSummary({ tally }: { tally: ReturnType<typeof homeworkTally> }) {
-  const { counts, total, openCount } = tally;
-  if (total === 0) return null;
+type ExerciseFilter = "all" | "cw" | "hw" | "open" | HomeworkStatus;
 
-  return (
-    <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap">
-      <div
-        className="flex h-2 w-32 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
-        role="img"
-        aria-label={`Homework: ${HOMEWORK_STATES.map(
-          (s) => `${counts.get(s.status) || 0} ${s.longLabel.toLowerCase()}`
-        ).join(", ")}`}
-      >
-        {HOMEWORK_STATES.map((state) => {
-          const count = counts.get(state.status) || 0;
-          if (count === 0) return null;
-          return (
-            <div
-              key={state.status}
-              className={state.barClass}
-              style={{ width: `${(count / total) * 100}%` }}
-              title={`${state.longLabel}: ${count}`}
-            />
-          );
-        })}
-      </div>
-
-      {/* Words as well as colour, so the bar is never the only way to read it. */}
-      {HOMEWORK_STATES.map((state) => {
-        const count = counts.get(state.status) || 0;
-        if (count === 0) return null;
-        return (
-          <span key={state.status} className="flex items-center gap-1 text-xs text-gray-600 dark:text-gray-400">
-            <HomeworkStatusGlyph status={state.status} className="h-3 w-3" />
-            <span className="font-medium text-gray-900 dark:text-gray-100">{count}</span>
-            {state.longLabel.toLowerCase()}
-          </span>
-        );
-      })}
-
-      {openCount > 0 && (
-        <span className="px-2 py-0.5 rounded text-xs font-medium bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400">
-          {openCount} still to check
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** Filter chips, one per state. Clicking the active one clears the filter. */
-function HomeworkStatusChips({
-  tally,
-  value,
-  onChange,
-}: {
-  tally: ReturnType<typeof homeworkTally>;
-  value: HomeworkStatus | null;
-  onChange: (status: HomeworkStatus | null) => void;
-}) {
-  if (tally.total === 0) return null;
-
-  return (
-    <div className="flex items-center gap-1.5 flex-wrap">
-      <span className="text-xs text-gray-500 dark:text-gray-400">Homework status</span>
-      {HOMEWORK_STATES.map((state) => {
-        const count = tally.counts.get(state.status) || 0;
-        const active = value === state.status;
-        return (
-          <button
-            key={state.status}
-            type="button"
-            onClick={() => onChange(active ? null : state.status)}
-            disabled={count === 0 && !active}
-            className={cn(
-              "flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-lg border transition-colors",
-              active
-                ? "bg-tint border-primary text-gray-900 dark:text-gray-100"
-                : "bg-field-fill border-line text-gray-600 dark:text-gray-400 hover:border-primary",
-              count === 0 && !active && "opacity-40 cursor-not-allowed"
-            )}
-          >
-            <HomeworkStatusGlyph status={state.status} className="h-3 w-3" />
-            {state.longLabel}
-            <span className="tabular-nums">{count}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
+function isClasswork(exercise: CoursewareExercise) {
+  return exercise.exercise_type === "CW" || exercise.exercise_type === "Classwork";
 }
 
 /** One assignment's state, and the way in to changing it. */
@@ -2069,7 +1968,11 @@ function HomeworkStatusButton({
 }) {
   const state = homeworkState(homework.completion_status);
   const checkedOn = homework.checked_at
-    ? new Date(homework.checked_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+    ? new Date(homework.checked_at).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
     : null;
 
   return (
@@ -2077,14 +1980,12 @@ function HomeworkStatusButton({
       type="button"
       onClick={onToggle}
       aria-expanded={expanded}
-      title={checkedOn ? `${state.longLabel} · recorded ${checkedOn}` : state.longLabel}
-      className={cn(
-        "flex items-center justify-center h-5 w-5 rounded flex-shrink-0 transition-colors",
-        "hover:bg-gray-200 dark:hover:bg-gray-700",
-        expanded && "bg-gray-200 dark:bg-gray-700"
-      )}
+      className={tabStyles.homeworkStatus}
+      title={checkedOn ? "Checked " + checkedOn : state.longLabel}
     >
       <HomeworkStatusGlyph status={homework.completion_status} />
+      {state.longLabel}
+      <ChevronDown size={14} />
     </button>
   );
 }
@@ -2112,26 +2013,22 @@ function CoursewareTab({
   sessions,
   studentId,
   loading,
-  isMobile,
   isReadOnly,
 }: {
   coursewareHistory: CoursewareExercise[];
   sessions: Session[];
   studentId: number | null;
   loading: boolean;
-  isMobile: boolean;
   isReadOnly: boolean;
 }) {
   // State for search, filters, and grouping
   const [searchQuery, setSearchQuery] = useState("");
-  const [showCW, setShowCW] = useState(true);
-  const [showHW, setShowHW] = useState(true);
   const [groupBy, setGroupBy] = useState<"session" | "pdf">("session");
-  const [statusFilter, setStatusFilter] = useState<HomeworkStatus | null>(null);
+  const [filter, setFilter] = useState<ExerciseFilter>("all");
   // One assignment open for marking at a time, keyed by session exercise.
   const [markingId, setMarkingId] = useState<number | null>(null);
 
-  const { homework, byExercise, error: homeworkError } = useStudentHomework(studentId);
+  const { homework, byExercise, error: homeworkError, mutate: reloadHomework } = useStudentHomework(studentId);
   const onMarked = useHomeworkMarked();
   // Nothing loaded means nothing known. Showing the summary before the record
   // arrives, or after it failed, would read every assignment as unchecked.
@@ -2181,68 +2078,32 @@ function CoursewareTab({
     };
   };
 
-  // Compute statistics
-  const stats = useMemo(() => {
-    const cwCount = coursewareHistory.filter(e => e.exercise_type === "CW" || e.exercise_type === "Classwork").length;
-    const hwCount = coursewareHistory.length - cwCount;
-    const uniquePdfs = new Set(coursewareHistory.map(e => e.pdf_name)).size;
-    return { total: coursewareHistory.length, cwCount, hwCount, uniquePdfs };
-  }, [coursewareHistory]);
+  // Counts follow the search, independently of the selected status.
+  const matches = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return coursewareHistory;
+    return coursewareHistory.filter(ex =>
+      getExerciseDisplayName(ex).toLowerCase().includes(query) ||
+      ex.remarks?.toLowerCase().includes(query)
+    );
+  }, [coursewareHistory, searchQuery]);
 
-  // Counted over the homework this tab lists, not the student's whole record,
-  // so the summary and the rows below it can never show different numbers.
   const tally = useMemo(
-    () => homeworkTally(
-      coursewareHistory
-        .filter(ex => ex.exercise_type !== "CW" && ex.exercise_type !== "Classwork")
-        .map(homeworkFor)
-    ),
-    [coursewareHistory, homeworkFor]
+    () => homeworkTally(matches.filter(ex => !isClasswork(ex)).map(homeworkFor)),
+    [matches, homeworkFor]
   );
 
-  // The chips are controls, so their counts have to promise what clicking one
-  // actually shows. That means honouring the search but not the status filter,
-  // which would otherwise leave every other chip reading zero once one is on.
-  const chipTally = useMemo(() => {
-    if (!searchQuery) return tally;
-    const query = searchQuery.toLowerCase();
-    return homeworkTally(
-      coursewareHistory
-        .filter(ex => ex.exercise_type !== "CW" && ex.exercise_type !== "Classwork")
-        .filter(ex =>
-          getExerciseDisplayName(ex).toLowerCase().includes(query) ||
-          !!ex.remarks?.toLowerCase().includes(query)
-        )
-        .map(homeworkFor)
-    );
-  }, [coursewareHistory, homeworkFor, searchQuery, tally]);
-
-  // Filter and search exercises
   const filteredExercises = useMemo(() => {
-    return coursewareHistory.filter(ex => {
-      const isCW = ex.exercise_type === "CW" || ex.exercise_type === "Classwork";
-      if (isCW && !showCW) return false;
-      if (!isCW && !showHW) return false;
-      // A status only exists for homework, so filtering by one hides classwork.
-      // The row being marked is exempt: marking changes the status, and a row
-      // that vanished from under the tutor mid-edit would take its open panel
-      // with it, which is exactly the pass this filter exists to support. It
-      // drops out once they close it.
-      if (statusFilter && ex.id !== markingId) {
-        if (isCW) return false;
-        const status = homeworkFor(ex)?.completion_status || "Not Checked";
-        if (status !== statusFilter) return false;
-      }
-      if (searchQuery) {
-        const query = searchQuery.toLowerCase();
-        const displayName = getExerciseDisplayName(ex).toLowerCase();
-        if (!displayName.includes(query) && !ex.remarks?.toLowerCase().includes(query)) {
-          return false;
-        }
-      }
-      return true;
+    if (filter === "all") return matches;
+    if (filter === "cw") return matches.filter(isClasswork);
+    return matches.filter(ex => {
+      if (isClasswork(ex)) return false;
+      // Keep the editor in place after marking until the user closes it.
+      if (filter === "hw" || markingId === ex.id) return true;
+      const status = homeworkFor(ex)?.completion_status ?? "Not Checked";
+      return filter === "open" ? !isChecked({ completion_status: status }) : status === filter;
     });
-  }, [coursewareHistory, showCW, showHW, searchQuery, statusFilter, homeworkFor, markingId]);
+  }, [matches, filter, homeworkFor, markingId]);
 
   // Group by session
   const exercisesBySession = useMemo(() => {
@@ -2265,7 +2126,7 @@ function CoursewareTab({
   const exercisesByPdf = useMemo(() => {
     const grouped = new Map<string, CoursewareExercise[]>();
     filteredExercises.forEach(ex => {
-      const key = ex.pdf_name;
+      const key = ex.pdf_name || ex.url || "unknown";
       if (!grouped.has(key)) {
         grouped.set(key, []);
       }
@@ -2344,114 +2205,86 @@ function CoursewareTab({
     );
   }
 
+  const applyFilter = (value: ExerciseFilter) => {
+    setFilter(value);
+    setMarkingId(null);
+  };
+
   const tab = (
     <div className="space-y-4">
-      {/* Progress Summary */}
-      <div className="px-4 py-2.5 bg-wash rounded-lg space-y-2">
-        <div className="flex items-center gap-x-4 gap-y-1 flex-wrap">
-          <BarChart3 className="h-5 w-5 text-accent-ink" />
-          <span className="text-sm">
-            <span className="font-semibold">{stats.total}</span> exercises
-          </span>
-          <span className="text-gray-500">•</span>
-          <span className="text-sm text-red-600 dark:text-red-400">
-            CW: {stats.cwCount}
-          </span>
-          <span className="text-gray-500">•</span>
-          <span className="text-sm text-blue-600 dark:text-blue-400">
-            HW: {stats.hwCount}
-          </span>
-          <span className="text-gray-500">•</span>
-          <span className="text-sm text-gray-600 dark:text-gray-400">
-            {stats.uniquePdfs} unique PDF{stats.uniquePdfs !== 1 ? 's' : ''}
-          </span>
-        </div>
-        {homeworkLoaded && tally.total > 0 && (
-          <div className="pt-2 border-t border-line/60">
-            <HomeworkSummary tally={tally} />
-          </div>
-        )}
-      </div>
-
-      {/* Search and Filters */}
-      <div className="flex items-center gap-3 flex-wrap">
-        {/* Search */}
-        <div className="relative flex-1 min-w-[200px]">
+      <div className={tabStyles.toolbar}>
+        <div className={cn(tabStyles.search, "relative")}>
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
           <Input
-            type="text"
-            placeholder="Search exercises..."
-            enterKeyHint="search" autoCapitalize="none" autoCorrect="off" spellCheck={false}
             aria-label="Search exercises"
+            type="search"
+            enterKeyHint="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9 pr-3"
+            placeholder="Search exercises"
+            className="pl-9"
           />
         </div>
-
-        {/* Type filters */}
-        {/* Classwork has no completion state, so filtering by one rules it out.
-            Saying so on the button beats a list that silently comes back empty. */}
-        <button
-          onClick={() => setShowCW(!showCW)}
-          disabled={!!statusFilter}
-          title={statusFilter ? "Only homework has a status" : undefined}
-          className={cn(
-            "px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors",
-            showCW && !statusFilter
-              ? "bg-red-100 dark:bg-red-900/30 border-red-300 dark:border-red-700 text-red-700 dark:text-red-300"
-              : "bg-gray-100 dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400",
-            statusFilter && "opacity-40 cursor-not-allowed"
-          )}
-        >
-          CW ({stats.cwCount})
-        </button>
-        <button
-          onClick={() => {
-            // Hiding homework would hide the status chips too, stranding an
-            // active filter with no way back to a non-empty list.
-            if (showHW) setStatusFilter(null);
-            setShowHW(!showHW);
-          }}
-          className={cn(
-            "px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors",
-            showHW
-              ? "bg-blue-100 dark:bg-blue-900/30 border-blue-300 dark:border-blue-700 text-blue-700 dark:text-blue-300"
-              : "bg-gray-100 dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400"
-          )}
-        >
-          HW ({stats.hwCount})
-        </button>
-
-        {/* Group by toggle */}
-        <Segmented<"session" | "pdf">
+        <Segmented
           appearance="expressive"
           label="Group exercises"
           value={groupBy}
           onChange={setGroupBy}
           options={EXERCISE_GROUP_OPTIONS}
         />
+        <select
+          aria-label="Filter exercises"
+          value={filter}
+          onChange={(e) => applyFilter(e.target.value as ExerciseFilter)}
+        >
+          <option value="all">All exercises</option>
+          <option value="cw">Classwork</option>
+          <option value="hw">Homework</option>
+          {homeworkLoaded && (
+            <optgroup label="Homework status">
+              <option value="open">To check</option>
+              {HOMEWORK_STATES.map((state) => (
+                <option key={state.status} value={state.status}>
+                  {state.longLabel} ({tally.counts.get(state.status) || 0})
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+        {homeworkLoaded && (
+          <button
+            className={tabStyles.filterButton}
+            aria-pressed={filter === "open"}
+            disabled={!tally.openCount && filter !== "open"}
+            onClick={() => applyFilter(filter === "open" ? "all" : "open")}
+          >
+            <CheckCircle2 size={16} />
+            {tally.openCount} to check
+          </button>
+        )}
       </div>
-
-      {/* Homework status filter. Picking one is how a tutor finds the backlog
-          that no lesson can still reach. */}
-      {showHW && homeworkLoaded && (
-        <HomeworkStatusChips tally={chipTally} value={statusFilter} onChange={setStatusFilter} />
-      )}
-
-      {/* Without this the tab looks exactly like a student who has never been
-          set homework, rather than one whose record failed to load. */}
       {homeworkError && (
-        <p className="text-xs text-amber-700 dark:text-amber-400">
-          Homework status could not be loaded, so this list shows what was set but not whether it came back.
-        </p>
+        <div role="alert" className="flex items-center gap-3 text-sm">
+          Couldn’t load homework status.
+          <Button size="sm" onClick={() => void reloadHomework()}>
+            Try again
+          </Button>
+        </div>
       )}
 
       {/* Filtered results count */}
-      {filteredExercises.length !== coursewareHistory.length && (
-        <p className="text-xs font-medium text-gray-900 dark:text-gray-300">
-          Showing {filteredExercises.length} of {coursewareHistory.length} exercises
-        </p>
+      {(filter !== "all" || searchQuery) && (
+        <div className={tabStyles.results}>
+          {filteredExercises.length} of {coursewareHistory.length} exercises
+          <button
+            onClick={() => {
+              setSearchQuery("");
+              applyFilter("all");
+            }}
+          >
+            Clear filters
+          </button>
+        </div>
       )}
 
       {/* No results */}
@@ -2479,18 +2312,15 @@ function CoursewareTab({
             return (
               <div key={sessionId} className="rounded-lg border border-line bg-raised overflow-hidden">
                 {/* Session Header — top stripe */}
-                <div className="flex items-center gap-2 px-3 py-2 bg-wash border-b border-line">
+                <div className={cn(tabStyles.sessionHeader, "flex items-center gap-2 px-3 py-2 bg-wash border-b border-line")}>
                   <Calendar className="h-4 w-4 text-accent-ink" />
                   <span className="font-medium text-sm text-gray-900 dark:text-gray-100">
                     {sessionDate.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                   {firstEx.tutor_name && (
-                    <>
-                      <span className="text-gray-500">•</span>
-                      <span className="text-sm text-gray-600 dark:text-gray-400">
-                        {firstEx.tutor_name}
-                      </span>
-                    </>
+                    <span className="text-sm text-gray-600 dark:text-gray-400">
+                      {firstEx.tutor_name}
+                    </span>
                   )}
                   <Link
                     href={`/sessions/${sessionId}`}
@@ -2527,7 +2357,7 @@ function CoursewareTab({
                           {cwExercises.map((exercise, index) => (
                             <div
                               key={`${exercise.session_id}-cw-${exercise.id || index}`}
-                              className="flex items-center gap-2 py-1.5 px-2 hover:bg-red-50/50 dark:hover:bg-red-900/10 transition-colors"
+                              className={cn(tabStyles.exercise, "flex items-center gap-2 py-1.5 px-2 hover:bg-red-50/50 dark:hover:bg-red-900/10 transition-colors")}
                             >
                               <span className="font-medium text-sm text-gray-900 dark:text-gray-100 truncate min-w-0">
                                 {getExerciseDisplayName(exercise)}
@@ -2575,7 +2405,7 @@ function CoursewareTab({
                             const marking = !!homework && markingId === exercise.id;
                             return (
                             <div key={`${exercise.session_id}-hw-${exercise.id || index}`}>
-                              <div className="flex items-center gap-2 py-1.5 px-2 hover:bg-blue-50/50 dark:hover:bg-blue-900/10 transition-colors">
+                              <div className={cn(tabStyles.exercise, "flex items-center gap-2 py-1.5 px-2 hover:bg-blue-50/50 dark:hover:bg-blue-900/10 transition-colors")}>
                                 {homework && (
                                   <HomeworkStatusButton
                                     homework={homework}
@@ -2631,10 +2461,10 @@ function CoursewareTab({
           {Array.from(exercisesByPdf.entries()).map(([pdfName, exercises]) => (
             <div key={pdfName} className="rounded-lg border border-line bg-raised overflow-hidden">
               {/* PDF Header — top stripe */}
-              <div className="flex items-center gap-2 px-3 py-2 bg-wash border-b border-line">
+              <div className={cn(tabStyles.sessionHeader, "flex items-center gap-2 px-3 py-2 bg-wash border-b border-line")}>
                 <BookMarked className="h-4 w-4 text-accent-ink" />
                 <span className="font-medium text-sm text-gray-900 dark:text-gray-100 truncate">
-                  {getDisplayName(pdfName)}
+                  {getExerciseDisplayName(exercises[0])}
                 </span>
                 <span className="ml-auto text-xs text-gray-500 dark:text-gray-400">
                   {exercises.length} time{exercises.length !== 1 ? 's' : ''}
@@ -2650,7 +2480,7 @@ function CoursewareTab({
 
                   return (
                     <div key={`${exercise.session_id}-${exercise.id || index}`}>
-                      <div className="flex items-center gap-2 px-3 py-2 hover:bg-wash/50 transition-colors">
+                      <div className={cn(tabStyles.pdfRow, "flex items-center gap-2 px-3 py-2 hover:bg-wash/50 transition-colors")}>
                         <span className="text-xs text-gray-500 dark:text-gray-400 w-20 flex-shrink-0">
                           {sessionDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                         </span>
@@ -2679,7 +2509,7 @@ function CoursewareTab({
                           >
                             #{exercise.session_id}
                           </Link>
-                          <CoursewareExerciseActions pdfName={exercise.pdf_name} pageStart={exercise.page_start} pageEnd={exercise.page_end} stamp={buildStamp(exercise.session_id)} />
+                          <CoursewareExerciseActions pdfName={exercise.pdf_name} url={exercise.url} pageStart={exercise.page_start} pageEnd={exercise.page_end} stamp={buildStamp(exercise.session_id)} />
                         </div>
                       </div>
                       {marking && homework && (
@@ -2773,37 +2603,34 @@ function RatingsTab({
   }, [ratedSessions]);
 
   // Rating over time for trend graph (includes session ID for delta calc)
-  const ratingOverTime = useMemo(() => {
+  const chronologicalRatings = useMemo(() => {
     return ratedSessions
       .filter(s => s.performance_rating?.trim())
+      .sort(compareSessionChronology)
       .map(s => ({
         id: s.id,
-        date: new Date(s.session_date),
+        date: new Date(s.session_date + "T00:00:00"),
         rating: parseStarRating(s.performance_rating),
-      }))
-      .sort((a, b) => a.date.getTime() - b.date.getTime())
-      .slice(-12); // Last 12 rated sessions
+      }));
   }, [ratedSessions]);
+
+  const ratingOverTime = chronologicalRatings.slice(-12);
 
   // Map of session ID to rating delta from previous session
   const ratingDeltas = useMemo(() => {
     const deltas = new Map<number, number>();
-    const sortedByDate = ratedSessions
-      .filter(s => s.performance_rating?.trim())
-      .map(s => ({ id: s.id, date: new Date(s.session_date), rating: parseStarRating(s.performance_rating) }))
-      .sort((a, b) => a.date.getTime() - b.date.getTime());
-
-    for (let i = 1; i < sortedByDate.length; i++) {
-      deltas.set(sortedByDate[i].id, sortedByDate[i].rating - sortedByDate[i - 1].rating);
+    for (let i = 1; i < chronologicalRatings.length; i++) {
+      const current = chronologicalRatings[i];
+      deltas.set(current.id, current.rating - chronologicalRatings[i - 1].rating);
     }
     return deltas;
-  }, [ratedSessions]);
+  }, [chronologicalRatings]);
 
   // Apply filter and sort
   const filteredSessions = useMemo(() => {
     let result = ratedSessions;
 
-    if (filter === 'rated') {
+    if (stats.rated && filter === 'rated') {
       result = result.filter(s => s.performance_rating?.trim());
     } else if (filter === 'notes') {
       result = result.filter(s => s.notes?.trim());
@@ -2817,7 +2644,7 @@ function RatingsTab({
     // Default sort is by date (already sorted from parent)
 
     return result;
-  }, [ratedSessions, filter, sortBy]);
+  }, [ratedSessions, filter, sortBy, stats.rated]);
 
   if (ratedSessions.length === 0) {
     return (
@@ -2837,110 +2664,155 @@ function RatingsTab({
 
   return (
     <div className="space-y-4">
-      {/* Stats Dashboard */}
-      <div className="p-4 rounded-xl bg-tint border border-line">
-        <div className="flex flex-col md:flex-row md:items-stretch gap-4">
-          {/* Left: Big average rating */}
-          <div className="flex-shrink-0 flex flex-col items-center justify-center p-4 bg-white/50 dark:bg-black/10 rounded-lg min-w-[120px]">
-            <div className="flex items-center gap-1">
-              <Star className="h-6 w-6 fill-amber-400 text-amber-700" />
-              <span className="text-3xl font-bold text-gray-900 dark:text-gray-100">
-                {stats.avgRating.toFixed(1)}
-              </span>
-            </div>
-            <span className="text-xs text-gray-500 dark:text-gray-400 mt-1">average rating</span>
-            <div className="flex gap-3 mt-2 text-xs text-gray-600 dark:text-gray-400">
-              <span><strong className="text-gray-900 dark:text-gray-100">{stats.rated}</strong> rated</span>
-              <span><strong className="text-gray-900 dark:text-gray-100">{stats.withNotes}</strong> comments</span>
-            </div>
-          </div>
-
-          {/* Right: Charts */}
-          <div className="flex-1 flex flex-col gap-2">
-            {/* Distribution */}
-            <div className="flex-1 p-3 bg-white/30 dark:bg-black/10 rounded-lg">
-              <div className="text-[11px] text-gray-500 dark:text-gray-400 mb-2">Distribution</div>
-              <div className="flex items-end justify-center gap-2 h-10">
-                {distribution.map((d, i) => (
-                  <div key={d.stars} className="flex flex-col items-center gap-1">
-                    <motion.div
-                      initial={{ height: 0 }}
-                      animate={{ height: Math.max(d.pct * 32, d.count > 0 ? 4 : 0) }}
-                      transition={{ delay: i * 0.05, duration: 0.3, ease: "easeOut" }}
-                      className="w-5 bg-amber-400 rounded-t"
-                      title={`${d.stars} star: ${d.count}`}
-                    />
-                    <span className="text-[11px] text-gray-500 dark:text-gray-400">{d.stars}★</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Trend (only if 2+ ratings) */}
-            {ratingOverTime.length >= 2 && (
-              <div className="flex-1 p-3 bg-white/30 dark:bg-black/10 rounded-lg">
-                <div className="text-[11px] text-gray-500 dark:text-gray-400 mb-1">Trend (last {ratingOverTime.length})</div>
-                <svg viewBox="0 0 200 32" className="w-full h-8">
-                  {/* Grid lines */}
-                  <line x1="0" y1="8" x2="200" y2="8" stroke="#d1d5db" strokeWidth="0.5" strokeDasharray="2,2" />
-                  <line x1="0" y1="16" x2="200" y2="16" stroke="#d1d5db" strokeWidth="0.5" strokeDasharray="2,2" />
-                  <line x1="0" y1="24" x2="200" y2="24" stroke="#d1d5db" strokeWidth="0.5" strokeDasharray="2,2" />
-                  {/* Line */}
-                  <polyline
-                    fill="none"
-                    stroke="#f59e0b"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={ratingOverTime.map((d, i) =>
-                      `${(i / Math.max(ratingOverTime.length - 1, 1)) * 200},${32 - (d.rating / 5) * 32}`
-                    ).join(' ')}
-                  />
-                  {/* Data points */}
-                  {ratingOverTime.map((d, i) => (
-                    <circle
-                      key={i}
-                      cx={(i / Math.max(ratingOverTime.length - 1, 1)) * 200}
-                      cy={32 - (d.rating / 5) * 32}
-                      r="3"
-                      fill="#f59e0b"
-                    >
-                      <title>{d.date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}: {d.rating}★</title>
-                    </circle>
-                  ))}
-                </svg>
-              </div>
-            )}
-          </div>
+      {stats.rated === 0 ? (
+        <div className={tabStyles.noStars}>
+          <MessageSquarePlus size={16} />
+          <strong>
+            {stats.withNotes} {stats.withNotes === 1 ? "comment" : "comments"}
+          </strong>
+          <span>No ratings</span>
         </div>
-      </div>
+      ) : (
+        <>
+          <div className={cn(tabStyles.summary, "rounded-xl bg-tint border border-line")}>
+            <div className="flex flex-col md:flex-row md:items-stretch gap-4">
+              {/* Left: Big average rating */}
+              <div className={cn(tabStyles.average, "flex-shrink-0 flex flex-col items-center justify-center p-4 bg-white/50 dark:bg-black/10 rounded-lg min-w-[120px]")}>
+                <div className="flex items-center gap-1">
+                  <Star className="h-6 w-6 fill-amber-400 text-amber-700" />
+                  <span className="text-3xl font-bold text-gray-900 dark:text-gray-100">
+                    {stats.avgRating.toFixed(1)}
+                  </span>
+                </div>
+                <span className="text-xs text-gray-500 dark:text-gray-400 mt-1">average rating</span>
+                <div className="flex gap-3 mt-2 text-xs text-gray-600 dark:text-gray-400">
+                  <span>
+                    <strong className="text-gray-900 dark:text-gray-100">{stats.rated}</strong> rated
+                  </span>
+                  <span>
+                    <strong className="text-gray-900 dark:text-gray-100">{stats.withNotes}</strong> comments
+                  </span>
+                </div>
+              </div>
 
-      {/* Filter/Sort Controls */}
-      <div className="flex items-center gap-2">
-        <Select
-          size="sm"
-          aria-label="Filter ratings"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value as 'all' | 'rated' | 'notes')}
-          className="w-auto"
-        >
-          <option value="all">All ({stats.total})</option>
-          <option value="rated">Has rating ({stats.rated})</option>
-          <option value="notes">Has comment ({stats.withNotes})</option>
-        </Select>
-        <Select
-          size="sm"
-          aria-label="Sort ratings"
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as 'date' | 'rating')}
-          className="w-auto"
-        >
-          <option value="date">By date</option>
-          <option value="rating">By rating</option>
-        </Select>
-      </div>
+              {/* Right: Charts */}
+              <div className={cn(tabStyles.charts, "flex-1")}>
+                {/* Distribution */}
+                <div className="flex-1 p-3 bg-white/30 dark:bg-black/10 rounded-lg">
+                  <div className={tabStyles.chartTitle}>Distribution</div>
+                  <div className={cn(tabStyles.bars, "flex items-end justify-center gap-2 h-10")}>
+                    {distribution.map((d, i) => (
+                      <div key={d.stars} className="flex flex-col items-center gap-1">
+                        <motion.div
+                          initial={{ height: 0 }}
+                          animate={{ height: Math.max(d.pct * 32, d.count > 0 ? 4 : 0) }}
+                          transition={{ delay: i * 0.05, duration: 0.3, ease: "easeOut" }}
+                          className="w-5 bg-amber-400 rounded-t"
+                          title={`${d.stars} star: ${d.count}`}
+                        />
+                        <span className="text-[11px] text-gray-500 dark:text-gray-400">{d.stars}★</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
 
-      {/* Session Cards */}
+                {/* Trend (only if 2+ ratings) */}
+                {ratingOverTime.length >= 2 && (
+                  <div className="flex-1 p-3 bg-white/30 dark:bg-black/10 rounded-lg">
+                    <div className={tabStyles.chartTitle}>
+                      Trend (last {ratingOverTime.length})
+                    </div>
+                    <svg viewBox="0 0 200 32" className="w-full h-8">
+                      {/* Grid lines */}
+                      <line
+                        x1="0"
+                        y1="8"
+                        x2="200"
+                        y2="8"
+                        stroke="#d1d5db"
+                        strokeWidth="0.5"
+                        strokeDasharray="2,2"
+                      />
+                      <line
+                        x1="0"
+                        y1="16"
+                        x2="200"
+                        y2="16"
+                        stroke="#d1d5db"
+                        strokeWidth="0.5"
+                        strokeDasharray="2,2"
+                      />
+                      <line
+                        x1="0"
+                        y1="24"
+                        x2="200"
+                        y2="24"
+                        stroke="#d1d5db"
+                        strokeWidth="0.5"
+                        strokeDasharray="2,2"
+                      />
+                      {/* Line */}
+                      <polyline
+                        fill="none"
+                        stroke="#f59e0b"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        points={ratingOverTime
+                          .map(
+                            (d, i) =>
+                              `${(i / Math.max(ratingOverTime.length - 1, 1)) * 200},${32 - (d.rating / 5) * 32}`,
+                          )
+                          .join(" ")}
+                      />
+                      {/* Data points */}
+                      {ratingOverTime.map((d, i) => (
+                        <circle
+                          key={i}
+                          cx={(i / Math.max(ratingOverTime.length - 1, 1)) * 200}
+                          cy={32 - (d.rating / 5) * 32}
+                          r="3"
+                          fill="#f59e0b"
+                        >
+                          <title>
+                            {d.date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}:{" "}
+                            {d.rating}★
+                          </title>
+                        </circle>
+                      ))}
+                    </svg>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className={tabStyles.sort}>
+            <Select
+              size="sm"
+              aria-label="Filter ratings"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value as "all" | "rated" | "notes")}
+              className="w-auto"
+            >
+              <option value="all">All ({stats.total})</option>
+              <option value="rated">Has rating ({stats.rated})</option>
+              <option value="notes">Has comment ({stats.withNotes})</option>
+            </Select>
+            <Select
+              size="sm"
+              aria-label="Sort ratings"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as "date" | "rating")}
+              className="w-auto"
+            >
+              <option value="date">By date</option>
+              <option value="rating">By rating</option>
+            </Select>
+          </div>
+        </>
+      )}
+
       <div className="space-y-3">
         {filteredSessions.map((session, index) => {
           const sessionDate = new Date(session.session_date + 'T00:00:00');
@@ -2953,7 +2825,15 @@ function RatingsTab({
               key={session.id}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: isMobile ? 0 : index * 0.05, duration: 0.2 }}
+              transition={{ delay: isMobile ? 0 : Math.min(index, 5) * 0.05, duration: 0.2 }}
+              role="button"
+              tabIndex={0}
+              onKeyDown={event => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  event.currentTarget.click();
+                }
+              }}
               onClick={(e) => onSessionClick?.(session, e)}
               className={cn(
                 "p-4 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/60 cursor-pointer",
@@ -2965,16 +2845,13 @@ function RatingsTab({
                 <div className="flex-1 min-w-0">
                   {/* Header: Date & Tutor */}
                   <div className="flex items-center gap-2 mb-2">
-                    <span className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                    <span className="text-sm font-medium text-amber-700 dark:text-amber-300">
                       {sessionDate.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
                     </span>
                     {session.tutor_name && (
-                      <>
-                        <span className="text-xs text-amber-700">•</span>
-                        <span className="text-xs text-amber-700 dark:text-amber-400">
-                          {session.tutor_name}
-                        </span>
-                      </>
+                      <span className="text-xs text-amber-700 dark:text-amber-400">
+                        {session.tutor_name}
+                      </span>
                     )}
                   </div>
                   {/* Notes/Comments */}
@@ -3018,47 +2895,45 @@ function RatingsTab({
 function ParentContactsTab({
   contacts,
   loading,
-  isMobile,
   onRecordContact,
   onEditContact,
-  contactStatus,
+  location,
   readOnly = false,
 }: {
   contacts: ParentCommunication[];
   loading: boolean;
-  isMobile: boolean;
   onRecordContact: () => void;
   onEditContact: (contact: ParentCommunication) => void;
-  contactStatus: string;
+  location?: string | null;
   /** When true, disables record/edit contact buttons (Supervisor mode) */
   readOnly?: boolean;
 }) {
+  const [followOnly, setFollowOnly] = useState(false);
+  const marked = contacts.filter((contact) => contact.follow_up_needed);
+  const follow = followOnly && marked.length > 0;
+  useNowMinutes();
+  const { data: settings } = useSWR(
+    location && contacts.length ? ["location-settings", location] : null,
+    () => locationSettingsAPI.get(location!),
+    { keepPreviousData: false },
+  );
+  const contactStatus = contactStatusForDate(contacts[0]?.contact_date, sessionLocalTime(), settings);
+
   // Format date helper
   const formatContactDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString('en-US', {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
+    const date = new Date(dateStr.slice(0, 10) + "T00:00:00");
+    return date.toLocaleDateString("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
     });
-  };
-
-  const formatRelativeTime = (dateStr: string) => {
-    const days = Math.floor(
-      (Date.now() - new Date(dateStr).getTime()) / (1000 * 60 * 60 * 24)
-    );
-    if (days === 0) return 'Today';
-    if (days === 1) return 'Yesterday';
-    if (days < 7) return `${days} days ago`;
-    if (days < 30) return `${Math.floor(days / 7)} weeks ago`;
-    return `${Math.floor(days / 30)} months ago`;
   };
 
   if (loading) {
     return (
       <div className="space-y-2">
-        {[1, 2, 3].map(i => (
+        {[1, 2, 3].map((i) => (
           <div key={i} className="h-20 bg-gray-200 dark:bg-gray-700 rounded-lg animate-pulse" />
         ))}
       </div>
@@ -3067,29 +2942,24 @@ function ParentContactsTab({
 
   return (
     <div className="space-y-4">
-      {/* Header with Status and Add Button */}
-      <div className={cn(
-        "flex items-center justify-between p-3 rounded-lg",
-        "bg-wash border border-line"
-      )}>
-        <div className="flex items-center gap-3">
-          <ContactStatusBadge status={contactStatus} size="md" />
-          <span className="text-sm text-gray-600 dark:text-gray-400">
-            {contacts.length} contact{contacts.length !== 1 ? 's' : ''} recorded
-          </span>
-        </div>
-        <Button
-          variant="primary"
-          icon={MessageSquarePlus}
-          onClick={onRecordContact}
-          disabled={readOnly}
-          title={readOnly ? "Read-only access" : undefined}
-          className="disabled:pointer-events-auto disabled:cursor-not-allowed"
-        >
-          Record contact
-        </Button>
+      <div className={tabStyles.contactHeader}>
+        {contactStatus && <ContactStatusBadge status={contactStatus} size="md" />}
+        {!!marked.length && (
+          <button
+            className={tabStyles.filterButton}
+            aria-pressed={follow}
+            onClick={() => setFollowOnly(!follow)}
+          >
+            <Calendar size={15} />
+            Follow-up ({marked.length})
+          </button>
+        )}
+        {!readOnly && (
+          <Button variant="primary" icon={MessageSquarePlus} onClick={onRecordContact}>
+            Record contact
+          </Button>
+        )}
       </div>
-
       {/* Empty State */}
       {contacts.length === 0 ? (
         <div className="flex justify-center py-12">
@@ -3098,7 +2968,9 @@ function ParentContactsTab({
               <History className="h-10 w-10 mx-auto mb-3 text-gray-600 dark:text-gray-400" />
               <p className="text-sm font-medium text-gray-900 dark:text-gray-100">No parent contacts yet</p>
               <p className="text-xs text-gray-600 dark:text-gray-400 mt-1">
-                {readOnly ? "No contacts have been recorded for this student" : "Record your first contact with this student's parent"}
+                {readOnly
+                  ? "No contacts have been recorded for this student"
+                  : "Record your first contact with this student's parent"}
               </p>
             </div>
           </StickyNote>
@@ -3106,66 +2978,50 @@ function ParentContactsTab({
       ) : (
         /* Contact List */
         <div className="space-y-2">
-          {contacts.map((contact, index) => (
-            <motion.div
-              key={contact.id}
-              initial={{ opacity: 0, x: -10 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: isMobile ? 0 : index * 0.03, duration: 0.2 }}
-              onClick={readOnly ? undefined : () => onEditContact(contact)}
-              className={cn(
-                "p-3 rounded-lg transition-all",
-                "bg-raised border border-line",
-                !isMobile && "paper-texture",
-                readOnly
-                  ? "cursor-default"
-                  : "cursor-pointer hover:bg-tint"
-              )}
-            >
-              <div className="flex items-start gap-3">
-                {/* Method Icon */}
-                <div className="flex-shrink-0 mt-0.5">
-                  {getMethodIcon(contact.contact_method, "h-5 w-5")}
-                </div>
-
-                {/* Content */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                      {formatContactDate(contact.contact_date)}
-                    </span>
-                    <span className={cn(
+          {(follow ? marked : contacts).map((contact) => {
+            const ContactRow = readOnly ? "article" : "button";
+            return (
+              <ContactRow
+                className={tabStyles.contact}
+                key={contact.id}
+                onClick={readOnly ? undefined : () => onEditContact(contact)}
+              >
+                <span className={tabStyles.contactTop}>
+                  <strong>{formatContactDate(contact.contact_date)}</strong>
+                  <span
+                    className={cn(
                       "inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium",
-                      getContactTypeColor(contact.contact_type)
-                    )}>
-                      {getContactTypeIcon(contact.contact_type)}
-                      {contact.contact_type}
-                    </span>
-                    {contact.follow_up_needed && (
-                      <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400">
-                        Follow-up
-                      </span>
+                      getContactTypeColor(contact.contact_type),
                     )}
-                  </div>
-
-                  {contact.brief_notes && (
-                    <p className="text-xs text-gray-600 dark:text-gray-400 mt-1 line-clamp-2">
-                      {contact.brief_notes}
-                    </p>
-                  )}
-
-                  <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    <span>by {contact.tutor_name}</span>
-                    <span className="text-gray-300 dark:text-gray-400">•</span>
-                    <span>{formatRelativeTime(contact.contact_date)}</span>
-                  </div>
-                </div>
-
-                {/* Edit indicator */}
-                <ChevronRight className="h-4 w-4 text-gray-500 flex-shrink-0" />
-              </div>
-            </motion.div>
-          ))}
+                  >
+                    {getContactTypeIcon(contact.contact_type)}
+                    {contact.contact_type}
+                  </span>
+                </span>
+                {contact.brief_notes && <span className={tabStyles.notes}>{contact.brief_notes}</span>}
+                <span className={tabStyles.metadata}>
+                  {getMethodIcon(contact.contact_method, "h-4 w-4")}
+                  {contact.contact_method}
+                  <span>{contact.tutor_name}</span>
+                </span>
+                {contact.follow_up_needed && (
+                  <span className={tabStyles.followUp}>
+                    <Calendar size={14} />
+                    Follow-up
+                    {contact.follow_up_date
+                      ? " " +
+                        new Date(contact.follow_up_date + "T00:00:00").toLocaleDateString("en-US", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })
+                      : ""}
+                  </span>
+                )}
+                {!readOnly && <ChevronRight size={16} className={tabStyles.chevron} />}
+              </ContactRow>
+            );
+          })}
         </div>
       )}
     </div>

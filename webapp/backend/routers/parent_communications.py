@@ -174,7 +174,7 @@ def get_communications(
     if to_date:
         query = query.filter(func.date(ParentCommunication.contact_date) <= to_date)
 
-    query = query.order_by(desc(ParentCommunication.contact_date))
+    query = query.order_by(desc(ParentCommunication.contact_date), desc(ParentCommunication.id))
     communications = query.offset(offset).limit(limit).all()
 
     result = []
@@ -806,7 +806,7 @@ async def create_communications_bulk(
 
 
 @router.put("/parent-communications/{communication_id}", response_model=ParentCommunicationResponse)
-async def update_communication(
+def update_communication(
     communication_id: int,
     data: ParentCommunicationUpdate,
     db: Session = Depends(get_db),
@@ -828,11 +828,13 @@ async def update_communication(
         comm.contact_method = data.contact_method
     if data.contact_type is not None:
         comm.contact_type = data.contact_type
-    if data.brief_notes is not None:
+    # An explicit null clears the field. Partial updates from the contact list
+    # may omit both fields and must preserve them.
+    if "brief_notes" in data.model_fields_set:
         comm.brief_notes = data.brief_notes
     if data.follow_up_needed is not None:
         comm.follow_up_needed = data.follow_up_needed
-    if data.follow_up_date is not None:
+    if "follow_up_date" in data.model_fields_set:
         comm.follow_up_date = data.follow_up_date
     if data.contact_date is not None:
         comm.contact_date = data.contact_date

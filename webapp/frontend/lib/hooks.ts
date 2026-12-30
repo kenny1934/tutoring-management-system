@@ -541,10 +541,7 @@ export function useStudentSessions(studentId: number | null | undefined, limit: 
 export function useStudentParentContacts(studentId: number | null | undefined) {
   return useSWR<ParentCommunication[]>(
     studentId ? ['student-parent-contacts', studentId] : null,
-    () => parentCommunicationsAPI.getAll({ student_id: studentId! })
-      .then(contacts => contacts.sort((a, b) =>
-        new Date(b.contact_date).getTime() - new Date(a.contact_date).getTime()
-      )),
+    () => loadStudentRecords(studentId!, parentCommunicationsAPI.getAll),
     { revalidateOnFocus: false, keepPreviousData: false }
   );
 }

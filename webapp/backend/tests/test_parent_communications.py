@@ -24,8 +24,9 @@ from routers.parent_communications import (
     calculate_contact_status,
     create_communications_bulk,
     get_communication_stats,
+    update_communication,
 )
-from schemas import ParentCommunicationBulkCreate
+from schemas import ParentCommunicationBulkCreate, ParentCommunicationUpdate
 
 
 class TestCalculateContactStatus:
@@ -233,3 +234,25 @@ class TestTypeDistribution:
 
         assert stats.contacts_this_week == 3
         assert sum(stats.type_counts.values()) == 3
+
+
+def test_contact_update_distinguishes_cleared_and_omitted_fields(db_session):
+    tutor = Tutor(user_email="contact@example.test", tutor_name="Jordan", role="Tutor")
+    student = Student(student_name="Example", grade="F1", home_location="MSA")
+    record = ParentCommunication(student=student, tutor=tutor, contact_date=datetime(2026, 12, 30, 8),
+                                 brief_notes="Call again", follow_up_needed=True, follow_up_date=date(2027, 1, 2))
+    db_session.add(record)
+    db_session.commit()
+
+    result = update_communication(record.id, ParentCommunicationUpdate(contact_method="Phone"), db_session, tutor)
+    assert result.brief_notes == "Call again"
+    assert result.follow_up_date == date(2027, 1, 2)
+
+    update_communication(record.id, ParentCommunicationUpdate(brief_notes=None, follow_up_date=None),
+                         db_session, tutor)
+    db_session.refresh(record)
+    assert record.brief_notes is None
+    assert record.follow_up_date is None
+    assert record.follow_up_needed
+    assert record.contact_method == "Phone"
+    assert record.tutor_id == tutor.id
