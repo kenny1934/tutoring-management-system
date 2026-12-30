@@ -1450,7 +1450,10 @@ export const parentCommunicationsAPI = {
   },
 
   // Update communication
-  update: (id: number, data: Partial<ParentCommunicationCreate>) => {
+  update: (id: number, data: Partial<Omit<ParentCommunicationCreate, "student_id" | "brief_notes" | "follow_up_date">> & {
+    brief_notes?: string | null;
+    follow_up_date?: string | null;
+  }) => {
     return fetchAPI<ParentCommunication>(`/parent-communications/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),

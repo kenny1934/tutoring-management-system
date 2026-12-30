@@ -7,7 +7,6 @@ import { useActiveTutors } from "@/lib/hooks";
 import { useAuth } from "@/contexts/AuthContext";
 import { getTutorSortName } from "@/components/zen/utils/sessionSorting";
 import { parentCommunicationsAPI, studentsAPI, type ParentCommunication, type ParentCommunicationCreate } from "@/lib/api";
-import type { Student } from "@/types";
 import {
   X,
   Loader2,
@@ -21,13 +20,13 @@ import { getMethodIcon, getContactTypeIcon, CONTACT_METHODS, CONTACT_TYPES } fro
 import { StudentInfoBadges } from "@/components/ui/student-info-badges";
 import {
   useFloating,
-  useClick,
   useDismiss,
   useInteractions,
   FloatingOverlay,
   FloatingFocusManager,
 } from "@floating-ui/react";
 import useSWR from "swr";
+import { sessionLocalTime } from "@/lib/student-session-order";
 import { isHomeBranch } from "@/lib/employment";
 
 type UserRole = 'Tutor' | 'Admin' | 'Super Admin';
@@ -53,11 +52,8 @@ export function RecordContactModal({
   onClose,
   editingContact,
   preselectedStudentId,
-  tutorId,
   location,
   defaultContactType = 'Progress Update',
-  currentUserTutorId,
-  currentUserRole,
 }: RecordContactModalProps) {
   const { data: allTutors = [] } = useActiveTutors();
   const { user, isAdmin, isImpersonating, impersonatedTutor, effectiveRole } = useAuth();
@@ -140,7 +136,6 @@ export function RecordContactModal({
   ).slice(0, 20);
 
   const selectedStudent = effectiveStudents.find(s => s.id === selectedStudentId);
-  const selectedTutor = tutors.find(t => t.id === selectedTutorId);
 
   // Initialize form when opening
   useEffect(() => {
@@ -151,21 +146,20 @@ export function RecordContactModal({
         setSelectedTutorId(editingContact.tutor_id);
         setContactMethod(editingContact.contact_method);
         setContactType(editingContact.contact_type);
-        const date = new Date(editingContact.contact_date);
-        setContactDate(date.toISOString().split('T')[0]);
-        setContactTime(date.toTimeString().slice(0, 5));
+        setContactDate(editingContact.contact_date.slice(0, 10));
+        setContactTime(editingContact.contact_date.slice(11, 16));
         setBriefNotes(editingContact.brief_notes || '');
         setFollowUpNeeded(editingContact.follow_up_needed ?? false);
-        setFollowUpDate(editingContact.follow_up_date || '');
+        setFollowUpDate(editingContact.follow_up_needed ? editingContact.follow_up_date || '' : '');
       } else {
         // New contact - use current user as default tutor
         setSelectedStudentId(preselectedStudentId);
         setSelectedTutorId(currentTutorId);
         setContactMethod('WeChat');
         setContactType(defaultContactType);
-        const now = new Date();
-        setContactDate(now.toISOString().split('T')[0]);
-        setContactTime(now.toTimeString().slice(0, 5));
+        const now = sessionLocalTime();
+        setContactDate(now.slice(0, 10));
+        setContactTime(now.slice(-5));
         setBriefNotes('');
         setFollowUpNeeded(false);
         setFollowUpDate('');
@@ -196,25 +190,35 @@ export function RecordContactModal({
       return;
     }
 
+    if (!contactDate || !contactTime) {
+      setError('Enter a date and time.');
+      return;
+    }
+
     setSaving(true);
     setError(null);
 
     try {
-      const contactDateTime = new Date(`${contactDate}T${contactTime}`);
-
-      const data: ParentCommunicationCreate = {
-        student_id: selectedStudentId,
+      // Contacts use local wall time, like the server's hk_now() default.
+      const minute = `${contactDate}T${contactTime}`;
+      const fields = {
         contact_method: contactMethod,
         contact_type: contactType,
-        contact_date: contactDateTime.toISOString(),
-        brief_notes: briefNotes || undefined,
         follow_up_needed: followUpNeeded,
-        follow_up_date: followUpNeeded && followUpDate ? followUpDate : undefined,
       };
-
+      const followUpBy = followUpNeeded && followUpDate ? followUpDate : null;
       if (editingContact) {
-        await parentCommunicationsAPI.update(editingContact.id, data);
+        await parentCommunicationsAPI.update(editingContact.id, {
+          ...fields,
+          contact_date: minute === editingContact.contact_date.slice(0, 16) ? undefined : minute,
+          brief_notes: briefNotes || null,
+          follow_up_date: followUpBy,
+        });
       } else {
+        const data: ParentCommunicationCreate = {
+          ...fields, student_id: selectedStudentId, contact_date: minute,
+          brief_notes: briefNotes || undefined, follow_up_date: followUpBy ?? undefined,
+        };
         await parentCommunicationsAPI.create(data, selectedTutorId, user?.email || 'system');
       }
 
@@ -368,28 +372,39 @@ export function RecordContactModal({
 
             {/* Contacted By (Tutor) */}
             <div className="space-y-1.5">
-              <Label htmlFor="contacted-by" className="flex items-center gap-1.5">
-                <User className="h-4 w-4 text-accent-ink" aria-hidden="true" />
-                Contacted by <span className="text-red-600" aria-hidden="true">*</span>
-              </Label>
-              <Select
-                id="contacted-by"
-                aria-required="true"
-                value={selectedTutorId || ''}
-                onChange={(e) => setSelectedTutorId(e.target.value ? parseInt(e.target.value) : null)}
-                disabled={!canEditTutor}
-              >
-                <option value="">Select tutor...</option>
-                {tutors.map(tutor => (
-                  <option key={tutor.id} value={tutor.id}>
-                    {tutor.tutor_name}
-                  </option>
-                ))}
-              </Select>
-              {!canEditTutor && (
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  {editingContact ? "Only admins can change who contacted" : "Recording as yourself"}
-                </p>
+              {editingContact ? (
+                <>
+                  <div className="flex items-center gap-1.5 text-sm font-medium">
+                    <User className="h-4 w-4 text-accent-ink" aria-hidden="true" /> Contacted by
+                  </div>
+                  <p className="text-sm">{editingContact.tutor_name}</p>
+                </>
+              ) : (
+                <>
+                  <Label htmlFor="contacted-by" className="flex items-center gap-1.5">
+                    <User className="h-4 w-4 text-accent-ink" aria-hidden="true" />
+                    Contacted by <span className="text-red-600" aria-hidden="true">*</span>
+                  </Label>
+                  <Select
+                    id="contacted-by"
+                    aria-required="true"
+                    value={selectedTutorId || ''}
+                    onChange={(e) => setSelectedTutorId(e.target.value ? parseInt(e.target.value) : null)}
+                    disabled={!canEditTutor}
+                  >
+                    <option value="">Select tutor...</option>
+                    {tutors.map(tutor => (
+                      <option key={tutor.id} value={tutor.id}>
+                        {tutor.tutor_name}
+                      </option>
+                    ))}
+                  </Select>
+                  {!canEditTutor && (
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      Recording as yourself
+                    </p>
+                  )}
+                </>
               )}
             </div>
 

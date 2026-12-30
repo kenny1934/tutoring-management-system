@@ -131,7 +131,6 @@ NOT_YET_REVIEWED = {
     "parent_communications.py::create_communication",
     "parent_communications.py::create_communications_bulk",
     "parent_communications.py::delete_communication",
-    "parent_communications.py::update_communication",
     "parent_communications.py::update_location_settings",
     "path_aliases.py::create_path_alias",
     "path_aliases.py::delete_path_alias",
