@@ -9,8 +9,9 @@ Covers:
 - GET edits endpoint
 """
 import pytest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
+from constants import hk_now
 from models import (
     SummerCourseConfig,
     SummerApplication,
@@ -38,11 +39,13 @@ def _clear_rate_limits():
 
 @pytest.fixture
 def cfg(db_session):
+    # Exercise edits and duplicate checks inside an open application window.
+    now = hk_now()
     config = SummerCourseConfig(
         year=2026,
         title="Summer 2026",
-        application_open_date=datetime(2026, 3, 1),
-        application_close_date=datetime(2026, 12, 31),
+        application_open_date=now - timedelta(days=1),
+        application_close_date=now + timedelta(days=1),
         course_start_date=date(2026, 7, 1),
         course_end_date=date(2026, 8, 30),
         total_lessons=8,
