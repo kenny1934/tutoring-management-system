@@ -33,6 +33,7 @@ interface ExerciseHoverCardProps {
   className?: string;
   /** The CW or HW button. It keeps its own click handling. */
   children: ReactNode;
+  waitForPointer?: boolean;
 }
 
 /**
@@ -45,7 +46,7 @@ interface ExerciseHoverCardProps {
  * because these buttons often live inside cards that clip their contents, and
  * inside the session popover, which is itself an overlay.
  */
-export function ExerciseHoverCard({ exercises, type, className, children }: ExerciseHoverCardProps) {
+export function ExerciseHoverCard({ exercises, type, className, children, waitForPointer }: ExerciseHoverCardProps) {
   const [open, setOpen] = useState(false);
 
   const { refs, floatingStyles, context } = useFloating({
@@ -58,7 +59,12 @@ export function ExerciseHoverCard({ exercises, type, className, children }: Exer
 
   // A short delay keeps the card from flashing up as the mouse passes over a
   // row of buttons. Pressing the button closes it, since the modal is opening.
-  const hover = useHover(context, { mouseOnly: true, delay: { open: 250, close: 0 } });
+  // A status change can move the button under a stationary mouse.
+  // In the popover, start the delay only after the pointer actually moves.
+  const hover = useHover(context, {
+    mouseOnly: true,
+    ...(waitForPointer ? { restMs: 250 } : { delay: { open: 250, close: 0 } }),
+  });
   const dismiss = useDismiss(context, { referencePress: true });
   const role = useRole(context, { role: "tooltip" });
   const { getReferenceProps, getFloatingProps } = useInteractions([hover, dismiss, role]);
