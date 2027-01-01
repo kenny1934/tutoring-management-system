@@ -51,7 +51,7 @@ export const billingAPI = {
     fetchResponse('/billing/autopay/export', { method: 'POST', body: JSON.stringify(data), signal }),
   bankRuns: (scope: Partial<BillingAutopayExportScope> & { unfinished?: boolean }, signal?: AbortSignal) =>
     fetchAPI<BillingBankRunList>(`/billing/autopay/runs?${queryString({ ...scope })}`, { signal }),
-  recordAutopayTransfer: (student: number, payment: string, data: Omit<BillingRecordPaymentRequest, 'method'> & { method: 'cash' | 'bank_transfer' }, signal?: AbortSignal) =>
+  recordAutopayTransfer: (student: number, payment: string, data: Omit<BillingRecordPaymentRequest, 'method'> & { method: 'cash' | 'bank_transfer'; bank_file?: BillingPaymentDetail['receipt_bank_file'] }, signal?: AbortSignal) =>
     fetchAPI<BillingPaymentDetail>(`/billing/autopay/manual/${student}/${encodeURIComponent(payment)}`, { method: 'POST', body: JSON.stringify(data), signal }),
   bankFollowUp: (id: string, data: {
     payment_ids: string[]; expected_version: number; expected_summary: string; reason: string; idempotency_key: string;

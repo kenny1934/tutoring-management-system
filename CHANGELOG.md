@@ -4,6 +4,8 @@
 
 ### Improvements
 
+* **Autopay**: Record cash or bank transfers from enrollment details without changing future Autopay.
+* **Bank files**: Confirm an existing upload or download an updated file that excludes the payment you just recorded.
 * **Courseware**: Filter homework by status and see how many exercises still need checking.
 * **Parent contacts**: Find flagged follow-ups across the full contact history and clear notes or follow-up dates when editing.
 * **Tests**: See past tests immediately when there are no upcoming tests.

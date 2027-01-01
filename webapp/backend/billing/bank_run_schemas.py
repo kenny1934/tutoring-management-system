@@ -94,6 +94,7 @@ class RunTask(BaseModel):
 
 
 class RunSummary(BaseModel):
+    replaces_run_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     task: RunTask | None = Field(default=None, exclude_if=lambda value: value is None)
     id: str
     version: int

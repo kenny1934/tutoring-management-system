@@ -520,6 +520,12 @@ export interface BillingPaymentDetail {
   can_copy: boolean;
   review_issues: string[];
   batch_action_issue?: string | null;
+  receipt_bank_file?: {
+    run_id: string;
+    version: number;
+    stage: 'prepared' | 'submitted' | 'rejected' | 'retry';
+    removes_file: boolean;
+  };
   undo_payment_issue?: string | null;
   history: { kind: string; actor_name: string; created_at: string; payment_date?: string | null; received_method?: BillingReceiptMethod | null; reason?: string | null; previous_total?: number | null; total?: number | null }[];
 }
@@ -721,6 +727,7 @@ export interface BillingAutopayBankFile {
 
 export type BillingBankRunStatus = 'prepared' | 'submitted' | 'processed' | 'needs_attention' | 'discarded';
 export interface BillingBankRunSummary extends BillingAutopayExportScope {
+  replaces_run_id?: string;
   task?: {
     action: 'upload' | 'import' | 'report' | 'record' | 'unpaid' | 'dates' | 'check'
       | 'cancelled' | 'retry' | 'import_retry' | 'close' | 'review';

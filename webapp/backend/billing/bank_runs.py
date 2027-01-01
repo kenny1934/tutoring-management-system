@@ -18,7 +18,7 @@ from .bank_run_schemas import Reconciliation, ReconciliationRow, RunDetail, RunH
 from .calculator import BillingPolicy
 from .drafts import DraftConflict, DraftNotFound, digest, utc
 from .models import BillingAccount, BillingOperation, BillingPayment, utc_now
-from .schemas import BillingPaidRequest
+from .schemas import BillingPaidRequest, ReceiptBankFile
 
 POLICY = BillingPolicy()
 
@@ -113,7 +113,7 @@ def _lock_run(db, run_id):
 
 def summary(run):
     preview = _preview(run)
-    return RunSummary(id=run.id, version=run.version, status=run.status,
+    return RunSummary(id=run.id, replaces_run_id=preview.replaces_run_id, version=run.version, status=run.status,
         collection_month=run.collection_month, branch=run.branch, filename=preview.filename,
         payment_count=preview.payment_count, total_amount=preview.total_amount, content_hash=run.content_hash,
         created_at=utc(run.created_at), created_by_name=run.created_by_name,
@@ -248,8 +248,13 @@ def create_run(db, data, actor, *, as_of, holidays, policy=POLICY):
         raise DraftConflict('The export changed. Refresh and review it before saving the run.')
     if not preview.can_download:
         raise ValueError('Resolve the bank file checks before saving the run.')
-    run = BankRun(id=str(uuid4()), version=1, status='prepared', branch=data.branch,
-        collection_month=data.collection_month, content_hash=preview.content_hash,
+    return _save_prepared(db, preview, actor, as_of=as_of, policy=policy,
+                          key=data.idempotency_key, payload_hash=payload_hash)
+
+
+def _save_prepared(db, preview, actor, *, as_of, policy, key=None, payload_hash=None):
+    run = BankRun(id=str(uuid4()), version=1, status='prepared', branch=preview.branch,
+        collection_month=preview.collection_month, content_hash=preview.content_hash,
         export_snapshot=preview.model_dump(mode='json'), workbook=workbook_bytes(preview),
         payment_evidence={p.id: {'snapshot_hash': digest(p.snapshot),
                                'collection': p.snapshot['review']['period']['collection']}
@@ -265,8 +270,127 @@ def create_run(db, data, actor, *, as_of, holidays, policy=POLICY):
             db.add(BankRunClaim(payment_id=part.payment_id, run_id=run.id))
     db.flush()
     result = detail(db, run, as_of=as_of, policy=policy)
-    _audit(db, run, actor, 'prepared', result, key=data.idempotency_key, payload_hash=payload_hash)
+    _audit(db, run, actor, 'prepared', result, key=key, payload_hash=payload_hash)
     return result
+
+
+def _without_payment(source, payment_id, *, retry=False):
+    """Keep the reviewed selection and other fees, including parts of a combined debit."""
+    updated = source.model_copy(deep=True)
+    rows = []
+    for row in updated.rows:
+        parts = [a for a in row.allocations if a.payment_id != payment_id]
+        if len(parts) != len(row.allocations):
+            if not parts:
+                continue
+            row.payment_id, row.payment_version = parts[-1].payment_id, parts[-1].payment_version
+            row.amount = format(sum(Decimal(a.amount) for a in parts), '.2f')
+            row.allocations = [] if len(parts) == 1 and parts[0].method == 'autopay' else parts
+        elif row.payment_id == payment_id:
+            continue
+        rows.append(row)
+    if not rows:
+        return None
+    updated.rows = rows
+    updated.payment_count = len(rows)
+    updated.total_amount = format(sum(Decimal(r.amount) for r in rows), '.2f')
+    updated.content_hash = digest({'previous': source.content_hash, 'removed': payment_id,
+                                   'rows': [r.model_dump(mode='json') for r in rows]})
+    prefix = 'autopay-retry' if retry else 'autopay-updated'
+    updated.filename = f'{prefix}-{source.branch}-{source.collection_month}-{updated.content_hash[:12]}.xlsx'
+    return updated
+
+
+def _receipt_file(db, run, payment, info, *, as_of, policy):
+    # Only relax the file hold. Account, amount, schedule and ownership checks still apply.
+    if (not writes_enabled() or info.batch_action_issue != workflow.BANK_FILE_HOLD
+            or info.review_issues or payment.status != 'Pending Payment'
+            or info.review.period.collection.method != 'autopay' or _file_issues(run)
+            or claimed_payments(db, [payment.id]).get(payment.id) != run.id):
+        return None, None
+    frozen = _preview(run)
+    entry = next((r for r in frozen.rows if any(p.payment_id == payment.id for p in r.parts())), None)
+    if not entry or entry.student.id != info.student_id:
+        return None, None
+    part = next(p for p in entry.parts() if p.payment_id == payment.id)
+    if (part.payment_version != payment.version or Decimal(part.amount) != info.review.period.total_fee
+            or run.payment_evidence.get(payment.id, {}).get('snapshot_hash') != digest(payment.snapshot)):
+        return None, None
+    stage, file = 'submitted', None
+    if run.status == 'prepared' and not run.submitted_at:
+        stage, file = 'prepared', frozen
+    elif not run.submitted_at or run.status in {'processed', 'discarded'}:
+        return None, None
+    elif run.latest_import_id:
+        reports, _, summary = _review_run(db, run, as_of=as_of, policy=policy)
+        if (not summary or summary.closed or any(report.issues for report in reports)
+                or any(row.contract_no == entry.contract_no and row.outcome == 'collected'
+                       for report in reports for row in report.rows)):
+            return None, None
+        if summary.retry_file and any(r.payment_id == entry.payment_id for r in summary.retry_file.rows):
+            if not summary.retry_submitted:
+                stage, file = 'retry', summary.retry_file
+        elif any(r.payment_id == entry.payment_id and r.status == 'Rejected' for r in summary.rows):
+            stage = 'rejected'
+    return ReceiptBankFile(run_id=run.id, version=run.version, stage=stage,
+                           removes_file=bool(file and len(file.rows) == 1 and len(entry.parts()) == 1)), file
+
+
+def receipt_detail(db, payment, *, as_of, policy):
+    info = workflow.payment_detail(db, payment)
+    if info.batch_action_issue == workflow.BANK_FILE_HOLD and writes_enabled():
+        owner = claimed_payments(db, [payment.id]).get(payment.id)
+        if owner:
+            info.receipt_bank_file, _ = _receipt_file(db, find_run(db, owner), payment, info,
+                                                     as_of=as_of, policy=policy)
+    return info
+
+
+def record_direct_receipt(db, student_id, payment_id, data, actor, *, as_of, policy):
+    # Acquire all owners in the same order as submit, import and retry. A replay
+    # may refer to a retired file, so use the reviewed id and recheck ownership after replay.
+    run = _lock_run(db, data.bank_file.run_id) if data.bank_file else None
+    return workflow.mutate_payment(db, student_id, payment_id, data, actor, kind='paid',
+        as_of=as_of, policy=policy, guard_collection=True, bank_override=True, receipt_run=run)
+
+
+def apply_direct_receipt(db, run, payment, info, data, actor, *, as_of, policy):
+    context, file = _receipt_file(db, run, payment, info, as_of=as_of, policy=policy)
+    if not context or context != data.bank_file:
+        raise DraftConflict('The bank file changed. Reopen the payment before recording it.')
+    evidence = {'payment_ids': [payment.id], 'method': data.method, 'version': payment.version + 1}
+    run.version += 1
+    if context.stage == 'prepared':
+        replacement = _without_payment(file, payment.id)
+        ids = [part.payment_id for row in file.rows for part in row.parts()]
+        if claimed_payments(db, ids) != dict.fromkeys(ids, run.id):
+            raise DraftConflict('Review the bank file before recording payment.')
+        run.status, run.discarded_at = 'discarded', utc_now()
+        run.discard_reason = 'Direct payment recorded. Do not upload this file.'
+        db.query(BankRunClaim).filter_by(run_id=run.id).delete(synchronize_session=False)
+        if replacement:
+            # Never silently include changed payments in a replacement workbook.
+            saved = {p.payment_id: p for r in replacement.rows for p in r.parts()}
+            others = db.query(BillingPayment).filter(BillingPayment.id.in_(saved)).all()
+            if len(others) != len(saved) or any(
+                    p.status != 'Pending Payment' or p.version != saved[p.id].payment_version
+                    or digest(p.snapshot) != run.payment_evidence.get(p.id, {}).get('snapshot_hash')
+                    for p in others):
+                raise DraftConflict('Other payments changed. Review the bank file before recording payment.')
+            replacement.replaces_run_id = run.id
+            new = _save_prepared(db, replacement, actor, as_of=as_of, policy=policy)
+            evidence['replacement_id'] = new.id
+        _audit(db, run, actor, 'discarded', evidence)
+    elif context.stage == 'retry':
+        replacement = _without_payment(file, payment.id, retry=True)
+        if replacement:
+            _audit(db, run, actor, 'prepare_retry', {
+                'file': replacement.model_dump(mode='json'),
+                'payment_ids': [row.payment_id for row in replacement.rows],
+                'known': [i for i, in db.query(BankRunImport.id).filter_by(run_id=run.id)]})
+        else:
+            _audit(db, run, actor, 'discard_retry', evidence)
+    _audit(db, run, actor, 'record_manual', evidence)
 
 
 def change_run(db, run_id, data, actor, *, kind, as_of, policy=POLICY):

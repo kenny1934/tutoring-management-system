@@ -688,6 +688,17 @@ class BillingManualPaidRequest(BillingPaidRequest):
     method: Literal['cash', 'bank_transfer']
 
 
+class ReceiptBankFile(BaseModel):
+    run_id: str
+    version: int
+    stage: Literal['prepared', 'submitted', 'rejected', 'retry']
+    removes_file: bool = False
+
+
+class AutopayReceiptRequest(BillingManualPaidRequest):
+    bank_file: ReceiptBankFile | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class BillingReceiptRequest(WorkflowAction):
     expected_version: int = Field(ge=1)
     receipt_reference: str = Field(min_length=1, max_length=100)
@@ -790,6 +801,7 @@ class BillingPaymentDetail(BaseModel):
     can_copy: bool
     review_issues: list[str]
     batch_action_issue: str | None = None
+    receipt_bank_file: ReceiptBankFile | None = Field(default=None, exclude_if=lambda value: value is None)
     undo_payment_issue: str | None = None
     history: list[BillingPaymentHistory]
 

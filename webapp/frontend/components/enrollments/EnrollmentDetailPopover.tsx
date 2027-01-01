@@ -9,6 +9,8 @@ import { departureLabel, isHomeBranch, pickableTutors, withCurrentTutor } from "
 import { enrollmentsAPI } from "@/lib/api";
 import Link from "next/link";
 import { BillingSupplementPaymentButton } from "@/components/billing/BillingSupplementPaymentButton";
+import { EnrollmentReceiptModal } from "@/components/billing/EnrollmentReceiptModal";
+import { PaymentMethodBadge } from "@/components/payments/PaymentMethodBadge";
 import { BillingWorkflowLink } from "@/components/billing/BillingWorkflowLink";
 import {
   useFloating,
@@ -21,7 +23,7 @@ import {
   FloatingPortal,
 } from "@floating-ui/react";
 import { useAsSheet, usePopoverSheet, PopoverShell, fitToScreen } from "@/hooks/usePopoverSheet";
-import { X, Calendar, Clock, MapPin, HandCoins, ExternalLink, User, Check, Edit2, CalendarDays, Loader2, Tag, CalendarX, XCircle, Copy, Share } from "lucide-react";
+import { X, Calendar, Clock, MapPin, HandCoins, CreditCard, ExternalLink, User, Check, Edit2, CalendarDays, Loader2, Tag, CalendarX, XCircle, Copy, Share } from "lucide-react";
 import { shareOrCopy, useCanShare } from "@/lib/share";
 import { cn, formatError } from "@/lib/utils";
 import { fetchSummerFeeMessage } from "@/lib/summer-fee-message-fetch";
@@ -90,9 +92,14 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
     };
   }, [clickPosition]);
 
+  const [receiptId, setReceiptId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isOpen) setReceiptId(null);
+  }, [isOpen, enrollment?.id]);
+  const recording = !!receiptId && receiptId === enrollment?.billing_payment_id && isOpen;
   const asSheet = useAsSheet();
   const { refs, floatingStyles, context } = useFloating({
-    open: isOpen,
+    open: isOpen && !recording,
     onOpenChange: (open) => {
       if (!open) onClose();
     },
@@ -122,7 +129,7 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
   }, [virtualReference, refs]);
 
   // A sheet leaves taps outside it to its own backdrop.
-  const dismiss = useDismiss(context, { outsidePress: !asSheet });
+  const dismiss = useDismiss(context, { enabled: !recording, outsidePress: !asSheet });
   const { getFloatingProps } = useInteractions([dismiss]);
 
   // Fetch locations and tutors for editing
@@ -131,7 +138,7 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
   // already belong to somebody who has left, and their name has to come from
   // somewhere.
   const { data: allTutors = EMPTY_TUTORS } = useTutors();
-  const { effectiveRole, isReadOnly } = useAuth();
+  const { effectiveRole, isReadOnly, isAdmin } = useAuth();
   const isTutor = effectiveRole === "Tutor" || isReadOnly;
 
   // Filter locations (exclude "Various" placeholder)
@@ -222,6 +229,7 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
   if (!isOpen || !enrollment) return null;
 
   const isPending = enrollment.payment_status === 'Pending Payment';
+  const canRecord = isPending && !!enrollment.billing_payment_id && isAdmin && !isReadOnly;
   const showMarkAsPaid = isPending && !markedAsPaid && !isTutor && !enrollment.billing_payment_id;
 
   // Check if any sessions have been attended - cannot cancel if so
@@ -342,6 +350,12 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
     }
   };
 
+  if (recording && receiptId) {
+    return <EnrollmentReceiptModal key={receiptId} enrollment={enrollment} paymentId={receiptId}
+      onCancel={() => setReceiptId(null)}
+      onSaved={() => { setReceiptId(null); onStatusChange?.(); onClose(); }} />;
+  }
+
   return (
     <FloatingPortal>
       <PopoverShell
@@ -350,7 +364,7 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
         floatingProps={getFloatingProps()}
         className={cn(
           "bg-paper border-2 border-line-strong shadow-lg p-4",
-          sheet.asSheet ? sheet.sheetClass : "paper-texture rounded-lg w-[min(280px,90vw)]",
+          sheet.asSheet ? sheet.sheetClass : "paper-texture rounded-lg w-[min(324px,92vw)]",
         )}
         header={
           <>
@@ -538,13 +552,13 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
           ) : (
             <>
               {/* Schedule display */}
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center gap-2">
                 <span className="text-gray-600 dark:text-gray-400 flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5" />
                   Schedule:
                 </span>
                 <div className="flex items-center gap-1">
-                  <span className="text-gray-900 dark:text-gray-100 font-medium">
+                  <span className="text-right text-gray-900 dark:text-gray-100 font-medium">
                     {scheduleSaved ? `${editedDay} ${editedTime}` : (enrollment.assigned_day && enrollment.assigned_time ? `${enrollment.assigned_day} ${enrollment.assigned_time}` : 'Unscheduled')}
                     {scheduleSaved && <span className="text-green-700 text-[11px] ml-1">✓</span>}
                   </span>
@@ -599,10 +613,12 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
           )}
 
           {/* Payment Status */}
-          <div className="flex justify-between items-center">
+          <div className="flex flex-wrap justify-between items-center gap-1">
             <span className="text-gray-600 dark:text-gray-400 flex items-center gap-1">
               <HandCoins className="h-3.5 w-3.5" />
               Payment:
+              {enrollment.billing_payment_id && enrollment.billing_payment_method &&
+                <PaymentMethodBadge method={enrollment.billing_payment_method} />}
             </span>
             <span className={cn(
               "px-2 py-0.5 rounded text-xs font-medium",
@@ -614,7 +630,7 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
                     ? "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300"
                     : "bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300"
             )}>
-              {markedAsPaid ? "Payment Confirmed ✓" : enrollment.payment_status}
+              {markedAsPaid ? "Payment Confirmed ✓" : isPending && enrollment.billing_payment_id ? "Unpaid" : enrollment.payment_status}
             </span>
           </div>
 
@@ -770,7 +786,13 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
         {/* Actions */}
         <div className="pt-3 border-t border-line space-y-2">
           {enrollment.billing_payment_id && enrollment.payment_status === "Partially Paid" && <BillingSupplementPaymentButton paymentId={enrollment.billing_payment_id} studentId={enrollment.student_id} enrollmentId={enrollment.id} className="w-full" onChanged={onStatusChange} />}
-          {enrollment.billing_payment_id && <BillingWorkflowLink studentId={enrollment.student_id} paymentId={enrollment.billing_payment_id} method={enrollment.billing_payment_method} onClick={onClose} />}
+          {enrollment.billing_payment_id && (canRecord ? (
+            <Button variant="primary" icon={CreditCard} className="w-full" disabled={isEditingSchedule}
+              onClick={event => { event.stopPropagation(); setReceiptId(enrollment.billing_payment_id!); }}>
+              Record payment
+            </Button>
+          ) : <BillingWorkflowLink fullWidth studentId={enrollment.student_id}
+            paymentId={enrollment.billing_payment_id} onClick={onClose} />)}
           {/* Confirm Payment button - only shown for pending payments */}
           {showMarkAsPaid && (
             <Button
@@ -832,7 +854,7 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
               onClose();
             }}
             // While the schedule is being edited, Save is the one primary button.
-            className={cn(buttonClasses({ variant: isEditingSchedule ? "secondary" : "primary", size: "sm" }), "w-full")}
+            className={cn(buttonClasses({ variant: isEditingSchedule || canRecord ? "secondary" : "primary", size: "sm" }), "w-full")}
           >
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             View enrollment details

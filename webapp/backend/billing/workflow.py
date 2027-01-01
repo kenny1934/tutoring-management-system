@@ -334,6 +334,9 @@ def undo_payment_issue(db, payment, review, batch_issue):
     return None
 
 
+BANK_FILE_HOLD = 'This payment is included in an Autopay bank file.'
+
+
 def payment_detail(db, payment, *, include_pending_event=None):
     try:
         review = BillingDraftReview.model_validate(payment.snapshot['review'])
@@ -384,7 +387,7 @@ def payment_detail(db, payment, *, include_pending_event=None):
     from .bank_runs import claimed_payments
     batch_issue = ('Open this earlier-year payment for review.' if account.academic_start != POLICY.academic_start else
                    'This payment account is inactive. Review it first.' if not account.active else
-                   'This payment is included in an Autopay bank file.' if payment.status != 'Paid'
+                   BANK_FILE_HOLD if payment.status != 'Paid'
                    and claimed_payments(db, [payment.id]) else None)
     from .schedule_adjustments import current_supplements
     shown_supplements = current_supplements(payment.snapshot)
@@ -560,7 +563,7 @@ def confirm_draft(db, student_id, draft_id, data, actor, *, as_of, policy=POLICY
     return finish_payment_operation(db, account, payment, data, payload_hash, 'confirmed', actor)
 
 
-def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, policy=POLICY, manual_only=False, guard_collection=False, bank_override=False):
+def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, policy=POLICY, manual_only=False, guard_collection=False, bank_override=False, receipt_run=None):
     if kind in {'receipt', 'sent', 'payment_undone'} or manual_only or guard_collection:
         # Use the owning account for an existing payment. Receipt follow-up
         # survives rollover; guarded batch actions explain earlier-year holds.
@@ -595,7 +598,12 @@ def mutate_payment(db, student_id, payment_id, data, actor, *, kind, as_of, poli
     detail = payment_detail(db, payment)
     if detail.review_issues:
         raise DraftConflict(' '.join(detail.review_issues))
-    if (manual_only or guard_collection or kind in {'sent', 'charges'}) and detail.batch_action_issue:
+    if receipt_run is not None:
+        # Only the admin direct receipt route supplies a locked file. This sits
+        # after the replay check so a lost response never replaces a file twice.
+        from .bank_runs import apply_direct_receipt
+        apply_direct_receipt(db, receipt_run, payment, detail, data, actor, as_of=as_of, policy=policy)
+    elif (manual_only or guard_collection or kind in {'sent', 'charges'}) and detail.batch_action_issue:
         raise DraftConflict(detail.batch_action_issue)
     if manual_only and (detail.review.period.collection.method != 'manual'
                         or data.method not in {'cash', 'bank_transfer'}):
