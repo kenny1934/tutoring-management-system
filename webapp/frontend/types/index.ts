@@ -205,7 +205,24 @@ export interface HandoverProspect {
   submitted_at?: string | null;
 }
 
+export type ParticipationFilter = "Active" | "Paused" | "Terminated";
+
+export interface StudentOverview {
+  participation: ParticipationFilter;
+  next_start?: string | null;
+  classes: {
+    id: number;
+    tutor_name: string | null;
+    enrollment_type: string | null;
+    payment_status: string | null;
+    assigned_day: string | null;
+    assigned_time: string | null;
+    end: string;
+  }[];
+}
+
 export interface Student {
+  overview?: StudentOverview | null;
   id: number;
   school_student_id?: string;
   student_name: string;
@@ -584,6 +601,13 @@ export interface APIResponse<T> {
 
 // Filter types
 export interface StudentFilters {
+  id_branch?: string;
+  rank_id_matches?: boolean;
+  grades?: string[];
+  schools?: string[];
+  current_tutor_id?: number;
+  participation?: ParticipationFilter;
+  include_overview?: boolean;
   search?: string;
   grade?: string;
   school?: string;

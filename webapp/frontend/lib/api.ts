@@ -457,7 +457,11 @@ export const tutorsAPI = {
 // Students API
 export const studentsAPI = {
   getAll: (filters?: StudentFilters) => {
-    const qs = buildQueryParams(filters || {});
+    const { grades, schools, ...rest } = filters ?? {};
+    const params = new URLSearchParams(buildQueryParams(rest));
+    grades?.forEach((value) => params.append("grades", value));
+    schools?.forEach((value) => params.append("schools", value));
+    const qs = params.toString();
     return fetchAPI<Student[]>(`/students${qs ? `?${qs}` : ""}`);
   },
 

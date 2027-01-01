@@ -37,10 +37,27 @@ class StudentBase(BaseModel):
     staff_referral_notes: Optional[str] = Field(None, max_length=1000, description="Which staff member, relationship, etc.")
 
 
+class CurrentClass(BaseModel):
+    id: int
+    tutor_name: Optional[str]
+    enrollment_type: Optional[str]
+    payment_status: Optional[str]
+    assigned_day: Optional[str]
+    assigned_time: Optional[str]
+    end: date
+
+
+class StudentOverview(BaseModel):
+    participation: Literal["Active", "Paused", "Terminated"] = "Active"
+    classes: List[CurrentClass] = Field(default_factory=list)
+    next_start: Optional[date] = None
+
+
 class StudentResponse(StudentBase):
     """Student response with ID and enrollment count"""
     id: int = Field(..., gt=0)
     enrollment_count: Optional[int] = Field(0, ge=0)
+    overview: Optional[StudentOverview] = None
 
     model_config = ConfigDict(from_attributes=True)
 

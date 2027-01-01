@@ -2,13 +2,29 @@
 
 import React, { useEffect, useState, useMemo, useRef, memo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useStudents, useCalendarEvents, useStudent, useStudentSessions, usePageTitle, useTutors } from "@/lib/hooks";
-import { useAutocomplete } from "@/hooks/useAutocomplete";
+import { useStudents, useCalendarEvents, useStudentSessions, usePageTitle, useTutors } from "@/lib/hooks";
+import { useIsMobile } from "@/hooks/useIsMobile";
+
 import { useLocation } from "@/contexts/LocationContext";
 import { useAuth } from "@/contexts/AuthContext";
 import type { Student, StudentFilters } from "@/types";
 import Link from "next/link";
-import { Users, Search, GraduationCap, BookOpen, ExternalLink, ChevronLeft, ChevronRight, Phone, MapPin, X, Calendar, Clock, Star, User, CreditCard, Loader2, ArrowUpDown, Building2, Tag, Plus, SlidersHorizontal } from "lucide-react";
+import { Badge } from "@/components/controls";
+import { groupStudentSessions, isHiddenSession, sessionLocalTime } from "@/lib/student-session-order";
+import {
+  Users,
+  ChevronDown,
+  Eye,
+  Search,
+  ExternalLink,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  Calendar,
+  User,
+  Plus,
+  SlidersHorizontal,
+} from "lucide-react";
 import { PageSurface } from "@/components/layout/PageSurface";
 import { StickyNote } from "@/lib/design-system";
 import { motion } from "framer-motion";
@@ -22,15 +38,14 @@ import {
   useDismiss,
   useInteractions,
   FloatingPortal,
+  FloatingFocusManager,
 } from "@floating-ui/react";
 import { useAsSheet, usePopoverSheet, PopoverShell, fitToScreen } from "@/hooks/usePopoverSheet";
 import { studentsAPI } from "@/lib/api";
-import type { Session, Enrollment, CalendarEvent } from "@/types";
+import type { ParticipationFilter, CalendarEvent } from "@/types";
 import { TutorSelector, ALL_TUTORS, type TutorValue } from "@/components/selectors/TutorSelector";
 import { MyStudentsView } from "@/components/students/MyStudentsView";
-import { getDisplayPaymentStatus } from "@/lib/enrollment-utils";
-import { formatShortDate } from "@/lib/formatters";
-import { getDaysUntil } from "@/lib/calendar-utils";
+
 import { AddStudentModal } from "@/components/students/AddStudentModal";
 import { GradeBadge } from "@/components/ui/grade-label";
 import { Button, IconButton, Input, PageHeader, Select, Segmented } from "@/components/controls";
@@ -38,7 +53,7 @@ import { Button, IconButton, Input, PageHeader, Select, Segmented } from "@/comp
 import toolbarStyles from "./StudentsToolbar.module.css";
 
 // Key for storing scroll position
-const SCROLL_POSITION_KEY = 'students-list-scroll-position';
+const SCROLL_POSITION_KEY = "students-list-scroll-position";
 const STUDENTS_PER_PAGE = 50;
 const EMPTY_STUDENTS: Student[] = [];
 
@@ -51,682 +66,715 @@ export default function StudentsPage() {
   const { isAdmin } = useAuth();
 
   // Initialize state from URL params
-  const [searchInput, setSearchInput] = useState(searchParams.get('search') || '');
-  const [searchTerm, setSearchTerm] = useState(searchParams.get('search') || '');
-  const [gradeFilter, setGradeFilter] = useState(searchParams.get('grade') || '');
-  const [schoolFilter, setSchoolFilter] = useState(searchParams.get('school') || '');
+  const [searchInput, setSearchInput] = useState(searchParams.get("search") || "");
+  const [searchTerm, setSearchTerm] = useState(searchInput.trim());
+  const [grades, setGrades] = useState(() => searchParams.getAll("grade").filter(Boolean));
+  const [schools, setSchools] = useState(() => searchParams.getAll("school").filter(Boolean));
+  const [currentTutor, setCurrentTutor] = useState(() => Number(searchParams.get("current_tutor_id")) || null);
   const [tutorIdFilter, setTutorIdFilter] = useState<number | null>(() => {
-    const v = searchParams.get('tutor_id');
+    const v = searchParams.get("tutor_id");
     return v ? parseInt(v, 10) : null;
   });
-  const [langStreamFilter, setLangStreamFilter] = useState<string>(searchParams.get('lang_stream') || '');
-  const [sortOption, setSortOption] = useState(searchParams.get('sort') || 'id_desc');
-  const [currentPage, setCurrentPage] = useState(() => {
-    const page = searchParams.get('page');
-    return page ? parseInt(page) : 1;
+  const [langStreamFilter, setLangStreamFilter] = useState<string>(searchParams.get("lang_stream") || "");
+  const [status, setStatus] = useState<ParticipationFilter | "">(() => {
+    const v = searchParams.get("participation");
+    return v === "Active" || v === "Paused" || v === "Terminated" ? v : "";
   });
-  const [isMobile, setIsMobile] = useState(false);
+  const [academic, setAcademic] = useState(searchParams.get("academic_stream") || "");
+  const resetPage = () => setCurrentPage(1);
+  const [sortOption, setSortOption] = useState(searchParams.get("sort") || "id_desc");
+  const [currentPage, setCurrentPage] = useState(() => {
+    const page = searchParams.get("page");
+    return Math.max(1, Number.parseInt(page ?? "", 10) || 1);
+  });
+  const isMobile = useIsMobile();
+  const narrowSearch = useIsMobile(380);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   // View mode state: 'all' (default student list) or 'my' (tutor's students)
-  const [viewMode, setViewMode] = useState<'all' | 'my'>(() => {
-    const view = searchParams.get('view');
-    return view === 'my' ? 'my' : 'all';
+  const [viewMode, setViewMode] = useState<"all" | "my">(() => {
+    const view = searchParams.get("view");
+    return view === "my" ? "my" : "all";
   });
   const [selectedTutorId, setSelectedTutorId] = useState<TutorValue>(() => {
-    const tutor = searchParams.get('tutor');
-    if (tutor === 'all') return ALL_TUTORS;
+    const tutor = searchParams.get("tutor");
+    if (tutor === "all") return ALL_TUTORS;
     return tutor ? parseInt(tutor) : null;
   });
 
   // My Students view state (persisted to URL)
-  const [myMobileTab, setMyMobileTab] = useState<'list' | 'calendar'>(() => {
-    const tab = searchParams.get('tab');
-    return tab === 'calendar' ? 'calendar' : 'list';
+  const [myMobileTab, setMyMobileTab] = useState<"list" | "calendar">(() => {
+    const tab = searchParams.get("tab");
+    return tab === "calendar" ? "calendar" : "list";
   });
   const [myGroups, setMyGroups] = useState<string[]>(() => {
-    const groups = searchParams.get('groups');
-    return groups ? groups.split(',').filter(Boolean) : [];
+    const groups = searchParams.get("groups");
+    return groups ? groups.split(",").filter(Boolean) : [];
   });
-  const [mySort, setMySort] = useState<'student_id' | 'name'>(() => {
-    const sort = searchParams.get('mysort');
-    return sort === 'name' ? 'name' : 'student_id';
+  const [mySort, setMySort] = useState<"student_id" | "name">(() => {
+    const sort = searchParams.get("mysort");
+    return sort === "name" ? "name" : "student_id";
   });
-  const [mySortDirection, setMySortDirection] = useState<'asc' | 'desc'>(() => {
-    const dir = searchParams.get('mydir');
-    return dir === 'desc' ? 'desc' : 'asc';
+  const [mySortDirection, setMySortDirection] = useState<"asc" | "desc">(() => {
+    const dir = searchParams.get("mydir");
+    return dir === "desc" ? "desc" : "asc";
   });
 
-  // School autocomplete state
+  // School options
   const [allSchools, setAllSchools] = useState<string[]>([]);
-  const [schoolSearchInput, setSchoolSearchInput] = useState(searchParams.get('school') || '');
-  const [showSchoolSuggestions, setShowSchoolSuggestions] = useState(false);
-  const schoolInputRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  // Popover state (lifted to page level for correct positioning)
-  const [popoverStudent, setPopoverStudent] = useState<Student | null>(null);
-  const [popoverClickPosition, setPopoverClickPosition] = useState<{ x: number; y: number } | null>(null);
+  const [preview, setPreview] = useState<{ student: Student; anchor: HTMLButtonElement } | null>(null);
 
   // Add Student modal state
   const [addStudentModalOpen, setAddStudentModalOpen] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Detect mobile device
-  useEffect(() => {
-    const checkMobile = () => setIsMobile(window.innerWidth < 768);
-    checkMobile();
-    window.addEventListener('resize', checkMobile);
-    return () => window.removeEventListener('resize', checkMobile);
-  }, []);
-
-  // Fetch all schools for autocomplete
+  // Fetch school choices once
   useEffect(() => {
     const fetchSchools = async () => {
       try {
         const schools = await studentsAPI.getSchools();
         setAllSchools(schools);
-      } catch (err) {
+      } catch {
         // Silently fail - school autocomplete is non-critical
       }
     };
     fetchSchools();
   }, []);
 
-  // Filter schools for autocomplete suggestions
-  const filteredSchools = useMemo(() => {
-    if (!schoolSearchInput) return allSchools;
-    const search = schoolSearchInput.toLowerCase();
-    return allSchools.filter(school => school.toLowerCase().includes(search));
-  }, [allSchools, schoolSearchInput]);
+  const [composing, setComposing] = useState(false);
+  const searchPending = searchInput.trim() !== searchTerm;
 
-  // Keyboard navigation + highlight for the school suggestion dropdown
-  const {
-    highlightedIndex: schoolHighlightIndex,
-    setHighlightedIndex: setSchoolHighlightIndex,
-    handleKeyDown: handleSchoolKeyDown,
-    selectItem: selectSchool,
-    getItemRef: getSchoolItemRef,
-  } = useAutocomplete<string>({
-    items: filteredSchools,
-    isOpen: showSchoolSuggestions,
-    setOpen: setShowSchoolSuggestions,
-    onSelect: (school) => {
-      setSchoolFilter(school);
-      setSchoolSearchInput(school);
-      setCurrentPage(1);
-    },
-    onEnterWithoutHighlight: () => {
-      // No suggestion highlighted: commit an exact match, or clear if blank.
-      const match = allSchools.find(s => s.toLowerCase() === schoolSearchInput.toLowerCase());
-      if (match) {
-        setSchoolFilter(match);
-        setSchoolSearchInput(match);
-      } else if (schoolSearchInput === '') {
-        setSchoolFilter('');
-      }
-      setShowSchoolSuggestions(false);
-      setCurrentPage(1);
-    },
-    resetKey: schoolSearchInput,
-  });
+  function applySearch(value: string) {
+    setSearchTerm(value.trim());
+    setCurrentPage(1);
+  }
 
-  // Handle search on blur or Enter key
-  const handleSearchSubmit = () => {
-    if (searchInput !== searchTerm) {
-      setSearchTerm(searchInput);
-      setCurrentPage(1); // Reset to page 1 on search
-    }
-  };
+  function clearSearch() {
+    setSearchInput("");
+    applySearch("");
+    searchRef.current?.focus();
+  }
 
-  // Parse sort option into sort_by and sort_order
+  useEffect(() => {
+    if (composing || !searchPending || viewMode !== "all") return;
+    const timer = setTimeout(() => applySearch(searchInput), 280);
+    return () => clearTimeout(timer);
+  }, [searchInput, searchPending, composing, viewMode]);
+
   const [sortBy, sortOrder] = useMemo(() => {
-    const [field, order] = sortOption.split('_') as [string, 'asc' | 'desc'];
+    const [field, order] = sortOption.split("_") as [string, "asc" | "desc"];
     return [field, order];
   }, [sortOption]);
 
+  // Keep the original input in the URL. Only the lookup uses the normalised form.
+  const normalised = searchTerm.normalize("NFKC").replace(/\s+/g, " ").trim();
+  const code = /^(MSA|MSB) ?-? ?(\d+)$/i.exec(normalised);
+  const idBranch = code?.[1].toUpperCase();
+  const lookup = code?.[2] ?? normalised;
+
   // Build filters for SWR hook
-  const filters: StudentFilters = useMemo(() => ({
-    search: searchTerm || undefined,
-    grade: gradeFilter || undefined,
-    school: schoolFilter || undefined,
-    location: selectedLocation !== "All Locations" ? selectedLocation : undefined,
-    tutor_id: tutorIdFilter ?? undefined,
-    lang_stream: langStreamFilter || undefined,
-    sort_by: sortBy,
-    sort_order: sortOrder,
-    limit: STUDENTS_PER_PAGE,
-    offset: (currentPage - 1) * STUDENTS_PER_PAGE,
-  }), [searchTerm, gradeFilter, schoolFilter, tutorIdFilter, langStreamFilter, selectedLocation, sortBy, sortOrder, currentPage]);
+  const filters: StudentFilters = useMemo(
+    () => ({
+      search: lookup || undefined,
+      id_branch: idBranch,
+      rank_id_matches: !idBranch && /^\d+$/.test(lookup) ? true : undefined,
+      grade: grades.length === 1 ? grades[0] : undefined,
+      grades: grades.length > 1 ? grades : undefined,
+      school: schools.length === 1 ? schools[0] : undefined,
+      schools: schools.length > 1 ? schools : undefined,
+      include_overview: viewMode === "all",
+      participation: status || undefined,
+      academic_stream: academic || undefined,
+      current_tutor_id: currentTutor ?? undefined,
+      tutor_id: tutorIdFilter ?? undefined,
+
+      location: selectedLocation !== "All Locations" ? selectedLocation : undefined,
+
+      lang_stream: langStreamFilter || undefined,
+      sort_by: sortBy,
+      sort_order: sortOrder,
+      // Look ahead one row so a full final page does not lead to an empty one.
+      limit: STUDENTS_PER_PAGE + 1,
+      offset: (currentPage - 1) * STUDENTS_PER_PAGE,
+    }),
+    [
+      lookup,
+      idBranch,
+      grades,
+      schools,
+      status,
+      academic,
+      currentTutor,
+      viewMode,
+      tutorIdFilter,
+      langStreamFilter,
+      selectedLocation,
+      sortBy,
+      sortOrder,
+      currentPage,
+    ],
+  );
 
   // Resolve a display name for the tutor chip; falls back to id if tutors haven't loaded.
   const { data: allTutors } = useTutors();
   const tutorFilterName = useMemo(() => {
     if (!tutorIdFilter) return null;
-    return allTutors?.find(t => t.id === tutorIdFilter)?.tutor_name ?? null;
+    return allTutors?.find((t) => t.id === tutorIdFilter)?.tutor_name ?? null;
   }, [allTutors, tutorIdFilter]);
 
   // SWR hook for data fetching
-  const { data: studentData, error, isLoading: loading } = useStudents(filters);
-  const students = studentData ?? EMPTY_STUDENTS;
+  const { data: studentData, error, isLoading: loading } = useStudents(filters, { keepPreviousData: false });
+  const students = useMemo(() => studentData?.slice(0, STUDENTS_PER_PAGE) ?? EMPTY_STUDENTS, [studentData]);
 
   // Categorize students by match type when searching
-  const categorizedStudents = useMemo(() => {
-    if (!searchTerm) return null;
+  const groups = useMemo(() => {
+    if (!lookup) return [{ label: "", rows: students }];
 
-    const term = searchTerm.toLowerCase();
+    const term = lookup.toLowerCase();
+    const exactIds: Student[] = [];
     const byId: Student[] = [];
     const byPhone: Student[] = [];
     const byName: Student[] = [];
 
     students.forEach((student) => {
       // Priority: ID > Phone > Name
-      if (student.school_student_id?.toLowerCase().includes(term)) {
+      if (student.school_student_id === term) {
+        exactIds.push(student);
+      } else if (student.school_student_id?.toLowerCase().includes(term)) {
         byId.push(student);
-      } else if (student.phone?.toLowerCase().includes(term) || student.contacts?.some(c => c.phone?.toLowerCase().includes(term))) {
+      } else if (
+        student.phone?.toLowerCase().includes(term) ||
+        student.contacts?.some((c) => c.phone?.toLowerCase().includes(term))
+      ) {
         byPhone.push(student);
       } else {
         byName.push(student);
       }
     });
 
-    return { byId, byPhone, byName };
-  }, [students, searchTerm]);
-
-  // Note: Total count fetching removed for performance
-  // The display now shows "X+ students" when on a paginated page
+    return [
+      { label: "Student ID", rows: exactIds },
+      { label: exactIds.length ? "Other IDs" : "Student ID", rows: byId },
+      { label: "Phone", rows: byPhone },
+      { label: "Name", rows: byName },
+    ].filter((group) => group.rows.length);
+  }, [students, lookup]);
 
   // Sync state to URL
   useEffect(() => {
     const params = new URLSearchParams();
-    if (viewMode === 'my') {
-      params.set('view', 'my');
+    if (viewMode === "my") {
+      params.set("view", "my");
       if (selectedTutorId === ALL_TUTORS) {
-        params.set('tutor', 'all');
+        params.set("tutor", "all");
       } else if (selectedTutorId) {
-        params.set('tutor', selectedTutorId.toString());
+        params.set("tutor", selectedTutorId.toString());
       }
-      if (myMobileTab === 'calendar') params.set('tab', 'calendar');
-      if (myGroups.length > 0) params.set('groups', myGroups.join(','));
-      if (mySort !== 'student_id') params.set('mysort', mySort);
-      if (mySortDirection !== 'asc') params.set('mydir', mySortDirection);
+      if (myMobileTab === "calendar") params.set("tab", "calendar");
+      if (myGroups.length > 0) params.set("groups", myGroups.join(","));
+      if (mySort !== "student_id") params.set("mysort", mySort);
+      if (mySortDirection !== "asc") params.set("mydir", mySortDirection);
     } else {
       // Only include filters for "all" view
-      if (searchTerm) params.set('search', searchTerm);
-      if (gradeFilter) params.set('grade', gradeFilter);
-      if (schoolFilter) params.set('school', schoolFilter);
-      if (tutorIdFilter) params.set('tutor_id', tutorIdFilter.toString());
-      if (langStreamFilter) params.set('lang_stream', langStreamFilter);
-      if (sortOption !== 'id_desc') params.set('sort', sortOption);
-      if (currentPage > 1) params.set('page', currentPage.toString());
+      if (searchTerm) params.set("search", searchTerm);
+      grades.forEach((v) => params.append("grade", v));
+      schools.forEach((v) => params.append("school", v));
+      if (currentTutor) params.set("current_tutor_id", String(currentTutor));
+      if (status) params.set("participation", status);
+      if (academic) params.set("academic_stream", academic);
+      if (tutorIdFilter) params.set("tutor_id", tutorIdFilter.toString());
+      if (langStreamFilter) params.set("lang_stream", langStreamFilter);
+      if (sortOption !== "id_desc") params.set("sort", sortOption);
+      if (currentPage > 1) params.set("page", currentPage.toString());
     }
 
     const query = params.toString();
-    router.replace(`/students${query ? `?${query}` : ''}`, { scroll: false });
-  }, [searchTerm, gradeFilter, schoolFilter, tutorIdFilter, langStreamFilter, sortOption, currentPage, viewMode, selectedTutorId, myMobileTab, myGroups, mySort, mySortDirection, router]);
+    router.replace(`/students${query ? `?${query}` : ""}`, { scroll: false });
+  }, [
+    searchTerm,
+    grades,
+    schools,
+    currentTutor,
+    status,
+    academic,
+    tutorIdFilter,
+    langStreamFilter,
+    sortOption,
+    currentPage,
+    viewMode,
+    selectedTutorId,
+    myMobileTab,
+    myGroups,
+    mySort,
+    mySortDirection,
+    router,
+  ]);
 
-  // When the user switches to "My Students" view, drop the all-view tutor
-  // and stream filters — `selectedTutorId` takes over narrowing there, and
-  // my-view doesn't honor lang_stream at all, so leaving it set would be
-  // a silent ghost filter waiting to surprise on the next view-switch.
+  // My students has a separate tutor selector.
   useEffect(() => {
-    if (viewMode !== 'my') return;
+    if (viewMode !== "my") return;
     if (tutorIdFilter !== null) setTutorIdFilter(null);
-    if (langStreamFilter) setLangStreamFilter('');
+    setFiltersOpen(false);
+    setCurrentTutor(null);
+    if (langStreamFilter) setLangStreamFilter("");
   }, [viewMode, tutorIdFilter, langStreamFilter]);
 
-  // Restore scroll position
+  const previousLocation = useRef(selectedLocation);
   useEffect(() => {
-    if (loading) return;
-    const savedPosition = sessionStorage.getItem(SCROLL_POSITION_KEY);
-    if (savedPosition && scrollContainerRef.current) {
-      requestAnimationFrame(() => {
-        if (scrollContainerRef.current) {
-          scrollContainerRef.current.scrollTop = parseInt(savedPosition, 10);
-        }
-        sessionStorage.removeItem(SCROLL_POSITION_KEY);
-      });
+    if (previousLocation.current !== selectedLocation) {
+      previousLocation.current = selectedLocation;
+      setCurrentPage(1);
     }
-  }, [loading]);
+  }, [selectedLocation]);
+
+  // Restore only the same list. Avoid storing names, search terms or phone numbers.
+  const listKey = JSON.stringify([
+    selectedLocation,
+    currentPage,
+    sortOption,
+    groups.map((group) => group.rows.map((student) => student.id)),
+  ]);
+  useEffect(() => {
+    setPreview(null);
+    if (viewMode !== "all") return;
+    if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+  }, [filters, viewMode]);
+
+  useEffect(() => {
+    if (viewMode !== "all" || !studentData || error || searchPending) return;
+    const saved = sessionStorage.getItem(SCROLL_POSITION_KEY);
+    if (!saved) return;
+    sessionStorage.removeItem(SCROLL_POSITION_KEY);
+    const [position, key] = saved.split("|");
+    if (key === listKey && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = Number(position);
+    }
+  }, [listKey, viewMode, studentData, error, searchPending]);
 
   const saveScrollPosition = () => {
     if (scrollContainerRef.current) {
-      sessionStorage.setItem(SCROLL_POSITION_KEY, scrollContainerRef.current.scrollTop.toString());
+      sessionStorage.setItem(SCROLL_POSITION_KEY, scrollContainerRef.current.scrollTop + "|" + listKey);
     }
   };
 
-
-  // Calculate if there might be more pages
-  const hasMorePages = students.length === STUDENTS_PER_PAGE;
-  const activeFilterCount = [gradeFilter, schoolFilter, tutorIdFilter, langStreamFilter, sortOption !== "id_desc"].filter(Boolean).length;
-
+  const hasMorePages = (studentData?.length ?? 0) > STUDENTS_PER_PAGE;
+  const activeFilters = [
+    {
+      key: "currentTutor",
+      label: currentTutor
+        ? (allTutors?.find((t) => t.id === currentTutor)?.tutor_name ?? "Tutor #" + currentTutor)
+        : "",
+      clear: () => setCurrentTutor(null),
+    },
+    ...grades.map((label) => ({
+      key: "grade" + label,
+      label,
+      clear: () => setGrades((g) => g.filter((v) => v !== label)),
+    })),
+    ...schools.map((label) => ({
+      key: "school" + label,
+      label,
+      clear: () => setSchools((g) => g.filter((v) => v !== label)),
+    })),
+    { key: "participation", label: status, clear: () => setStatus("") },
+    { key: "academic", label: academic, clear: () => setAcademic("") },
+    {
+      key: "tutor",
+      label: tutorIdFilter ? (tutorFilterName ?? "Tutor #" + tutorIdFilter) : "",
+      clear: () => setTutorIdFilter(null),
+    },
+    {
+      key: "stream",
+      label: langStreamFilter ? (langStreamFilter === "C" ? "Chinese" : "English") : "",
+      clear: () => setLangStreamFilter(""),
+    },
+  ].filter((item) => item.label);
+  const activeFilterCount = activeFilters.length;
+  function clearFilters() {
+    activeFilters.forEach((item) => item.clear());
+    setCurrentPage(1);
+  }
   // The header sticks to the top while the list scrolls under it, so
   // surface-bar puts the page's colour behind it (or a strip of paper on the
   // wood desk) or the cards would show through.
-  const toolbarStickyClasses = "sticky top-0 z-30 surface-bar pt-1";
+  const toolbarStickyClasses = cn(
+    "top-0 z-30 surface-bar pt-1",
+    filtersOpen ? "relative md:sticky" : "sticky",
+  );
 
-  const listPlaceholder = error ? (
-    <div role="alert" className="flex justify-center p-8">
-      <StickyNote variant="pink" size="lg" showTape={true}>
-        <div className="text-center">
-          <p className="text-lg font-bold text-red-600 dark:text-red-400 mb-2">Oops!</p>
-          <p className="text-sm text-gray-900 dark:text-gray-100">
-            Error: {error instanceof Error ? error.message : "Failed to load students"}
-          </p>
-        </div>
-      </StickyNote>
-    </div>
-  ) : loading && studentData === undefined ? (
-    <div role="status">
-      <span className="sr-only">Loading students...</span>
-      <div className="space-y-2">
-        {[1, 2, 3, 4, 5, 6].map((i) => (
-          <div key={i} className={cn(
-            "flex rounded-lg overflow-hidden bg-card border border-line",
-            !isMobile && "paper-texture"
-          )}>
-            <div className="flex-1 p-3 space-y-2">
-              <div className="flex items-center gap-2">
-                <div className="h-4 w-14 bg-tint rounded animate-pulse" />
-                <div className="h-5 w-32 bg-tint rounded animate-pulse" />
-              </div>
-              <div className="h-3 w-20 bg-tint rounded animate-pulse" />
-            </div>
-            <div className="w-10 sm:w-12 bg-tint animate-pulse" />
+  const listPlaceholder =
+    error && !searchPending ? (
+      <div role="alert" className="flex justify-center p-8">
+        <StickyNote variant="pink" size="lg" showTape={true}>
+          <div className="text-center">
+            <p className="text-lg font-bold text-red-600 dark:text-red-400 mb-2">Oops!</p>
+            <p className="text-sm text-gray-900 dark:text-gray-100">
+              Error: {error instanceof Error ? error.message : "Failed to load students"}
+            </p>
           </div>
-        ))}
+        </StickyNote>
       </div>
-    </div>
-  ) : null;
+    ) : searchPending || (loading && studentData === undefined) ? (
+      <div role="status">
+        <span className="sr-only">Loading students...</span>
+        <div className="space-y-2">
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <div
+              key={i}
+              className={cn(
+                "flex rounded-lg overflow-hidden bg-card border border-line",
+                !isMobile && "paper-texture",
+              )}
+            >
+              <div className="flex-1 p-3 space-y-2">
+                <div className="flex items-center gap-2">
+                  <div className="h-4 w-14 bg-tint rounded animate-pulse" />
+                  <div className="h-5 w-32 bg-tint rounded animate-pulse" />
+                </div>
+                <div className="h-3 w-20 bg-tint rounded animate-pulse" />
+              </div>
+              <div className="w-10 sm:w-12 bg-tint animate-pulse" />
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : null;
 
   return (
     <PageSurface fullHeight>
-      <div ref={scrollContainerRef} className={cn(
-        "flex-1",
-        viewMode === 'my'
-          ? "flex flex-col overflow-hidden"
-          : "overflow-y-auto"
-      )}>
-        <div className={cn(
-          "flex flex-col gap-2 sm:gap-3 p-4 sm:p-6 xl:p-8",
-          viewMode === 'my' && "flex-1 min-h-0"
-        )}>
+      <div
+        ref={scrollContainerRef}
+        className={cn("flex-1", viewMode === "my" ? "flex flex-col overflow-hidden" : "overflow-y-auto")}
+      >
+        <div
+          className={cn("flex flex-col gap-2 sm:gap-3 p-4 sm:p-6 xl:p-8", viewMode === "my" && "flex-1 min-h-0")}
+        >
           {/* Compact Toolbar */}
           <div className={toolbarStickyClasses}>
-          <PageHeader
-            icon={Users}
-            title="Students"
-            className={toolbarStyles.header}
-            actions={
-              <Button
-                variant="primary"
-                size="sm"
-                icon={Plus}
-                onClick={() => setAddStudentModalOpen(true)}
-                disabled={!isAdmin}
-                aria-label="Add student"
-                className={toolbarStyles.addStudent}
-                title={!isAdmin ? "Admin access required" : undefined}
-              >
-                <span className="hidden sm:inline">Add student</span>
-              </Button>
-            }
-          >
-            <div className={toolbarStyles.controls} data-view={viewMode}>
-            {/* View Toggle */}
-            <Segmented
-              appearance="expressive"
-              label="Which students"
-              className={toolbarStyles.viewSwitch}
-              value={viewMode}
-              onChange={setViewMode}
-              options={[
-                { value: 'all', label: 'All' },
-                { value: 'my', label: 'My students' },
-              ]}
-            />
-
-            {/* Tutor Selector - only in "My Students" view */}
-            {viewMode === 'my' && (
-              <div className={toolbarStyles.tutor}>
-              <TutorSelector
-                value={selectedTutorId}
-                onChange={setSelectedTutorId}
-                location={selectedLocation}
-                allowClear
-                showAllTutors
-              />
-              </div>
-            )}
-
-            {/* Filters - only in "All" view */}
-            {viewMode === 'all' && (
-              <div className={toolbarStyles.allControls}>
-                {/* Search Input */}
-            <div className={cn("relative", toolbarStyles.search)}>
-              <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 pointer-events-none" />
-              <Input
-                size="sm"
-                type="text"
-                placeholder="Search..."
-                enterKeyHint="search" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                aria-label="Search students"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onBlur={handleSearchSubmit}
-                onKeyDown={(e) => e.key === 'Enter' && handleSearchSubmit()}
-                className="pl-8"
-              />
-            </div>
-
-            <Button
-              size="sm"
-              icon={SlidersHorizontal}
-              className={toolbarStyles.filterToggle}
-              aria-label={activeFilterCount ? `Filters (${activeFilterCount} active)` : "Filters"}
-              aria-expanded={filtersOpen}
-              aria-controls="student-list-filters"
-              onClick={() => setFiltersOpen(open => !open)}
-            >
-              Filters
-              {activeFilterCount > 0 && <span className={toolbarStyles.filterCount} aria-hidden="true">{activeFilterCount}</span>}
-            </Button>
-            <div id="student-list-filters" className={toolbarStyles.filters} data-open={filtersOpen}>
-            {/* Grade Filter */}
-            <Select
-              size="sm"
-              aria-label="Grade"
-              value={gradeFilter}
-              onChange={(e) => { setGradeFilter(e.target.value); setCurrentPage(1); }}
-            >
-              <option value="">Grade</option>
-              <option value="F1">F1</option>
-              <option value="F2">F2</option>
-              <option value="F3">F3</option>
-              <option value="F4">F4</option>
-              <option value="F5">F5</option>
-              <option value="F6">F6</option>
-            </Select>
-
-            {/* School Filter - Autocomplete */}
-            <div className={cn("relative", toolbarStyles.school)}>
-              <Building2 className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 pointer-events-none" />
-              <Input
-                size="sm"
-                ref={schoolInputRef}
-                aria-label="School"
-                type="text"
-                placeholder="School..."
-                value={schoolSearchInput}
-                onChange={(e) => {
-                  setSchoolSearchInput(e.target.value);
-                  setShowSchoolSuggestions(true);
-                }}
-                onFocus={() => setShowSchoolSuggestions(true)}
-                onBlur={() => {
-                  // Delay to allow click on suggestion
-                  setTimeout(() => setShowSchoolSuggestions(false), 150);
-                }}
-                onKeyDown={handleSchoolKeyDown}
-                className="w-28 pl-7 pr-6"
-              />
-              {schoolFilter && (
-                <button
-                  onClick={() => {
-                    setSchoolFilter('');
-                    setSchoolSearchInput('');
-                    setCurrentPage(1);
-                  }}
-                  aria-label="Clear school filter"
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 hover:bg-gray-200 dark:hover:bg-gray-700 rounded"
+            <PageHeader
+              icon={Users}
+              title="Students"
+              className={toolbarStyles.header}
+              actions={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={Plus}
+                  onClick={() => setAddStudentModalOpen(true)}
+                  disabled={!isAdmin}
+                  aria-label="Add student"
+                  className={toolbarStyles.addStudent}
+                  title={!isAdmin ? "Admin access required" : undefined}
                 >
-                  <X className="h-3 w-3 text-gray-500" />
-                </button>
-              )}
-              {/* Suggestions dropdown */}
-              {showSchoolSuggestions && filteredSchools.length > 0 && (
-                <div className="absolute top-full left-0 mt-1 w-40 max-h-48 overflow-y-auto bg-raised border border-line-strong dark:border-line rounded-md shadow-lg z-50">
-                  {filteredSchools.map((school, i) => (
-                    <button
-                      key={school}
-                      ref={getSchoolItemRef(i)}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onMouseEnter={() => setSchoolHighlightIndex(i)}
-                      onClick={() => selectSchool(school)}
-                      className={cn(
-                        "w-full px-3 py-1.5 text-left text-sm hover:bg-primary/10",
-                        i === schoolHighlightIndex && "bg-primary/10",
-                        schoolFilter === school && "bg-primary/20 font-medium"
+                  <span className="hidden sm:inline">Add student</span>
+                </Button>
+              }
+            >
+              <div className={toolbarStyles.controls} data-view={viewMode}>
+                {/* View Toggle */}
+                <Segmented
+                  appearance="expressive"
+                  label="Which students"
+                  className={toolbarStyles.viewSwitch}
+                  value={viewMode}
+                  onChange={setViewMode}
+                  options={[
+                    { value: "all", label: "All" },
+                    { value: "my", label: "My students" },
+                  ]}
+                />
+
+                {/* Tutor Selector - only in "My Students" view */}
+                {viewMode === "my" && (
+                  <div className={toolbarStyles.tutor}>
+                    <TutorSelector
+                      value={selectedTutorId}
+                      onChange={setSelectedTutorId}
+                      location={selectedLocation}
+                      allowClear
+                      showAllTutors
+                    />
+                  </div>
+                )}
+
+                {/* Filters - only in "All" view */}
+                {viewMode === "all" && (
+                  <div className={toolbarStyles.allControls}>
+                    {/* Search Input */}
+                    <div className={cn("relative", toolbarStyles.search)}>
+                      <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 pointer-events-none" />
+                      <Input
+                        size="sm"
+                        type="text"
+                        ref={searchRef}
+                        placeholder={isAdmin && !narrowSearch ? "Name, ID or phone" : "Name or ID"}
+                        enterKeyHint="search"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        aria-label="Search students"
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
+                        onCompositionStart={() => setComposing(true)}
+                        onCompositionEnd={() => setComposing(false)}
+                        onKeyDown={(event) => {
+                          if (composing || event.nativeEvent.isComposing) return;
+                          if (event.key === "Enter") applySearch(searchInput);
+                          if (event.key === "Escape") clearSearch();
+                        }}
+                        className={searchInput ? "pl-8 pr-9" : "pl-8"}
+                      />
+                      {searchInput && (
+                        <button className={toolbarStyles.clear} aria-label="Clear search" onClick={clearSearch}>
+                          <X size={16} />
+                        </button>
                       )}
+                    </div>
+
+                    <Button
+                      size="sm"
+                      icon={SlidersHorizontal}
+                      className={toolbarStyles.expand}
+                      aria-label={
+                        (isMobile ? "Filters" : "More filters") +
+                        (activeFilterCount ? " (" + activeFilterCount + " active)" : "")
+                      }
+                      aria-expanded={filtersOpen}
+                      aria-controls="student-list-filters"
+                      onClick={() => setFiltersOpen(!filtersOpen)}
                     >
-                      {school}
-                    </button>
-                  ))}
+                      {isMobile ? "Filters" : "More filters"}
+                      {activeFilterCount > 0 && <span className={toolbarStyles.counter}>{activeFilterCount}</span>}
+                    </Button>
+                    <div id="student-list-filters" className={toolbarStyles.filters} data-open={filtersOpen}>
+                      <Pick
+                        label="Grade"
+                        options={["F1", "F2", "F3", "F4", "F5", "F6"]}
+                        values={grades}
+                        change={(v) => {
+                          setGrades(v);
+                          resetPage();
+                        }}
+                      />
+                      <Pick
+                        label="School"
+                        options={allSchools}
+                        values={schools}
+                        change={(v) => {
+                          setSchools(v);
+                          resetPage();
+                        }}
+                      />
+                      {/* Sort Dropdown */}
+                      <div className={toolbarStyles.sort}>
+                        <Select
+                          size="sm"
+                          aria-label="Sort by"
+                          value={sortOption}
+                          onChange={(e) => {
+                            setSortOption(e.target.value);
+                            setCurrentPage(1);
+                          }}
+                        >
+                          <option value="id_desc">Newest</option>
+                          <option value="id_asc">Oldest</option>
+                          <option value="name_asc">Name A-Z</option>
+                          <option value="name_desc">Name Z-A</option>
+                          <option value="school_asc">School A-Z</option>
+                        </Select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </PageHeader>
+            {viewMode === "all" && filtersOpen && (
+              <div className={toolbarStyles.panel}>
+                <div className={toolbarStyles.parts}>
+                  <span>Participation</span>
+                  <Segmented
+                    label="Participation"
+                    value={status || "All"}
+                    onChange={(v) => {
+                      setStatus(v === "All" ? "" : v);
+                      resetPage();
+                    }}
+                    options={(["All", "Active", "Paused", "Terminated"] as const).map((value) => ({
+                      value,
+                      label: value,
+                    }))}
+                  />
                 </div>
-              )}
-            </div>
-
-            {/* Sort Dropdown */}
-            <div className={toolbarStyles.sort}>
-            <Select
-              size="sm"
-              aria-label="Sort by"
-              value={sortOption}
-              onChange={(e) => { setSortOption(e.target.value); setCurrentPage(1); }}
-            >
-              <option value="id_desc">Newest</option>
-              <option value="id_asc">Oldest</option>
-              <option value="name_asc">Name A-Z</option>
-              <option value="name_desc">Name Z-A</option>
-              <option value="school_asc">School A-Z</option>
-            </Select>
-            </div>
-
-            </div>
-
-            {/* Tutor filter chip — appears when navigated here from a dashboard chart with a tutor selected */}
-            {tutorIdFilter && (
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line-strong dark:border-line bg-tint text-xs text-gray-700 dark:text-gray-200">
-                <User className="h-3 w-3 text-accent-ink" />
-                <span>Tutor: {tutorFilterName ?? `#${tutorIdFilter}`}</span>
-                <button
-                  onClick={() => { setTutorIdFilter(null); setCurrentPage(1); }}
-                  aria-label="Clear tutor filter"
-                  className="p-0.5 hover:bg-gray-200 dark:hover:bg-gray-700 rounded"
-                >
-                  <X className="h-3 w-3 text-gray-500" />
-                </button>
-              </span>
-            )}
-
-            {/* Language-stream filter chip — set when a stream segment of the grade chart is clicked */}
-            {langStreamFilter && (
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line-strong dark:border-line bg-tint text-xs text-gray-700 dark:text-gray-200">
-                <span>Stream: {langStreamFilter}</span>
-                <button
-                  onClick={() => { setLangStreamFilter(''); setCurrentPage(1); }}
-                  aria-label="Clear stream filter"
-                  className="p-0.5 hover:bg-gray-200 dark:hover:bg-gray-700 rounded"
-                >
-                  <X className="h-3 w-3 text-gray-500" />
-                </button>
-              </span>
-            )}
+                <label>
+                  Current tutor
+                  <Select
+                    size="sm"
+                    aria-label="Current tutor"
+                    value={currentTutor ?? ""}
+                    onChange={(e) => {
+                      setTutorIdFilter(null);
+                      setCurrentTutor(+e.target.value || null);
+                      resetPage();
+                    }}
+                  >
+                    <option value="">All tutors</option>
+                    {allTutors?.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.tutor_name}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                <label>
+                  Language stream
+                  <Select
+                    size="sm"
+                    aria-label="Language stream"
+                    value={langStreamFilter}
+                    onChange={(e) => {
+                      setLangStreamFilter(e.target.value);
+                      resetPage();
+                    }}
+                  >
+                    <option value="">All</option>
+                    <option value="C">Chinese</option>
+                    <option value="E">English</option>
+                  </Select>
+                </label>
+                <label>
+                  Academic stream
+                  <Select
+                    size="sm"
+                    aria-label="Academic stream"
+                    value={academic}
+                    onChange={(e) => {
+                      setAcademic(e.target.value);
+                      resetPage();
+                    }}
+                  >
+                    <option value="">All</option>
+                    {["Arts", "Science", "Commerce"].map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </Select>
+                </label>
               </div>
             )}
-            </div>
-          </PageHeader>
+
+            {viewMode === "all" && activeFilters.length > 0 && (
+              <div className={toolbarStyles.chips}>
+                {activeFilters.map(({ key, label, clear }) => (
+                  <button
+                    key={key}
+                    onClick={() => {
+                      clear();
+                      setCurrentPage(1);
+                    }}
+                    aria-label={"Remove " + label}
+                  >
+                    <span>{label}</span>
+                    <X size={14} />
+                  </button>
+                ))}
+                {activeFilters.length > 1 && (
+                  <button className={toolbarStyles.reset} onClick={clearFilters}>
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* All Students View */}
-          {viewMode === 'all' && (listPlaceholder ?? (
-            <>
-              {/* Student Cards */}
-              {students.length === 0 ? (
-                <div className="flex justify-center py-12">
-                  <StickyNote variant="yellow" size="lg" showTape={true} className="desk-shadow-medium">
-                    <div className="text-center">
-                      <Users className="h-12 w-12 mx-auto mb-4 text-gray-700 dark:text-gray-300" />
-                      <p className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-2">No students found</p>
-                      <p className="text-sm text-gray-700 dark:text-gray-300">
-                        Try adjusting your search or filters
-                      </p>
-                    </div>
-                  </StickyNote>
-                </div>
-              ) : categorizedStudents ? (
-                /* Sectioned results when searching */
-                <div className="space-y-4">
-                  {/* Matched by Student ID */}
-                  {categorizedStudents.byId.length > 0 && (
-                    <div>
-                      <div className="flex items-center gap-2 mb-2 px-1">
-                        <Tag className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                        <span className="text-sm font-semibold text-blue-700 dark:text-blue-300">
-                          Matched by Student ID ({categorizedStudents.byId.length})
-                        </span>
-                      </div>
-                      <div className="space-y-2">
-                        {categorizedStudents.byId.map((student, index) => (
-                          <StudentCard
-                            key={student.id}
-                            student={student}
-                            index={index}
-                            isMobile={isMobile}
-                            isSelected={popoverStudent?.id === student.id}
-                            saveScrollPosition={saveScrollPosition}
-                            onClick={(e) => {
-                              setPopoverClickPosition({ x: e.clientX, y: e.clientY });
-                              setPopoverStudent(student);
-                            }}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Matched by Phone */}
-                  {categorizedStudents.byPhone.length > 0 && (
-                    <div>
-                      <div className="flex items-center gap-2 mb-2 px-1">
-                        <Phone className="h-4 w-4 text-green-700 dark:text-green-400" />
-                        <span className="text-sm font-semibold text-green-700 dark:text-green-300">
-                          Matched by Phone ({categorizedStudents.byPhone.length})
-                        </span>
-                      </div>
-                      <div className="space-y-2">
-                        {categorizedStudents.byPhone.map((student, index) => (
-                          <StudentCard
-                            key={student.id}
-                            student={student}
-                            index={index}
-                            isMobile={isMobile}
-                            isSelected={popoverStudent?.id === student.id}
-                            saveScrollPosition={saveScrollPosition}
-                            onClick={(e) => {
-                              setPopoverClickPosition({ x: e.clientX, y: e.clientY });
-                              setPopoverStudent(student);
-                            }}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Matched by Name */}
-                  {categorizedStudents.byName.length > 0 && (
-                    <div>
-                      <div className="flex items-center gap-2 mb-2 px-1">
-                        <User className="h-4 w-4 text-purple-600 dark:text-purple-400" />
-                        <span className="text-sm font-semibold text-purple-700 dark:text-purple-300">
-                          Matched by Name ({categorizedStudents.byName.length})
-                        </span>
-                      </div>
-                      <div className="space-y-2">
-                        {categorizedStudents.byName.map((student, index) => (
-                          <StudentCard
-                            key={student.id}
-                            student={student}
-                            index={index}
-                            isMobile={isMobile}
-                            isSelected={popoverStudent?.id === student.id}
-                            saveScrollPosition={saveScrollPosition}
-                            onClick={(e) => {
-                              setPopoverClickPosition({ x: e.clientX, y: e.clientY });
-                              setPopoverStudent(student);
-                            }}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                /* Flat list when not searching */
-                <div className="space-y-2">
-                  {students.map((student, index) => (
-                    <StudentCard
-                      key={student.id}
-                      student={student}
-                      index={index}
-                      isMobile={isMobile}
-                      isSelected={popoverStudent?.id === student.id}
-                      saveScrollPosition={saveScrollPosition}
-                      onClick={(e) => {
-                        setPopoverClickPosition({ x: e.clientX, y: e.clientY });
-                        setPopoverStudent(student);
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
-
-              {/* Student Detail Popover (rendered at page level for correct positioning) */}
-              {popoverStudent && (
-                <StudentDetailPopover
-                  student={popoverStudent}
-                  isOpen={!!popoverStudent}
-                  onClose={() => setPopoverStudent(null)}
-                  clickPosition={popoverClickPosition}
-                  isMobile={isMobile}
-                  saveScrollPosition={saveScrollPosition}
-                />
-              )}
-
-              {/* Pagination */}
-              {(currentPage > 1 || hasMorePages) && (
-                <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.3, duration: 0.3 }}
-                  className="flex items-center justify-center gap-4 py-4"
-                >
-                  <Button
-                    icon={ChevronLeft}
-                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                    disabled={currentPage === 1}
+          {viewMode === "all" &&
+            (listPlaceholder ?? (
+              <>
+                {/* Student Cards */}
+                {students.length === 0 ? (
+                  <div
+                    role="status"
+                    className="flex flex-col items-center gap-3 py-12 text-center break-words [overflow-wrap:anywhere]"
                   >
-                    Previous
-                  </Button>
+                    <Search size={24} className="text-ink-subtle" />
+                    <strong>{searchTerm ? "No matches for “" + searchTerm + "”" : "No students found"}</strong>
+                    {activeFilters.length === 1 ? (
+                      <Button onClick={clearFilters}>Clear filters</Button>
+                    ) : searchTerm && !activeFilters.length ? (
+                      <Button onClick={clearSearch}>Show all students</Button>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className={toolbarStyles.results}>
+                    {groups.map(({ label, rows }) => (
+                      <section key={label}>
+                        {label && (
+                          <h2 className={toolbarStyles.heading}>
+                            {label} <span>{rows.length}</span>
+                          </h2>
+                        )}
+                        <div className={toolbarStyles.group}>
+                          {rows.map((student) => (
+                            <StudentRow
+                              key={student.id}
+                              student={student}
+                              saveScrollPosition={saveScrollPosition}
+                              isSelected={preview?.student.id === student.id}
+                              onClick={(e) => {
+                                const anchor = e.currentTarget;
+                                setPreview((current) => (current?.anchor === anchor ? null : { student, anchor }));
+                              }}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                )}
 
-                  <span className="text-sm text-gray-600 dark:text-gray-400">
-                    Page {currentPage}
-                  </span>
+                {/* Student Detail Popover (rendered at page level for correct positioning) */}
+                {preview && (
+                  <StudentDetailPopover
+                    key={preview.student.id}
+                    student={preview.student}
+                    anchor={preview.anchor}
+                    onClose={() => setPreview(null)}
+                    isMobile={isMobile}
+                    saveScrollPosition={saveScrollPosition}
+                  />
+                )}
 
-                  <Button
-                    onClick={() => setCurrentPage(p => p + 1)}
-                    disabled={!hasMorePages}
+                {/* Pagination */}
+                {(currentPage > 1 || hasMorePages) && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.3, duration: 0.3 }}
+                    className="flex items-center justify-center gap-2 sm:gap-4 py-4"
                   >
-                    Next
-                    <ChevronRight className="h-4 w-4 flex-shrink-0 text-ink-subtle" aria-hidden="true" />
-                  </Button>
-                </motion.div>
-              )}
-            </>
-          ))}
+                    <Button
+                      icon={ChevronLeft}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      disabled={currentPage === 1}
+                    >
+                      Previous
+                    </Button>
+
+                    <span className="text-sm text-gray-600 dark:text-gray-400">Page {currentPage}</span>
+
+                    <Button onClick={() => setCurrentPage((p) => p + 1)} disabled={!hasMorePages}>
+                      Next
+                      <ChevronRight className="h-4 w-4 flex-shrink-0 text-ink-subtle" aria-hidden="true" />
+                    </Button>
+                  </motion.div>
+                )}
+              </>
+            ))}
 
           {/* My Students View */}
-          {viewMode === 'my' && (
+          {viewMode === "my" && (
             <div className="flex-1 min-h-0 flex flex-col">
               <MyStudentsView
                 tutorId={selectedTutorId}
@@ -734,7 +782,7 @@ export default function StudentsPage() {
                 isMobile={isMobile}
                 mobileTab={myMobileTab}
                 onMobileTabChange={setMyMobileTab}
-                activeGroups={myGroups as ('payment_status' | 'grade_lang' | 'school' | 'day' | 'time_slot')[]}
+                activeGroups={myGroups as ("payment_status" | "grade_lang" | "school" | "day" | "time_slot")[]}
                 onGroupsChange={setMyGroups}
                 sortOption={mySort}
                 onSortChange={setMySort}
@@ -770,12 +818,8 @@ function RichPopoverHeader({ student, onClose }: { student: Student; onClose: ()
           <Users className="h-4 w-4 text-accent-ink" />
         </div>
         <div>
-          <h3 className="font-bold text-gray-900 dark:text-gray-100 text-sm">
-            {student.student_name}
-          </h3>
-          <p className="text-xs text-gray-500 font-mono">
-            {student.school_student_id || `#${student.id}`}
-          </p>
+          <h3 className="font-bold text-gray-900 dark:text-gray-100 text-sm">{student.student_name}</h3>
+          <p className="text-xs text-gray-500 font-mono">{student.school_student_id || `#${student.id}`}</p>
         </div>
       </div>
       <IconButton
@@ -793,257 +837,127 @@ function RichPopoverHeader({ student, onClose }: { student: Student; onClose: ()
 
 function RichPopoverContent({
   student,
-  isMobile,
   saveScrollPosition,
 }: {
   student: Student;
-  isMobile: boolean;
   saveScrollPosition: () => void;
 }) {
   // Use SWR hooks for caching (data persists between popover opens)
-  const { data: studentDetail, isLoading: loadingDetail } = useStudent(student.id);
-  const { data: recentSessions = [], isLoading: loadingSessions } = useStudentSessions(student.id, 20);
+
+  const {
+    data: recentSessions = [],
+    isLoading: loading,
+    error: sessionError,
+  } = useStudentSessions(student.id, "all");
   const { data: calendarEvents = [] } = useCalendarEvents(30);
 
-  const loading = loadingDetail || loadingSessions;
+  const now = sessionLocalTime();
+  const classes = student.overview?.classes ?? [];
+  const unavailable = loading ? "Loading…" : sessionError ? "Lessons unavailable" : null;
 
   // Filter upcoming tests for this student's school/grade
   const upcomingTests = useMemo(() => {
     const filtered = calendarEvents.filter((event: CalendarEvent) => {
       const schoolMatch = !event.school || event.school === student.school;
       const gradeMatch = !event.grade || event.grade === student.grade;
-      return schoolMatch && gradeMatch;
+      return (
+        schoolMatch &&
+        gradeMatch &&
+        event.start_date >= now.slice(0, 10) &&
+        (!event.academic_stream || event.academic_stream === student.academic_stream)
+      );
     });
-    return filtered.slice(0, 3);
-  }, [calendarEvents, student.school, student.grade]);
+    return filtered.sort((a, b) => a.start_date.localeCompare(b.start_date)).slice(0, 3);
+  }, [calendarEvents, student.school, student.grade, student.academic_stream, now]);
 
-  // Get active enrollment (latest by first_lesson_date, non-cancelled)
-  const activeEnrollment = useMemo(() => {
-    if (!studentDetail?.enrollments?.length) return null;
-    const sorted = [...studentDetail.enrollments].sort((a: Enrollment, b: Enrollment) => {
-      const dateA = a.first_lesson_date ? new Date(a.first_lesson_date).getTime() : 0;
-      const dateB = b.first_lesson_date ? new Date(b.first_lesson_date).getTime() : 0;
-      return dateB - dateA; // Latest first
-    });
-    return sorted.find((e: Enrollment) => e.payment_status !== 'Cancelled') || sorted[0];
-  }, [studentDetail]);
-
-  // Get last attended session
-  const lastSession = useMemo(() => {
-    return recentSessions.find(
-      (s) => s.session_status === 'Attended' || s.session_status === 'Attended (Make-up)'
-    ) || recentSessions[0];
-  }, [recentSessions]);
-
-  // Get next upcoming test
-  const nextTest = upcomingTests[0];
-
+  const { upcoming, past } = groupStudentSessions(recentSessions, now);
+  const next = upcoming[0];
+  const last = past.find(
+    (e) => !isHiddenSession(e) && ["Attended", "Attended (Make-up)"].includes(e.session_status),
+  );
+  const when = (value: string) =>
+    new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" }).format(
+      new Date(value + "T12:00:00"),
+    );
+  const contact = student.phone;
   return (
     <>
-      {/* Content */}
-      <div className="p-4 space-y-3 max-h-[400px] overflow-y-auto">
-        {/* School & Grade Badges */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {student.school && (
-            <span className="text-xs px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-gray-800 dark:text-amber-200">
-              {student.school}
-            </span>
-          )}
-          {student.grade && (
-            <GradeBadge className="text-xs px-2 py-0.5 rounded text-gray-800" grade={student.grade} langStream={student.lang_stream} />
-          )}
-          {student.academic_stream && (
-            <span className="text-xs px-2 py-0.5 rounded bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300">
-              {student.academic_stream}
-            </span>
-          )}
+      <div className={toolbarStyles.overview}>
+        <div className={toolbarStyles.info}>
+          <GradeBadge
+            grade={student.grade}
+            langStream={student.lang_stream}
+            className="px-1.5 py-0.5 text-xs rounded text-gray-800"
+          />
+          <span>{student.school}</span>
+          {student.academic_stream && <span>{student.academic_stream}</span>}
+          <State status={student.overview?.participation} />
         </div>
-
-        {/* Contact Info */}
-        <div className="flex flex-wrap gap-x-4 gap-y-1">
-          {(studentDetail?.contacts?.length ? studentDetail.contacts : student.contacts?.length ? student.contacts : student.phone ? [{ phone: student.phone, label: '' }] : []).map((c, i) => (
-            <div key={i} className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
-              <Phone className="h-3 w-3" />
-              <a href={`tel:${c.phone}`} className="font-mono hover:text-accent-ink hover:underline">
-                {c.phone}
-              </a>
-              {c.label && (
-                <span className="text-gray-500 dark:text-gray-400">({c.label})</span>
-              )}
-            </div>
-          ))}
-          {student.home_location && (
-            <div className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
-              <MapPin className="h-3 w-3" />
-              <span>{student.home_location}</span>
+        <section className={toolbarStyles.next}>
+          <h4>
+            <Calendar size={15} />
+            Next lesson
+          </h4>
+          {unavailable ??
+            (next ? (
+              <>
+                <strong>{when(next.session_date)}</strong> <span>{next.time_slot}</span>
+                <div>
+                  {next.tutor_name} at {next.location}
+                </div>
+              </>
+            ) : (
+              <span>No upcoming lessons</span>
+            ))}
+        </section>
+        <section>
+          <h4>Current enrollments</h4>
+          {classes.length ? (
+            classes.map((e) => (
+              <div key={e.id} className={toolbarStyles.enroll}>
+                <div>
+                  <strong>{e.tutor_name || "Unassigned"}</strong>
+                  <span>{e.enrollment_type}</span>
+                  <Badge tone={e.payment_status === "Paid" ? "success" : "warning"}>
+                    {e.payment_status === "Pending Payment" ? "Unpaid" : e.payment_status}
+                  </Badge>
+                </div>
+                <div>
+                  <span>
+                    {e.assigned_day} {e.assigned_time}
+                  </span>
+                  <span>Ends {shortDate(e.end)}</span>
+                </div>
+              </div>
+            ))
+          ) : (
+            <span>No current enrollment</span>
+          )}
+        </section>
+        <section className={toolbarStyles.facts}>
+          <div>
+            <span>Last attended</span>
+            <strong>{unavailable ?? (last ? when(last.session_date) : "None recorded")}</strong>
+          </div>
+          {contact && (
+            <div>
+              <span>Phone</span>
+              <strong>{contact}</strong>
             </div>
           )}
-        </div>
-
-        {/* Loading State */}
-        {loading && (
-          <div className="flex items-center justify-center py-4">
-            <Loader2 className="h-5 w-5 animate-spin text-accent-ink" />
-            <span className="ml-2 text-xs text-gray-500">Loading...</span>
-          </div>
-        )}
-
-        {/* Current Enrollment Section */}
-        {!loading && (
-          <div className="border-t border-[#d4a574]/20 pt-3">
-            <h4 className="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
-              Current Enrollment
-            </h4>
-            {activeEnrollment ? (
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1.5 text-xs">
-                  <User className="h-3 w-3 text-blue-600" />
-                  <span className="text-gray-700 dark:text-gray-300">
-                    <span className="font-medium">{activeEnrollment.tutor_name || 'Unassigned'}</span>
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs">
-                  <Clock className="h-3 w-3 text-amber-700" />
-                  <span className="text-gray-700 dark:text-gray-300">
-                    {activeEnrollment.assigned_day || 'TBD'} {activeEnrollment.assigned_time || ''}
-                    {activeEnrollment.location && <span className="text-gray-500"> @ {activeEnrollment.location}</span>}
-                  </span>
-                </div>
-                {/* Enrollment Type */}
-                {activeEnrollment.enrollment_type && (
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <Tag className={cn(
-                      "h-3 w-3",
-                      activeEnrollment.enrollment_type === 'Trial' ? 'text-blue-600' :
-                      activeEnrollment.enrollment_type === 'One-Time' ? 'text-purple-600' :
-                      'text-green-700'
-                    )} />
-                    <span className={cn(
-                      activeEnrollment.enrollment_type === 'Trial'
-                        ? "text-blue-600 dark:text-blue-400"
-                        : activeEnrollment.enrollment_type === 'One-Time'
-                        ? "text-purple-600 dark:text-purple-400"
-                        : "text-green-700 dark:text-green-400"
-                    )}>
-                      {activeEnrollment.enrollment_type}
-                    </span>
-                  </div>
-                )}
-                {(() => {
-                  const displayStatus = getDisplayPaymentStatus(activeEnrollment);
-                  return (
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <CreditCard className={cn(
-                        "h-3 w-3",
-                        displayStatus === 'Paid' ? 'text-green-700' :
-                        displayStatus === 'Overdue' ? 'text-red-600' :
-                        'text-amber-700'
-                      )} />
-                      <span className={cn(
-                        "font-medium",
-                        displayStatus === 'Paid' ? 'text-green-700' :
-                        displayStatus === 'Overdue' ? 'text-red-600' :
-                        displayStatus === 'Pending Payment' ? 'text-amber-700' :
-                        'text-gray-500'
-                      )}>
-                        {displayStatus}
-                      </span>
-                      {activeEnrollment.lessons_paid && (
-                        <span className="text-gray-500">({activeEnrollment.lessons_paid} lessons)</span>
-                      )}
-                    </div>
-                  );
-                })()}
-                {activeEnrollment.first_lesson_date && (
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <Calendar className="h-3 w-3 text-purple-600" />
-                    <span className="text-gray-700 dark:text-gray-300">
-                      Started: {formatShortDate(activeEnrollment.first_lesson_date)}
-                    </span>
-                  </div>
-                )}
+        </section>
+        {!!upcomingTests.length && (
+          <section className={toolbarStyles.tests}>
+            <h4>Upcoming tests</h4>
+            {upcomingTests.map((test) => (
+              <div key={test.id}>
+                <time dateTime={test.start_date}>{when(test.start_date)}</time>
+                <span>{test.title}</span>
               </div>
-            ) : (
-              <p className="text-xs text-gray-500 italic">No current enrollment</p>
-            )}
-          </div>
-        )}
-
-        {/* Last Session Section */}
-        {!loading && (
-          <div className="border-t border-[#d4a574]/20 pt-3">
-            <h4 className="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
-              Last Session
-            </h4>
-            {lastSession ? (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-gray-700 dark:text-gray-300">
-                    {formatShortDate(lastSession.session_date)}
-                  </span>
-                  <span className={cn(
-                    "text-[11px] px-1.5 py-0.5 rounded font-medium",
-                    lastSession.session_status === 'Attended' || lastSession.session_status === 'Attended (Make-up)'
-                      ? 'bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300'
-                      : lastSession.session_status === 'Cancelled'
-                      ? 'bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300'
-                      : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
-                  )}>
-                    {lastSession.session_status}
-                  </span>
-                </div>
-                {lastSession.performance_rating && (
-                  <div className="flex items-center gap-1">
-                    <span className="text-sm">{lastSession.performance_rating}</span>
-                  </div>
-                )}
-                {lastSession.notes && (
-                  <p className="text-[11px] text-gray-500 dark:text-gray-400 line-clamp-2 italic">
-                    &ldquo;{lastSession.notes}&rdquo;
-                  </p>
-                )}
-              </div>
-            ) : (
-              <p className="text-xs text-gray-500 italic">No sessions yet</p>
-            )}
-          </div>
-        )}
-
-        {/* Upcoming Test Section */}
-        {!loading && (
-          <div className="border-t border-[#d4a574]/20 pt-3">
-            <h4 className="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">
-              Upcoming Tests
-            </h4>
-            {nextTest ? (
-              <div className="space-y-1">
-                {upcomingTests.map((test) => {
-                  const daysUntil = getDaysUntil(test.start_date);
-                  return (
-                    <div key={test.id} className="flex items-center gap-2 text-xs">
-                      <Calendar className="h-3 w-3 text-red-600 flex-shrink-0" />
-                      <span className="text-gray-700 dark:text-gray-300 truncate flex-1">
-                        {test.title}
-                      </span>
-                      <span className={cn(
-                        "text-[11px] px-1.5 py-0.5 rounded font-medium whitespace-nowrap",
-                        daysUntil <= 3 ? 'bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300' :
-                        daysUntil <= 7 ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300' :
-                        'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
-                      )}>
-                        {daysUntil === 0 ? 'Today' : daysUntil === 1 ? 'Tomorrow' : `in ${daysUntil}d`}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-xs text-gray-500 italic">No upcoming tests</p>
-            )}
-          </div>
+            ))}
+          </section>
         )}
       </div>
-
       {/* Footer */}
       <div className="px-4 py-3 border-t border-[#d4a574]/30">
         <Link
@@ -1062,137 +976,92 @@ function RichPopoverContent({
   );
 }
 
-// Simple StudentCard component (popover logic lifted to page level)
-const StudentCard = memo(function StudentCard({
+const shortDate = (value: string) =>
+  new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date(value + "T12:00:00"));
+const StudentRow = memo(function StudentRow({
   student,
-  index,
-  isMobile,
   isSelected,
   saveScrollPosition,
   onClick,
 }: {
   student: Student;
-  index: number;
-  isMobile: boolean;
   isSelected: boolean;
   saveScrollPosition: () => void;
-  onClick: (e: React.MouseEvent) => void;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
+  const id = student.school_student_id || "#" + student.id;
+  const classes = student.overview?.classes ?? [];
   return (
-    <motion.div
-      onClick={onClick}
-      initial={{ opacity: 0, x: -20 }}
-      animate={{ opacity: 1, x: 0 }}
-      transition={{
-        delay: isMobile ? 0 : Math.min(index * 0.02, 0.2),
-        duration: 0.2,
-        ease: "easeOut"
-      }}
-      className={cn(
-        "relative rounded-lg cursor-pointer transition-colors overflow-hidden flex bg-card border border-line hover:border-line-strong",
-        isSelected && "ring-2 ring-primary"
-      )}
-    >
-      {/* Main content */}
-      <div className="flex-1 p-3 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Student ID */}
-          <span className="text-xs text-gray-500 dark:text-gray-400 font-mono whitespace-nowrap">
-            {student.school_student_id || `#${student.id}`}
-          </span>
-          {/* Student Name */}
-          <span className="font-semibold text-gray-900 dark:text-gray-100 truncate">
-            {student.student_name}
-          </span>
-          {/* Grade Badge */}
+    <div className={toolbarStyles.row} data-preview={isSelected}>
+      <Link
+        className={toolbarStyles.profile}
+        href={"/students/" + student.id}
+        onClick={saveScrollPosition}
+        prefetch={false}
+      >
+        <span className={toolbarStyles.identifier}>{id}</span>
+        <span className={toolbarStyles.person}>{student.student_name}</span>
+        <span className={toolbarStyles.branch}>{student.home_location}</span>
+        <span className={toolbarStyles.details}>
           {student.grade && (
-            <GradeBadge className="text-[11px] px-1.5 py-0.5 rounded text-gray-800 whitespace-nowrap" grade={student.grade} langStream={student.lang_stream} />
+            <GradeBadge
+              grade={student.grade}
+              langStream={student.lang_stream}
+              className="text-xs rounded px-1.5 py-0.5 text-gray-800"
+            />
           )}
-          {/* School Badge */}
-          {student.school && (
-            <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-gray-800 dark:text-amber-200 whitespace-nowrap hidden sm:inline">
-              {student.school}
+          <span className={toolbarStyles.schoolName}>{student.school}</span>
+        </span>
+        <span className={toolbarStyles.instructors}>
+          {student.overview?.participation !== "Active" ? (
+            <State status={student.overview?.participation} />
+          ) : classes.length ? (
+            <>
+              <User size={15} aria-hidden="true" />
+              <span>{[...new Set(classes.map((e) => e.tutor_name || "Unassigned"))].join(", ")}</span>
+            </>
+          ) : (
+            <span className="text-ink-subtle">
+              {student.overview?.next_start
+                ? "Starts " + shortDate(student.overview.next_start)
+                : "No current enrollment"}
             </span>
           )}
-          {/* View Link */}
-          <Link
-            href={`/students/${student.id}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              saveScrollPosition();
-            }}
-            className="flex items-center gap-1 text-xs px-2 py-1 rounded bg-accent-ink/10 hover:bg-accent-ink/20 text-accent-ink font-medium whitespace-nowrap transition-colors flex-shrink-0 ml-auto"
-          >
-            <span className="hidden sm:inline">View</span>
-            <ExternalLink className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-        {/* Location */}
-        {student.home_location && (
-          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 truncate">
-            {student.home_location}
-          </p>
-        )}
-      </div>
-
-      {/* Enrollment count. Nearly every student has one, so the count is quiet,
-          and it only takes a colour when it's zero, which is the case worth
-          noticing. */}
-      <div
-        className={cn(
-          "w-10 sm:w-12 flex-shrink-0 flex flex-col items-center justify-center border-l border-line",
-          student.enrollment_count && student.enrollment_count > 0
-            ? "text-ink-subtle"
-            : "text-amber-700 dark:text-amber-400"
-        )}
-        title={`${student.enrollment_count || 0} enrollment${student.enrollment_count === 1 ? "" : "s"}`}
-      >
-        <BookOpen className="h-4 w-4 mb-0.5" aria-hidden="true" />
-        <span className="text-xs font-semibold tabular-nums">
-          {student.enrollment_count || 0}
         </span>
-      </div>
-    </motion.div>
+      </Link>
+      <button
+        className={toolbarStyles.preview}
+        aria-haspopup="dialog"
+        aria-expanded={isSelected}
+        aria-label={"Preview " + student.student_name + " " + id}
+        title="Preview"
+        onClick={onClick}
+      >
+        <Eye size={17} />
+        <span>Preview</span>
+      </button>
+    </div>
   );
 });
 
 // StudentDetailPopover component (follows SessionDetailPopover pattern)
 function StudentDetailPopover({
   student,
-  isOpen,
+  anchor,
   onClose,
-  clickPosition,
   isMobile,
   saveScrollPosition,
 }: {
   student: Student;
-  isOpen: boolean;
+  anchor: HTMLButtonElement;
   onClose: () => void;
-  clickPosition: { x: number; y: number } | null;
   isMobile: boolean;
   saveScrollPosition: () => void;
 }) {
-  // Virtual reference based on click position
-  const virtualReference = useMemo(() => {
-    if (!clickPosition) return null;
-    return {
-      getBoundingClientRect: () => ({
-        x: clickPosition.x,
-        y: clickPosition.y,
-        top: clickPosition.y,
-        left: clickPosition.x,
-        bottom: clickPosition.y,
-        right: clickPosition.x,
-        width: 0,
-        height: 0,
-        toJSON: () => ({}),
-      }),
-    };
-  }, [clickPosition]);
-
   const asSheet = useAsSheet();
-  const { refs, floatingStyles, context } = useFloating({
-    open: isOpen,
+  const { refs, floatingStyles, context } = useFloating<HTMLButtonElement>({
+    open: true,
+    elements: { reference: anchor },
     onOpenChange: (open) => {
       if (!open) onClose();
     },
@@ -1209,39 +1078,113 @@ function StudentDetailPopover({
   // On a phone the popover is a sheet along the bottom of the screen.
   const sheet = usePopoverSheet(asSheet, floatingStyles, onClose);
 
-  // Use setPositionReference for virtual references (not elements.reference)
-  useEffect(() => {
-    if (virtualReference) {
-      refs.setPositionReference(virtualReference);
-    }
-  }, [virtualReference, refs]);
-
   // A sheet leaves taps outside it to its own backdrop.
   const dismiss = useDismiss(context, { outsidePress: !asSheet });
   const { getFloatingProps } = useInteractions([dismiss]);
 
-  if (!isOpen) return null;
-
   return (
     <FloatingPortal>
-      <PopoverShell
-        sheet={sheet}
-        floatingRef={refs.setFloating}
-        floatingProps={getFloatingProps()}
-        inset={false}
-        className={cn(
-          "bg-paper border-2 border-line-strong shadow-xl",
-          sheet.asSheet ? sheet.sheetClass : "w-80 rounded-lg",
-          !sheet.asSheet && !isMobile && "paper-texture"
-        )}
-        header={<RichPopoverHeader student={student} onClose={sheet.close} />}
-      >
-        <RichPopoverContent
-          student={student}
-          isMobile={isMobile}
-          saveScrollPosition={saveScrollPosition}
-        />
-      </PopoverShell>
+      <FloatingFocusManager context={context} modal={asSheet} returnFocus={refs.domReference}>
+        <PopoverShell
+          sheet={sheet}
+          floatingRef={refs.setFloating}
+          floatingProps={getFloatingProps({ role: "dialog", "aria-label": student.student_name })}
+          inset={false}
+          className={cn(
+            "bg-paper border-2 border-line-strong shadow-xl",
+            sheet.asSheet ? sheet.sheetClass : "w-[360px] max-w-full rounded-lg",
+            !sheet.asSheet && !isMobile && "paper-texture",
+          )}
+          header={<RichPopoverHeader student={student} onClose={sheet.close} />}
+        >
+          <RichPopoverContent student={student} saveScrollPosition={saveScrollPosition} />
+        </PopoverShell>
+      </FloatingFocusManager>
     </FloatingPortal>
+  );
+}
+
+function State({ status }: { status?: ParticipationFilter }) {
+  return !status || status === "Active" ? null : (
+    <Badge tone={status === "Paused" ? "warning" : "neutral"}>{status}</Badge>
+  );
+}
+function Pick({
+  label,
+  options,
+  values,
+  change,
+}: {
+  label: string;
+  options: string[];
+  values: string[];
+  change: (values: string[]) => void;
+}) {
+  const [open, toggle] = useState(false),
+    [q, query] = useState("");
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const hide = (e: Event) => {
+      if (e.target instanceof Node && !ref.current?.contains(e.target)) toggle(false);
+    };
+    document.addEventListener("pointerdown", hide);
+    document.addEventListener("focusin", hide);
+    return () => {
+      document.removeEventListener("pointerdown", hide);
+      document.removeEventListener("focusin", hide);
+    };
+  }, [open]);
+  const shown = options.filter((s) => s.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div
+      ref={ref}
+      className={toolbarStyles.pick}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          toggle(false);
+          ref.current?.querySelector("button")?.focus();
+        }
+      }}
+    >
+      <Button
+        size="sm"
+        aria-label={label}
+        aria-expanded={open}
+        onClick={() => {
+          query("");
+          toggle(!open);
+        }}
+      >
+        {label}
+        {values.length > 0 && <span className={toolbarStyles.counter}>{values.length}</span>}
+        <ChevronDown size={13} />
+      </Button>
+      {open && (
+        <div className={toolbarStyles.list}>
+          {label === "School" && (
+            <Input
+              size="sm"
+              placeholder="Find a school"
+              aria-label="Find a school"
+              autoFocus
+              value={q}
+              onChange={(e) => query(e.target.value)}
+            />
+          )}
+          {!shown.length && <p>No schools found</p>}
+          {shown.map((s) => (
+            <label key={s}>
+              <input
+                type="checkbox"
+                checked={values.includes(s)}
+                onChange={(e) => change(e.target.checked ? [...values, s] : values.filter((v) => v !== s))}
+              />
+              {s}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

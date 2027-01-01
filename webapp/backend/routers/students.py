@@ -6,8 +6,10 @@ import re
 from datetime import date, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func, select, or_, cast, Integer
-from typing import List, Optional
+from sqlalchemy import case, func, select, or_, cast, Integer
+from typing import List, Optional, Literal
+from constants import hk_now
+from services.student_directory import participation_for_list, student_overviews
 from database import get_db
 from billing.guards import billing_metadata, annotate_billing_response
 from models import Student, Enrollment, Tutor, StudentCoupon
@@ -227,6 +229,13 @@ def get_students(
     academic_stream: Optional[str] = Query(None, description="Filter by academic stream (Science/Arts)"),
     lang_stream: Optional[str] = Query(None, description="Filter by language stream (e.g. 'C' or 'E')"),
     tutor_id: Optional[int] = Query(None, description="Filter to students whose latest active Regular enrollment is with this tutor (matches dashboard charts)"),
+    id_branch: Optional[Literal["MSA", "MSB"]] = Query(None),
+    rank_id_matches: bool = False,
+    grades: Optional[List[str]] = Query(None),
+    schools: Optional[List[str]] = Query(None),
+    current_tutor_id: Optional[int] = Query(None, gt=0),
+    participation: Optional[Literal["Active", "Paused", "Terminated"]] = Query(None),
+    include_overview: bool = False,
     sort_by: Optional[str] = Query(None, description="Sort field: id, name, school, grade"),
     sort_order: Optional[str] = Query("desc", description="Sort order: asc or desc"),
     limit: int = Query(100, ge=1, le=500, description="Maximum number of results"),
@@ -242,6 +251,12 @@ def get_students(
     - **school**: Filter by school name
     - **location**: Filter by home location (student.home_location)
     - **academic_stream**: Filter by academic stream for F4-F6 students
+    - **id_branch**: Match the full student ID at this home branch within the selected scope.
+    - **rank_id_matches**: Sort exact numeric IDs before partial IDs and other matches.
+    - **grades**, **schools**: Repeat each parameter for additional choices.
+    - **current_tutor_id**: Match any current class, including simultaneous enrollments.
+    - **participation**: Active, Paused or Terminated as shown on the student profile.
+    - **include_overview**: Include current classes, the next start and participation.
     - **tutor_id**: Filter to students whose *latest active Regular* enrollment
       is with this tutor — same active-enrollment logic as
       `/enrollments/active`, intersected with the tutor. When `location` is
@@ -282,8 +297,12 @@ def get_students(
         is_office_ip(request, db)
     )
 
-    # Apply filters
-    if search:
+    # A branch code narrows the existing scope, including for dashboard links.
+    if id_branch:
+        if not search or not re.fullmatch(r"[0-9]+", search):
+            return []
+        query = query.filter(Student.home_location == id_branch, Student.school_student_id == search)
+    elif search:
         # Base search fields
         search_conditions = [
             Student.student_name.ilike(f"%{search}%"),
@@ -303,6 +322,11 @@ def get_students(
 
     if school:
         query = query.filter(Student.school == school)
+
+    if grades:
+        query = query.filter(Student.grade.in_(grades))
+    if schools:
+        query = query.filter(Student.school.in_(schools))
 
     # When tutor_id is set, location scopes the *enrollment* location via
     # the active-enrollment helper (mirrors useAllStudents(selectedLocation))
@@ -325,6 +349,34 @@ def get_students(
             return []
         query = query.filter(Student.id.in_(matching_ids))
 
+    today = hk_now().date()
+    states = None
+    if current_tutor_id or participation:
+        candidates = query.with_entities(Student.id)
+        if current_tutor_id:
+            candidates = candidates.filter(Student.id.in_(select(Enrollment.student_id).where(
+                Enrollment.tutor_id == current_tutor_id, Enrollment.first_lesson_date <= today,
+                Enrollment.payment_status != "Cancelled",
+            )))
+        ids = [sid for sid, in candidates]
+        if current_tutor_id:
+            matching = student_overviews(db, ids, today, current_tutor_id)
+            ids = [sid for sid, summary in matching.items() if summary.classes]
+        if participation:
+            states = participation_for_list(db, ids, today)
+            ids = [sid for sid in ids if states[sid] == participation]
+        if not ids:
+            return []
+        query = query.filter(Student.id.in_(ids))
+
+    # Rank the entire result before pagination, preserving the chosen sort within each group.
+    if rank_id_matches and not id_branch and search and re.fullmatch(r"[0-9]+", search):
+        query = query.order_by(case(
+            (Student.school_student_id == search, 0),
+            (Student.school_student_id.like(f"%{search}%"), 1),
+            else_=2,
+        ))
+
     # Apply sorting
     sort_columns = {
         "id": Student.id,
@@ -338,14 +390,26 @@ def get_students(
     else:
         query = query.order_by(sort_column.desc())
 
+    if sort_column is not Student.id:
+        query = query.order_by(Student.id)
+
     # Apply pagination
     students_with_counts = query.offset(offset).limit(limit).all()
+
+    if include_overview:
+        page_ids = [student.id for student, _ in students_with_counts]
+        summaries = student_overviews(db, page_ids, today)
+        if states is None:
+            states = participation_for_list(db, page_ids, today)
 
     # Build response with enrollment counts (now fetched in a single query)
     result = []
     for student, enrollment_count in students_with_counts:
         student_data = StudentResponse.model_validate(student)
         student_data.enrollment_count = enrollment_count
+        if include_overview:
+            student_data.overview = summaries[student.id]
+            student_data.overview.participation = states[student.id]
         # Redact phone if not allowed
         if not can_see_phone:
             student_data.phone = None

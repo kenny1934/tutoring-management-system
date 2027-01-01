@@ -353,11 +353,13 @@ export function useCalendarEvents(daysAhead: number = 30, includePast: boolean =
  * Hook for fetching students list with filters
  * Returns cached data immediately, then revalidates in background
  */
-export function useStudents(filters?: StudentFilters) {
+export function useStudents(filters?: StudentFilters, options?: { keepPreviousData: boolean }) {
   const key = filters ? ['students', JSON.stringify(filters)] : ['students'];
   return useSWR<Student[]>(
     key,
-    () => studentsAPI.getAll(filters)  );
+    () => studentsAPI.getAll(filters),
+    options
+  );
 }
 
 /**
