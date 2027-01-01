@@ -748,3 +748,103 @@ def test_previously_unrecognised_failure_allows_either_existing_action(env, monk
         assert response.status_code == 200, response.text
         assert response.json()['reconciliation']['retry_file']['payment_count'] == 1
         assert client.post(url + '/follow-up', json=manual_request(response.json())).status_code == 409
+
+
+def direct_receipt(client, payment, stage):
+    info = client.get(f'/api/billing/payments/{payment.id}').json()
+    assert info['receipt_bank_file']['stage'] == stage
+    return (f'/api/billing/autopay/manual/101/{payment.id}',
+            dict(expected_version=payment.version, amount=info['review']['period']['total_fee'],
+                 method='bank_transfer', payment_date='2026-11-16', idempotency_key='direct-receipt',
+                 bank_file=info['receipt_bank_file']))
+
+
+@pytest.mark.parametrize('last', [True, False])
+def test_direct_receipt_replaces_only_prepared_file_once(env, last):
+    client, db, _, payment = env
+    other = None if last else clone_payment_for_student(db, payment, 201)
+    old, _ = prepared(client)
+    url, body = direct_receipt(client, payment, 'prepared')
+    assert body['bank_file']['removes_file'] is last
+    bad = client.post(url, json={**body, 'amount': 1})
+    assert bad.status_code in (400, 422)
+    assert db.get(BankRun, old['id']).status == 'prepared'
+    assert db.query(BankRunClaim).count() == old['payment_count']
+    paid = client.post(url, json=body)
+    assert paid.status_code == 200, paid.text
+    assert client.post(url, json=body).json() == paid.json()
+    assert payment.received_method == 'bank_transfer'
+    assert db.get(BankRun, old['id']).status == 'discarded'
+    assert client.get(f"/api/billing/autopay/runs/{old['id']}/file").status_code == 409
+    assert db.get(BankRunClaim, payment.id) is None
+    assert db.query(BankRun).count() == (1 if last else 2)
+    if other:
+        replacement = db.get(BankRun, db.get(BankRunClaim, other.id).run_id)
+        assert replacement.status == 'prepared'
+        assert client.get(f'/api/billing/autopay/runs/{replacement.id}').json()['replaces_run_id'] == old['id']
+        assert replacement.content_hash != old['content_hash']
+        assert replacement.export_snapshot['payment_count'] == 1
+        assert replacement.export_snapshot['rows'][0]['payment_id'] == other.id
+        assert replacement.export_snapshot['total_amount'] == replacement.export_snapshot['rows'][0]['amount']
+        assert client.get(f'/api/billing/autopay/runs/{replacement.id}/file').status_code == 200
+        assert other.status == 'Pending Payment'
+
+
+def test_submitted_transfer_keeps_evidence_and_only_holds_paid_contract(env, monkeypatch):
+    client, db, _, payment = env
+    other = clone_payment_for_student(db, payment, 201)
+    run, _ = prepared(client)
+    url, body = direct_receipt(client, payment, 'prepared')
+    run, _ = submitted(client, run)
+    assert client.post(url, json=body).status_code == 409
+    url, body = direct_receipt(client, payment, 'submitted')
+    assert client.post(url, json=body).status_code == 200
+    assert db.get(BankRunClaim, payment.id).run_id == run['id']
+    monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 23))
+    run = client.get(f"/api/billing/autopay/runs/{run['id']}").json()
+    review = uploaded(client, run, report_for(run))
+    assert review['can_confirm'] and review['ready_count'] == review['review_count'] == 1
+    assert confirm(client, review)[0].status_code == 200
+    assert payment.received_method == 'bank_transfer' and other.received_method == 'autopay'
+    assert db.query(BillingOperation).filter_by(kind='paid').count() == 2
+
+
+@pytest.mark.parametrize('retry', [True, False])
+def test_rejected_direct_receipt_removes_retry(env, monkeypatch, retry):
+    monkeypatch.setattr('routers.billing_workflow.today', lambda: date(2026, 11, 30))
+    client, db, _, payment = env
+    run = rejected_collection(client, monkeypatch)
+    if retry:
+        run = follow(client, run, 'prepare_retry', [payment.id]).json()
+    url, data = direct_receipt(client, payment, 'retry' if retry else 'rejected')
+    response = client.post(url, json=data)
+    assert response.status_code == 200, response.text
+    current = client.get(f"/api/billing/autopay/runs/{run['id']}").json()['reconciliation']
+    assert not current['retry_file'] and not current['rows'][0]['retryable']
+
+
+def test_direct_receipt_cannot_override_collected_result(env, monkeypatch):
+    client, db, _, payment = env
+    run, _ = submitted(client, prepared(client)[0])
+    url, body = direct_receipt(client, payment, 'submitted')
+    monkeypatch.setattr('routers.billing_bank_runs.today', lambda: date(2026, 11, 30))
+    monkeypatch.setattr('routers.billing_workflow.today', lambda: date(2026, 11, 30))
+    report = uploaded(client, run, report_for(run))
+    assert report['can_confirm']
+    info = client.get(f'/api/billing/payments/{payment.id}').json()
+    assert info['batch_action_issue'] and not info.get('receipt_bank_file')
+    assert client.post(url, json=body).status_code == 409
+    assert payment.status == 'Pending Payment'
+
+
+def test_direct_receipt_requires_admin_even_after_review(env):
+    client, db, actor, payment = env
+    run, _ = prepared(client)
+    url, body = direct_receipt(client, payment, 'prepared')
+    actor.role = 'Super Admin'
+    headers = {'X-Effective-Role': 'Supervisor'}
+    info = client.get(f'/api/billing/payments/{payment.id}', headers=headers)
+    assert info.status_code == 200 and not info.json().get('receipt_bank_file')
+    assert client.post(url, json=body, headers=headers).status_code == 403
+    assert payment.status == 'Pending Payment'
+    assert db.get(BankRunClaim, payment.id).run_id == run['id']

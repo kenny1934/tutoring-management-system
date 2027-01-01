@@ -10,7 +10,9 @@ import { FeeMessageContent } from '@/components/enrollments/FeeMessageContent';
 import { shareOrCopy, useCanShare } from '@/lib/share';
 import { StudentInfoBadges } from '@/components/ui/student-info-badges';
 import { Modal } from '@/components/ui/modal';
-import { ReceiptMethod, PaymentScopeNotice, receiptMethodLabels } from './ReceiptMethod';
+import { refreshAutopayViews } from '@/lib/billing-bank-runs';
+import { ReceiptUpload, type UploadConfirmation } from './ReceiptUpload';
+import { ReceiptMethod, PaymentScopeNotice, BankFileNotice, receiptConfirmation, receiptMethodLabels } from './ReceiptMethod';
 import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { useAuth } from '@/contexts/AuthContext';
 import { ReceiptCouponCheck, DuplicateReceiptCheck } from './ReceiptChecks';
@@ -57,7 +59,7 @@ export function BillingPayments({ action, onActionClose, presentation = 'default
   const detail = details.data?.student_id === studentId && details.data?.id === selected ? details.data : null;
   const trigger = useRef<HTMLButtonElement | null>(null);
 
-  const content = <>{details.error ? <div role="alert" className="space-y-2 text-sm"><p>Could not load this payment.</p><Button onClick={() => details.mutate()}>Retry payment</Button></div> : !detail ? <p role="status" className="text-sm text-ink-subtle">Loading payment…</p> : <PaymentContent onWrite={inline ? undefined : trackWrite} action={action} onActionClose={onActionClose} presentation={presentation} key={`${scope}:${detail.id}:${canWrite}:${action ?? 'summary'}`} detail={detail} receiptTask={receiptTask} mode={mode} receiptFooter={receiptFooter} onReceiptSaved={onReceiptSaved} onNextReceipt={onNextReceipt} nextReceiptDisabled={nextReceiptDisabled} receiptEndMessage={receiptEndMessage} sourceBlocked={sourceBlocked} canWrite={canWrite} onBusyChange={onBusyChange} onOpenEnrollment={onOpenEnrollment} onUpdate={async (next, changed) => { await details.mutate(next, false); if (changed) { void list.mutate().catch(() => {}); void refreshCache(key => Array.isArray(key) && ['billing-receipts', 'billing-receipts-count', 'billing-coupons', 'billing-autopay'].includes(key[0])).catch(() => {}); onChanged(); } else { await list.mutate(); } }} />}</>;
+  const content = <>{details.error ? <div role="alert" className="space-y-2 text-sm"><p>Could not load this payment.</p><Button onClick={() => details.mutate()}>Retry payment</Button></div> : !detail ? <p role="status" className="text-sm text-ink-subtle">Loading payment…</p> : <PaymentContent onWrite={inline ? undefined : trackWrite} action={action} onActionClose={onActionClose} presentation={presentation} key={`${scope}:${detail.id}:${canWrite}:${action ?? 'summary'}`} detail={detail} receiptTask={receiptTask} mode={mode} receiptFooter={receiptFooter} onReceiptSaved={onReceiptSaved} onNextReceipt={onNextReceipt} nextReceiptDisabled={nextReceiptDisabled} receiptEndMessage={receiptEndMessage} sourceBlocked={sourceBlocked} canWrite={canWrite} onBusyChange={onBusyChange} onOpenEnrollment={onOpenEnrollment} onUpdate={async (next, changed) => { await details.mutate(next, false); if (changed) { void list.mutate().catch(() => {}); void refreshCache(key => Array.isArray(key) && ['billing-receipts', 'billing-receipts-count', 'billing-coupons', 'billing-autopay', 'billing-unfinished-bank-runs', 'billing-renewal-queue', 'renewal-queue-counts'].includes(key[0])).catch(() => {}); onChanged(); } else { await list.mutate(); } }} />}</>;
 
   return <section className="space-y-3" aria-label="Student payments">
     {!inline && <>{list.error && <div role="alert" className="flex flex-wrap gap-2 text-sm"><p>Could not load payments.</p><Button size="sm" onClick={() => list.mutate()}>Retry</Button></div>}
@@ -127,10 +129,14 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
     && detail.version === chargeVersion && newChargeTotal > 0 && !detail.batch_action_issue;
   const [date, setDate] = useState(localToday);
   const autopay = detail.review.period.collection.method === 'autopay';
-  const [choice, setChoice] = useState<{ version: number; autopay: boolean; method: BillingReceiptMethod } | null>(null);
-  const method = choice?.version === detail.version && choice.autopay === autopay
+  const bankFile = autopay && detail.batch_action_issue ? detail.receipt_bank_file : undefined;
+  const receiptHeld = !!detail.batch_action_issue && !bankFile;
+  const receiptScope = JSON.stringify([detail.version, autopay, bankFile]);
+  const [choice, setChoice] = useState<{ scope: string; method: BillingReceiptMethod; upload?: boolean } | null>(null);
+  const method = choice?.scope === receiptScope
     ? choice.method : autopay ? 'autopay' : 'bank_transfer';
-  const setMethod = (method: BillingReceiptMethod) => setChoice({ version: detail.version, autopay, method });
+  const setMethod = (method: BillingReceiptMethod) => setChoice({ scope: receiptScope, method });
+  const confirmingUpload = choice?.scope === receiptScope && !!choice.upload;
   const receiptFormId = useId();
   const receiptInput = useRef<HTMLInputElement | null>(null);
   const [receipt, setReceipt] = useState('');
@@ -165,7 +171,7 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
   const currentCopyFeedback = copyFeedback?.key === messageProof ? copyFeedback.value : null;
   useEffect(() => { setCopyFeedback(current => current?.key === messageProof ? current : null); }, [messageProof]);
 
-  async function run(kind: 'copy' | 'copy_saved' | 'sent' | 'paid' | 'refresh' | 'receipt' | 'undo' | 'cancel' | 'charges', copyLanguage = language, copyText?: string) {
+  async function run(kind: 'copy' | 'copy_saved' | 'sent' | 'paid' | 'refresh' | 'receipt' | 'undo' | 'cancel' | 'charges' | 'upload', copyLanguage = language, copyText?: string, upload?: UploadConfirmation) {
     const reading = kind === 'copy' || kind === 'copy_saved' || kind === 'refresh';
     const replayPaid = kind === 'paid' && !!pendingPaid.current;
     if ((sourceBlocked && !reading && !replayPaid) || running.current || busy || (!reading && (!auth.isAdmin || !canWrite))) return;
@@ -174,10 +180,31 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
     let checkedPayment = detail;
     let writingPaid = false;
     try {
-      if (reading) {
+      if (kind === 'upload') {
+        if (!confirmingUpload || !safe || paymentRetry || !upload || !bankFile ||
+          (bankFile.stage !== 'prepared' && bankFile.stage !== 'retry')) return;
+        const request = { expected_version: bankFile.version, idempotency_key: crypto.randomUUID() };
+        if (bankFile.stage === 'retry') {
+          if (!upload.summary) return;
+          await billingAPI.bankFollowUp(bankFile.run_id, { ...request, action: 'submit_retry',
+            expected_summary: upload.summary, payment_ids: [], reason: '' }, abort.signal);
+        } else {
+          await billingAPI.submitBankRun(bankFile.run_id, { ...request, bank_batch_no: upload.batch || null }, abort.signal);
+        }
+        refreshAutopayViews();
+      }
+      if (reading || kind === 'upload') {
         const fresh = await billingAPI.payment(detail.id, tutorId, abort.signal);
         if (abort.signal.aborted || current.current !== identity) return;
         if (fresh.id !== detail.id || fresh.student_id !== detail.student_id) throw new Error('Could not verify this payment. Refresh before continuing.');
+        if (kind === 'upload') {
+          const next = fresh.receipt_bank_file;
+          if (fresh.version !== detail.version || !next || next.run_id !== bankFile?.run_id ||
+            next.stage !== 'submitted' || next.version <= bankFile.version) {
+            throw new Error('Upload saved. Refresh the payment to check its status.');
+          }
+          setChoice({ scope: JSON.stringify([fresh.version, true, next]), method });
+        }
         checkedPayment = fresh;
         await onUpdate(fresh);
         if (abort.signal.aborted || current.current !== identity) return;
@@ -199,7 +226,7 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
         return;
       }
       if (!replayPaid && (!safe || detail.status === 'Cancelled' || (kind === 'sent' && !canCopy) || (detail.status === 'Paid' && kind !== 'receipt' && kind !== 'undo'))) return;
-      if (kind === 'paid' && detail.batch_action_issue && !replayPaid) return;
+      if (kind === 'paid' && !replayPaid && (confirmingUpload || receiptHeld || (bankFile && method === 'autopay'))) return;
       const chargeBody = { charge_materials: chargeMaterials, keep_deduction: keepDeduction, expected_total: newChargeTotal, reason: chargeReason.trim(), expected_version: chargeVersion };
       if (kind === 'undo' && !undoReady) return;
       const undoBody = { reason: undoReason.trim(), expected_version: detail.version };
@@ -209,7 +236,7 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
       if (kind === 'cancel' && (!cancelConfirmed || !cancelReason.trim())) return;
       if (kind === 'paid' && !replayPaid && !paymentBatchDateValid(date)) return;
       if (kind === 'charges' && !chargesReady) return;
-      const content = JSON.stringify([identity, kind, body]);
+      const content = JSON.stringify([identity, kind, body, kind === 'paid' ? bankFile : undefined]);
       if (retry.current?.content !== content) retry.current = { content, token: crypto.randomUUID() };
       const token = retry.current.token;
       if (kind === 'paid') {
@@ -219,7 +246,7 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
           note: note.trim() || null, ...receiptProof, expected_version: detail.version, idempotency_key: token,
         };
         pendingPaid.current ??= autopay && method !== 'autopay'
-          ? { manualAutopay: true, body: { ...receiptData, method } }
+          ? { manualAutopay: true, body: { ...receiptData, method, ...(bankFile && { bank_file: bankFile }) } }
           : { manualAutopay: false, body: { ...receiptData, method } };
         writingPaid = true;
       }
@@ -244,9 +271,13 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
       if (abort.signal.aborted || current.current !== identity || !active.current) return;
       if (kind === 'receipt' && result.receipt_reference?.trim()) onReceiptSaved?.(result);
       setCollecting(false); setCancelling(false); setEditingCharges(false); setReceiptExpanded(null);
-      setNotice({ text: kind === 'undo' ? (journey ? 'Marked Unpaid. Attendance and schedules are unchanged.' : 'Payment returned to Pending Payment. Attendance and schedules are unchanged.') : kind === 'charges' ? (detail.sent_at ? 'Charges updated. Send the revised fee message to the parent.' : 'Charges and fee message updated.') : kind === 'cancel' ? 'The linked enrollments have been cancelled.' : kind === 'receipt' ? 'KMS receipt reference saved.' : kind === 'sent' ? 'Fee message marked sent.' : 'Payment recorded for every linked enrollment.' });
+      setNotice({ text: kind === 'undo' ? (journey ? 'Marked Unpaid. Attendance and schedules are unchanged.' : 'Payment returned to Pending Payment. Attendance and schedules are unchanged.') : kind === 'charges' ? (detail.sent_at ? 'Charges updated. Send the revised fee message to the parent.' : 'Charges and fee message updated.') : kind === 'cancel' ? 'The linked enrollments have been cancelled.' : kind === 'receipt' ? 'KMS receipt reference saved.' : kind === 'sent' ? 'Fee message marked sent.' : receiptConfirmation(bankFile) });
     } catch (failure) {
       if (!abort.signal.aborted && current.current === identity) {
+        if (kind === 'upload') {
+          setChoice(null);
+          setUnverified(true);
+        }
         if (writingPaid) {
           const status = (failure as { status?: number })?.status;
           const uncertain = status === undefined || status >= 500 || status === 408 || status === 429;
@@ -329,9 +360,9 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
         onClose={() => action ? onActionClose?.() : setMessageOpen(false)} closeLabel="Close fee message"
         error={!detail.saved_message?.[language] ? 'The saved fee message is unavailable for this payment.' : undefined} />
     </div>;
-  const collectionHold = !paymentRetry && detail.batch_action_issue && <p role="status" className="text-sm text-ink-subtle">{detail.batch_action_issue}</p>;
-  const collectionForm = collecting && auth.isAdmin && canWrite && (detail.status === 'Pending Payment' || paymentRetry) && (!detail.batch_action_issue || paymentRetry) && <form aria-label="Record received payment" className={journey || presentation === 'default' ? "space-y-4" : "space-y-4 rounded-lg border border-line bg-wash p-4"} onSubmit={event => { event.preventDefault(); void run('paid'); }}>
-      <fieldset disabled={paymentRetry} className="space-y-4">
+  const collectionHold = !paymentRetry && receiptHeld && <p role="status" className="text-sm text-ink-subtle">{detail.batch_action_issue}</p>;
+  const collectionForm = collecting && auth.isAdmin && canWrite && (detail.status === 'Pending Payment' || paymentRetry) && (!receiptHeld || paymentRetry) && <form aria-label="Record received payment" className={journey || presentation === 'default' ? "space-y-4" : "space-y-4 rounded-lg border border-line bg-wash p-4"} onSubmit={event => { event.preventDefault(); void run('paid'); }}>
+      <fieldset disabled={paymentRetry} className={bankFile ? 'space-y-3 sm:space-y-4' : 'space-y-4'}>
       {!action && presentation === 'renewal' && <h3 className="font-semibold">Record received payment</h3>}
       {!journey && <p className="text-sm">${detail.review.period.total_fee?.toLocaleString('en-US')} covers all {plural(detail.review.period.lesson_count, 'session')}.</p>}
       <div>
@@ -340,18 +371,24 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
             <Input id="received-payment-date" type="date" className="dark:[color-scheme:dark]" required value={date} max={localToday()} disabled={busy} onChange={event => setDate(event.target.value)} />
           </Field>
           {autopay ? (
-            <ReceiptMethod autopay value={method} disabled={busy || paymentRetry || !safe} onChange={setMethod} />
+            <ReceiptMethod autopay value={method} disabled={busy || paymentRetry || confirmingUpload || !safe} onChange={setMethod} />
           ) : (
-            <ReceiptMethod autopay={false} value={method === 'cash' ? 'cash' : 'bank_transfer'} disabled={busy || paymentRetry || !safe} onChange={setMethod} />
+            <ReceiptMethod autopay={false} value={method === 'cash' ? 'cash' : 'bank_transfer'} disabled={busy || paymentRetry || confirmingUpload || !safe} onChange={setMethod} />
           )}
         </div>
-        <PaymentScopeNotice manualAutopay={autopay && method !== 'autopay'} />
+        {bankFile && confirmingUpload ? <ReceiptUpload key={receiptScope} file={bankFile} paymentId={detail.id}
+          busy={busy} onBack={() => setMethod(method)}
+          onConfirm={upload => { void run('upload', language, undefined, upload); }} />
+          : bankFile ? <BankFileNotice file={bankFile} method={method} amount={detail.review.period.total_fee}
+            disabled={busy || paymentRetry || !safe}
+            onUpload={() => setChoice({ scope: receiptScope, method, upload: true })} /> :
+          <PaymentScopeNotice manualAutopay={autopay && method !== 'autopay'} />}
       </div>
       <Field label="KMS receipt reference (optional)" id="payment-receipt"><Input id="payment-receipt" value={receipt} maxLength={100} disabled={busy} onChange={event => changeReceipt(event.target.value)} /></Field>
       <p className="text-xs text-ink-subtle">Enter a reference only after the receipt has been issued in KMS.</p>
       <Field label="Payment note (optional)" id="payment-note"><Textarea id="payment-note" value={note} maxLength={5000} disabled={busy} onChange={event => setNote(event.target.value)} /></Field>
       {receipt.trim() && couponReceipt && <ReceiptCouponCheck selected={couponSelected} onSelect={setCouponSelected} usedOn={couponUsedOn} onDate={setCouponUsedOn} busy={busy} />}{duplicateReceipt && <DuplicateReceiptCheck checked={duplicateAcknowledged} onChange={setDuplicateAcknowledged} busy={busy} />}
-      <div className="flex flex-wrap justify-end gap-2"><Button disabled={busy} onClick={() => action ? onActionClose?.() : setCollecting(false)}>Cancel</Button><Button type="submit" icon={Check} variant="primary" loading={busy} disabled={!safe || !paymentBatchDateValid(date) || !receiptReady}>{journey && detail.review.period.total_fee != null ? 'Record ' + formatMOP(detail.review.period.total_fee, 0) : 'Confirm payment'}</Button></div>
+      <div className="flex flex-wrap justify-end gap-2"><Button disabled={busy} onClick={() => action ? onActionClose?.() : setCollecting(false)}>Cancel</Button><Button type="submit" icon={Check} variant="primary" loading={busy && !confirmingUpload} disabled={busy || confirmingUpload || !safe || (!!bankFile && method === 'autopay') || !paymentBatchDateValid(date) || !receiptReady}>{(journey || bankFile) && detail.review.period.total_fee != null ? 'Record ' + formatMOP(detail.review.period.total_fee, 0) : 'Confirm payment'}</Button></div>
       </fieldset>
       {paymentRetry && <div className="space-y-2"><p className="text-sm">The payment result is unconfirmed. Retry the original payment before changing its details.</p><Button type="button" disabled={busy} onClick={() => { void run('paid'); }}>Retry payment</Button></div>}
     </form>;
@@ -378,7 +415,10 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
     const hasEditableCharges = canEditMaterials || hasDeduction;
     return <div className="space-y-3">
       {action !== 'message' && <div className="space-y-2 text-sm">
-        <BillingPaymentStatus detail={detail} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {action === 'paid' && <strong className="text-base">{detail.review.student.student_name}</strong>}
+          <BillingPaymentStatus detail={detail} />
+        </div>
         <p className="text-ink-subtle">{detail.lines.length > 1 ? `This action applies to all ${detail.lines.length} enrollments in this payment.` : `Enrollment #${detail.lines[0]?.enrollment_id}`}</p>
         {detail.lines.length > 1 && <ul className="space-y-1 text-xs text-ink-subtle">{detail.lines.map(line => <li key={line.enrollment_id}>#{line.enrollment_id} {line.tutor_name} ({plural(line.lesson_count, 'session')})</li>)}</ul>}
       </div>}
@@ -466,7 +506,7 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
       {collectionHold}
       {feedback}
       {edit && (pending || paymentRetry) && <PaymentSection label="Record payment" icon={CreditCard} tone="primary"
-        disabled={busy || paymentRetry || ((!safe || hold || correcting) && !collecting)} open={collecting} onToggle={setCollecting}>
+        disabled={busy || paymentRetry || ((!safe || receiptHeld || correcting) && !collecting)} open={collecting} onToggle={setCollecting}>
         {collectionForm}
       </PaymentSection>}
       {receiptVisible && <PaymentSection label={couponReceipt ? 'Coupon receipt' : 'Add KMS receipt'} icon={ReceiptText}
@@ -517,7 +557,7 @@ function PaymentContent({ onWrite, action, onActionClose, presentation, detail, 
     <PaymentSummary detail={detail} onOpenEnrollment={onOpenEnrollment} flat={presentation === 'default'} autopay={presentation === 'autopay'} />
     {warnings}
     {detail.status === 'Pending Payment' && presentation !== 'autopay' && <div className="flex flex-wrap gap-2">
-      {auth.isAdmin && canWrite && <Button size="sm" icon={CreditCard} variant="primary" disabled={!safe || busy || !!detail.batch_action_issue} onClick={() => { setCollecting(value => !value); setCancelling(false); setEditingCharges(false); }}>Record payment</Button>}
+      {auth.isAdmin && canWrite && <Button size="sm" icon={CreditCard} variant="primary" disabled={!safe || busy || receiptHeld} onClick={() => { setCollecting(value => !value); setCancelling(false); setEditingCharges(false); }}>Record payment</Button>}
       {auth.isAdmin && canWrite && (canEditMaterials || hasDeduction) && <Button size="sm" variant="secondary" disabled={busy || !safe || !!detail.batch_action_issue} title={detail.batch_action_issue || undefined} aria-expanded={editingCharges} aria-controls={chargeRegionId} onClick={() => {
         setEditingCharges(value => !value); setChargeMaterials(existingMaterials > 0); setKeepDeduction(true);
         setChargeReason(''); setChargeVersion(detail.version); setCollecting(false); setCancelling(false);

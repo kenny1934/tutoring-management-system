@@ -9,7 +9,7 @@ import type { BillingBankRunSummary as Run } from '@/types/billing';
 function actionFor(run: Run) {
   const count = run.task?.count ?? 0;
   switch (run.task?.action) {
-    case 'upload': return ['Confirm upload', FileSpreadsheet] as const;
+    case 'upload': return [run.replaces_run_id ? 'Updated bank file' : 'Confirm upload', FileSpreadsheet] as const;
     case 'import': return ['Import results', Upload] as const;
     case 'record': return ['Record ' + plural(count, 'payment'), ReceiptText] as const;
     case 'unpaid': return [`Review unpaid (${count})`, Banknote] as const;

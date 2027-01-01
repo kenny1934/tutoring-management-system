@@ -61,6 +61,7 @@ class BankExportRow(BaseModel):
 
 
 class BankExportPreview(BaseModel):
+    replaces_run_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     collection_month: str
     branch: BankBranch
     payment_count: int

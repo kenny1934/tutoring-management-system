@@ -6,7 +6,7 @@ import { BillingConfirmDraft } from './BillingConfirmDraft';
 import { BillingPayments } from './BillingPayments';
 import type { BillingDraftDetail, BillingPaymentDetail, BillingPreferences } from '@/types/billing';
 
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn(), confirmDraft: vi.fn(), payments: vi.fn(), payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordAutopayTransfer: vi.fn(), recordReceipt: vi.fn(), undoPayment: vi.fn(), cancelPayment: vi.fn(), editCharges: vi.fn(), options: vi.fn(), copy: vi.fn() }));
+const mocks = vi.hoisted(() => ({ bankRun: vi.fn(), submitBankRun: vi.fn(), bankFollowUp: vi.fn(), auth: vi.fn(), preferences: vi.fn(), savePreferences: vi.fn(), confirmDraft: vi.fn(), payments: vi.fn(), payment: vi.fn(), markPaymentSent: vi.fn(), recordPayment: vi.fn(), recordAutopayTransfer: vi.fn(), recordReceipt: vi.fn(), undoPayment: vi.fn(), cancelPayment: vi.fn(), editCharges: vi.fn(), options: vi.fn(), copy: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: mocks.auth }));
 vi.mock('@/lib/billing-api', () => ({ billingAPI: mocks }));
 vi.mock('@/lib/billing-clock', async importOriginal => ({
@@ -449,6 +449,110 @@ describe('combined payment collection', () => {
     expect(mocks.recordAutopayTransfer.mock.calls[1][2]).toBe(mocks.recordAutopayTransfer.mock.calls[0][2]);
     expect(mocks.recordPayment).not.toHaveBeenCalled();
     expect(mocks.savePreferences).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['prepared', false, 'Bank file ready'],
+    ['retry', true, 'Delete the old file. No upload needed.'],
+    ['submitted', false, 'The bank may still debit this fee.'],
+    ['rejected', false, 'This payment only.'],
+  ] as const)('binds the direct receipt to the reviewed %s file', async (stage, removes_file, warning) => {
+    const autopay = payment();
+    autopay.review.period.collection.method = 'autopay';
+    autopay.batch_action_issue = 'This payment is included in an Autopay bank file.';
+    const file = { run_id: 'run-id', version: 4, stage, removes_file };
+    autopay.receipt_bank_file = file;
+    mocks.payment.mockResolvedValue(autopay);
+    mocks.recordAutopayTransfer.mockImplementationOnce(async (_student, _id, body) =>
+      ({ ...autopay, version: 2, status: 'Paid', received_method: body.method, payment_date: body.payment_date }));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Record payment' }));
+    const submit = screen.getByRole('button', { name: /Record MOP/ });
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Bank transfer' }));
+    await waitFor(() => expect(screen.getByText(warning)).toBeVisible());
+    fireEvent.click(submit);
+    await waitFor(() => expect(mocks.recordAutopayTransfer).toHaveBeenCalledWith(
+      4, 'payment-1', expect.objectContaining({ bank_file: file, method: 'bank_transfer' }), expect.any(AbortSignal)));
+    expect(mocks.recordPayment).not.toHaveBeenCalled();
+    expect(mocks.savePreferences).not.toHaveBeenCalled();
+  });
+
+  async function openUpload(stage: 'prepared' | 'retry', version = 4) {
+    const original = payment();
+    const file = { run_id: 'run-id', version: 4, stage, removes_file: false };
+    original.review.period.collection.method = 'autopay';
+    original.batch_action_issue = 'In bank file';
+    original.receipt_bank_file = file;
+    mocks.payment.mockResolvedValue(original);
+    const preview = { filename: 'bank.xlsx', branch: 'MSA', collection_month: '2027-01', payment_count: 1,
+      total_amount: '2800.00', can_download: true, content_hash: 'a'.repeat(64), issues: [],
+      rows: [{ student: original.review.student, contract_no: 'MSA0004', payment_id: original.id, amount: '2800.00', payment_version: 1 }] };
+    mocks.bankRun.mockResolvedValue({ ...preview, id: file.run_id, version, can_submit: stage === 'prepared',
+      export_preview: preview, reconciliation: stage === 'retry' ? { retry_file: preview, summary_hash: 'summary' } : null });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Record payment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bank transfer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Already uploaded?' }));
+    await screen.findByText(version === 4 ? 'bank.xlsx' : 'Bank file changed. Reopen this payment.');
+    return original;
+  }
+
+  it.each(['prepared', 'retry'] as const)('confirms a %s upload separately and keeps the selected receipt method', async stage => {
+    const original = await openUpload(stage);
+    const confirm = await screen.findByRole('button', { name: /Mark .*uploaded/ });
+    expect(confirm).toBeDisabled();
+    const record = screen.getByRole('button', { name: /Record MOP/ });
+    expect(record).toBeDisabled();
+    fireEvent.submit(record.closest('form')!);
+    expect(mocks.recordAutopayTransfer).not.toHaveBeenCalled();
+    if (stage === 'prepared') fireEvent.change(screen.getByLabelText(/Bank batch number/), { target: { value: ' 120 ' } });
+    const submitted = { ...original.receipt_bank_file!, version: 5, stage: 'submitted' };
+    mocks.payment.mockResolvedValue({ ...original, receipt_bank_file: submitted });
+    fireEvent.click(screen.getByLabelText(/I uploaded this file/));
+    fireEvent.click(confirm);
+    await screen.findByText('Uploaded to bank');
+    expect(mocks.recordAutopayTransfer).not.toHaveBeenCalled();
+    if (stage === 'prepared') {
+      expect(mocks.submitBankRun).toHaveBeenCalledWith('run-id', expect.objectContaining({ expected_version: 4, bank_batch_no: '120' }), expect.any(AbortSignal));
+    } else {
+      expect(mocks.bankFollowUp).toHaveBeenCalledWith('run-id', expect.objectContaining({ action: 'submit_retry', expected_summary: 'summary', expected_version: 4 }), expect.any(AbortSignal));
+    }
+    await waitFor(() => expect(record).toBeEnabled());
+    mocks.recordAutopayTransfer.mockResolvedValue({ ...original, status: 'Paid', received_method: 'bank_transfer', payment_date: '2026-11-25' });
+    fireEvent.click(record);
+    await waitFor(() => expect(mocks.recordAutopayTransfer).toHaveBeenCalledWith(4, original.id,
+      expect.objectContaining({ bank_file: submitted, method: 'bank_transfer' }), expect.any(AbortSignal)));
+    expect(await screen.findByText('Payment recorded. The bank may still debit this fee.')).toBeVisible();
+    expect(screen.queryByText(/Download the updated/)).toBeNull();
+  });
+
+  it('returns to the receipt without confirming an upload', async () => {
+    await openUpload('prepared');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => expect(screen.getByText('Your next step')).toBeVisible());
+    expect(screen.getByText('Download the updated file from Autopay and upload it in the bank portal.')).toBeVisible();
+    expect(screen.getByText('When you record payment, CSM removes MOP 2,800 from the bank file.')).toBeVisible();
+    expect(screen.getByRole('button', { name: /Record MOP/ })).toBeEnabled();
+    expect(mocks.submitBankRun).not.toHaveBeenCalled();
+    expect(mocks.recordAutopayTransfer).not.toHaveBeenCalled();
+  });
+
+  it('blocks confirmation of a changed workbook', async () => {
+    await openUpload('prepared', 5);
+    await screen.findByText('Bank file changed. Reopen this payment.');
+    expect(screen.queryByRole('button', { name: 'Mark as uploaded' })).toBeNull();
+    expect(mocks.submitBankRun).not.toHaveBeenCalled();
+  });
+
+  it('requires a refresh after an uncertain upload', async () => {
+    await openUpload('prepared');
+    mocks.submitBankRun.mockRejectedValue(new Error('Lost response'));
+    fireEvent.click(await screen.findByLabelText(/I uploaded this file/));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as uploaded' }));
+    await screen.findByRole('button', { name: 'Refresh payment' });
+    expect(screen.getByRole('button', { name: /Record MOP/ })).toBeDisabled();
+    expect(mocks.recordAutopayTransfer).not.toHaveBeenCalled();
   });
 
   it('withholds manual receipt options for a claimed Autopay payment', async () => {

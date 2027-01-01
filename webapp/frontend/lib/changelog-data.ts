@@ -8,6 +8,12 @@ const changelogData = [
         "title": "Improvements",
         "items": [
           {
+            "description": "**Autopay**: Record cash or bank transfers from enrollment details without changing future Autopay."
+          },
+          {
+            "description": "**Bank files**: Confirm an existing upload or download an updated file that excludes the payment you just recorded."
+          },
+          {
             "description": "**Courseware**: Filter homework by status and see how many exercises still need checking."
           },
           {

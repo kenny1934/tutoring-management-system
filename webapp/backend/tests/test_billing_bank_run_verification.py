@@ -468,3 +468,37 @@ def test_combined_deduction_requires_notice_and_records_each_payment(run_env, ea
     for part in row['allocations']:
         paid = db.get(BillingPayment, part['payment_id'])
         assert paid.status == 'Paid' and paid.received_amount == Decimal(part['amount'])
+
+
+@pytest.mark.parametrize('paid_index', [0, 1])
+def test_direct_receipt_preserves_other_part_of_combined_file(run_env, paid_index):
+    client, db, _, clock = run_env
+    first = payment(client)
+    add_source(db, student_id=101, source_id=31, location='MSA', first=date(2026, 11, 21), school_id='10')
+    second = payment(client, source_id=31, key='second-month')
+    scope = dict(collection_month='2026-12', branch='MSA', combine_ids=[second['id']])
+    previewed = client.post('/api/billing/autopay/export-preview', json=scope).json()
+    saved = client.post('/api/billing/autopay/runs', json=dict(
+        **scope, expected_content_hash=previewed['content_hash'], idempotency_key='combine', family_informed=True)).json()
+    target = [first, second][paid_index]
+    other = [second, first][paid_index]
+    info = client.get(f"/api/billing/payments/{target['id']}").json()
+    assert not info['receipt_bank_file']['removes_file']
+    paid = client.post(f"/api/billing/autopay/manual/101/{target['id']}", json=dict(
+        expected_version=target['version'], idempotency_key='direct', payment_date='2026-11-16',
+        amount=target['review']['period']['total_fee'], method='cash', bank_file=info['receipt_bank_file']))
+    assert paid.status_code == 200, paid.text
+    remaining = db.query(BankRunClaim).one()
+    assert remaining.payment_id == other['id']
+    url = f'/api/billing/autopay/runs/{remaining.run_id}'
+    replacement = client.get(url).json()
+    assert replacement['replaces_run_id'] == saved['id']
+    assert Decimal(replacement['total_amount']) == other['review']['period']['total_fee']
+    assert_exact_workbook(client.get(url + '/file'), replacement['export_preview'])
+    run, _ = uploaded(client, replacement)
+    clock[0] = date(2026, 12, 23)
+    review = import_result(client, run, source(run, date='2026/12/21'))
+    assert review['can_confirm'] and review['ready_count'] == 1
+    assert confirmation(client, run, review, key='confirm-other')[0].status_code == 200
+    assert db.get(BillingPayment, target['id']).received_method == 'cash'
+    assert db.get(BillingPayment, other['id']).received_method == 'autopay'

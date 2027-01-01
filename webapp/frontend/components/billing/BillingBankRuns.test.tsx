@@ -59,6 +59,14 @@ describe('saved bank file lifecycle', () => {
     expect(mocks.submitBankRun).not.toHaveBeenCalled(); expect(mocks.confirmBankResult).not.toHaveBeenCalled();
   });
 
+  it('directs staff to the replacement workbook after a direct receipt', async () => {
+    const saved = await openHistory(run({ replaces_run_id: 'old-run' }));
+    fireEvent.click(within(saved).getByRole('button', { name: 'Download updated file' }));
+    await screen.findByRole('region', { name: 'Downloaded bank file' });
+    expect(mocks.download).toHaveBeenCalledTimes(1);
+    expect(within(saved).getByRole('button', { name: 'Mark as uploaded' })).toBeEnabled();
+  });
+
   it('retains a saved run for re-download when the attachment headers fail verification', async () => {
     mocks.bankRunFile.mockResolvedValueOnce(file({ 'X-CSM-Export-Total': '1600.01' })); show(); await open(); await ready(); fireEvent.click(screen.getByRole('button', { name: 'Save and download' }));
     const saved = await screen.findByRole('region', { name: 'Saved bank run' }); await within(saved).findByRole('alert');

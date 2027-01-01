@@ -59,6 +59,7 @@ export function BillingBankRunDetails({ back, id, scope, initial, followTask, ca
   const scopeKey = JSON.stringify(scope);
   const locked = busy || childBusy;
   const safe = !!run && !loading && !sourceError && !stale;
+  const updatedFile = run?.status === 'prepared' && !!run.replaces_run_id && !downloaded;
   const hasResults = !!run?.latest_import;
   const submittedFile = !!run?.submitted_at || hasResults;
   const summary = run?.reconciliation;
@@ -82,6 +83,7 @@ export function BillingBankRunDetails({ back, id, scope, initial, followTask, ca
     void billingAPI.bankRun(id, abort.signal).then(result => {
       if (abort.signal.aborted) return;
       const next = checkBankRun(result, id, scope);
+      if (next.status === 'discarded') setDownloaded(null);
       setRun(next); onChanged(next); setStale(false);
       // Route once from fresh detail. List hints can change while the dialog opens.
       if (firstLoad.current) {
@@ -181,6 +183,7 @@ export function BillingBankRunDetails({ back, id, scope, initial, followTask, ca
           {key === 'collection' ? 'Collection' : key === 'reports' ? 'Bank submissions (' + (run.reports?.length ?? 0) + ')' : 'Activity'}
         </button>)}
       </nav>}
+      {updatedFile && <p role="status" className="text-sm">A direct payment changed this file. Delete the old download.</p>}
       {downloaded && run.status === 'prepared' && canWrite && <p role="status" className="text-sm">Upload the file in the bank portal first, then return here and select <strong>Mark as uploaded</strong>.</p>}
       {notice && <p ref={noticeFocus} tabIndex={-1} role="status" className="text-sm">{notice}</p>}
       {run.submitted_at && !hasResults && <p className="text-xs text-ink-subtle">Upload confirmed {formatShortDate(run.submitted_at)}{run.bank_batch_no ? ` (Batch ${run.bank_batch_no})` : ''}</p>}
@@ -204,7 +207,7 @@ export function BillingBankRunDetails({ back, id, scope, initial, followTask, ca
       {(!summary || tab === 'reports') && <>
       <BillingBankResults initialImport={importResults} initialReport={reportId} onCollection={summary ? () => { setReportId(undefined); setTab('collection'); } : undefined} run={run} disabled={locked || !safe} canWrite={canWrite && safe} onBusyChange={reportChildBusy} onRunRefresh={(count = 0) => { afterRecord.current = count; setImportResults(false); setStale(true); setGeneration(value => value + 1); }} onRunVersion={version => setRun(current => current && ({ ...current, version }))} onReviewChange={review => setRun(current => current && ({ ...current, version: review.run_version, latest_import_id: review.id, latest_import: review }))} onOpenPayment={openPayment} />
       {!submittedFile && fileSummary}
-      {(!submittedFile || (canWrite && (run.can_submit || run.can_discard))) && <div className="flex flex-wrap gap-2">{!submittedFile && <Button size="sm" icon={Download} disabled={!safe || locked || !run.can_download} onClick={() => { void act('download'); }}>Download Excel</Button>}{canWrite && run.can_submit && <Button size="sm" variant={form === 'submit' ? 'secondary' : 'primary'} disabled={!safe || locked} onClick={() => { setForm(form === 'submit' ? null : 'submit'); setConfirmed(null); }}>Mark as uploaded</Button>}{canWrite && run.can_discard && <Button size="sm" variant="quiet" disabled={!safe || locked} onClick={() => { setForm(form === 'discard' ? null : 'discard'); setConfirmed(null); }}>Discard run</Button>}</div>}
+      {(!submittedFile || (canWrite && (run.can_submit || run.can_discard))) && <div className="flex flex-wrap gap-2">{!submittedFile && <Button size="sm" icon={Download} variant={updatedFile ? 'primary' : 'secondary'} disabled={!safe || locked || !run.can_download} onClick={() => { void act('download'); }}>{updatedFile ? 'Download updated file' : 'Download Excel'}</Button>}{canWrite && run.can_submit && <Button size="sm" variant={form === 'submit' || updatedFile ? 'secondary' : 'primary'} disabled={!safe || locked} onClick={() => { setForm(form === 'submit' ? null : 'submit'); setConfirmed(null); }}>Mark as uploaded</Button>}{canWrite && run.can_discard && <Button size="sm" variant="quiet" disabled={!safe || locked} onClick={() => { setForm(form === 'discard' ? null : 'discard'); setConfirmed(null); }}>Discard run</Button>}</div>}
       {form === 'discard' && <p className="text-sm">To revise this file, discard it and prepare a new one. Delete any downloaded copies. They cannot be withdrawn from the bank.</p>}
       {form && <div className="space-y-3 rounded border border-line p-3">{form === 'submit' ? <Field label="Bank batch number (optional)" id="bank-run-batch"><Input maxLength={100} disabled={locked} value={batch} onChange={event => setBatch(event.target.value)} /></Field> : <Field label="Reason" id="bank-run-discard"><Textarea maxLength={1000} disabled={locked} value={reason} onChange={event => setReason(event.target.value)} /></Field>}<label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={locked || !safe} checked={confirmed === formKey} onChange={event => setConfirmed(event.target.checked ? formKey : null)} />{form === 'submit' ? 'I uploaded this file in the bank portal.' : 'I have not uploaded this file to the bank.'}</label><Button size="sm" variant={form === 'submit' ? 'primary' : 'danger'} disabled={!safe || locked || confirmed !== formKey || (form === 'discard' && !reason.trim())} onClick={() => { void act(form); }}>{form === 'submit' ? 'Save upload confirmation' : 'Confirm discard'}</Button></div>}
       {!hasResults && <section className="border-t border-line pt-3"><h4 className="text-sm font-semibold">Payments in this file</h4><div className="mt-3 divide-y divide-line rounded border border-line">{run.export_preview.rows.map(row => <div key={row.payment_id} className="space-y-1 p-3"><StudentInfoBadges nameHref={`/students/${row.student.id}`} student={{ student_name: row.student.student_name, school_student_id: row.student.school_student_id ?? undefined }} /><div className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className="font-mono">{row.contract_no} <strong className="ml-2">{formatMOP(Number(row.amount), 2)}</strong></span><Button size="sm" variant="quiet" disabled={locked} onClick={event => { openPayment(row.payment_id, row.student.id, event.currentTarget); }}>Payment details</Button></div></div>)}</div></section>}

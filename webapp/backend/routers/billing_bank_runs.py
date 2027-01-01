@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session, defer
 from auth.dependencies import require_admin_write
 from database import get_db
 from models import Tutor
-from billing import bank_runs, workflow
-from billing.schemas import BillingManualPaidRequest
+from billing import bank_runs
+from billing.schemas import AutopayReceiptRequest
 from billing.bank_run_schemas import FollowUp
 from billing.bank_results import BankReportError, parse_bank_report
 from billing.bank_run_models import BankRun
@@ -160,11 +160,11 @@ def confirm_results(run_id: UUID, import_id: UUID, data: ResultConfirm,
 
 
 @router.post('/billing/autopay/manual/{student_id}/{payment_id}')
-def record_transfer(student_id: int, payment_id: UUID, data: BillingManualPaidRequest,
+def record_transfer(student_id: int, payment_id: UUID, data: AutopayReceiptRequest,
                     user: Tutor = Depends(require_admin_write), db: Session = Depends(get_db)):
     require_writes()
-    return persist(db, user, lambda actor: workflow.mutate_payment(db, student_id, str(payment_id),
-        data, actor, kind='paid', as_of=today(), policy=POLICY, guard_collection=True, bank_override=True))
+    return persist(db, user, lambda actor: bank_runs.record_direct_receipt(
+        db, student_id, str(payment_id), data, actor, as_of=today(), policy=POLICY))
 
 
 @router.post('/billing/autopay/runs/{run_id}/follow-up', response_model=RunDetail)

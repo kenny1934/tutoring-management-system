@@ -15,6 +15,7 @@ import { PaymentMethodBadge } from '@/components/payments/PaymentMethodBadge';
 import { BillingDraftFocus, billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview';
 import { BillingPayments, type BillingPaymentAction } from './BillingPayments';
 import { BillingSupplementPaymentButton } from './BillingSupplementPaymentButton';
+import { receiptConfirmation } from './ReceiptMethod';
 import { BillingPaymentStatus, BillingPaymentMessageStatus } from './BillingPaymentStatus';
 
 export function BillingEnrollmentPaymentCard(props: { enrollment: Enrollment; onChanged: () => void }) {
@@ -43,6 +44,7 @@ function EnrollmentPaymentCard({ enrollment, onChanged }: { enrollment: Enrollme
   const canWrite = !!admin && !!options.data?.workflow_writes_available && !options.error;
   const sourceBlocked = !!payment.error || !line || !!detail?.review_issues.length;
   const held = !!detail?.batch_action_issue;
+  const canRecord = canWrite && !sourceBlocked && (!held || !!detail?.receipt_bank_file);
   const canAct = canWrite && !sourceBlocked && !held;
   const pending = detail?.status === 'Pending Payment';
   const undoable = detail?.status === 'Paid' && detail.undo_payment_issue === null;
@@ -55,7 +57,7 @@ function EnrollmentPaymentCard({ enrollment, onChanged }: { enrollment: Enrollme
   function changed(kind: BillingPaymentAction) {
     onChanged();
     if (kind !== 'message') setAction(null);
-    setNotice(kind === 'undo' ? 'Payment returned to Pending Payment. Attendance and schedules are unchanged.' : kind === 'charges' ? 'Charges and fee message updated.' : kind === 'paid' ? 'Payment recorded.' : kind === 'cancel' ? 'Enrollment cancelled.' : 'Fee message marked sent.');
+    setNotice(kind === 'undo' ? 'Payment returned to Pending Payment. Attendance and schedules are unchanged.' : kind === 'charges' ? 'Charges and fee message updated.' : kind === 'paid' ? receiptConfirmation(detail?.receipt_bank_file) : kind === 'cancel' ? 'Enrollment cancelled.' : 'Fee message marked sent.');
   }
 
   return <section aria-label="Payment summary" className="min-w-0 space-y-4">
@@ -104,19 +106,19 @@ function EnrollmentPaymentCard({ enrollment, onChanged }: { enrollment: Enrollme
       {admin && options.error && <div role="alert" className="space-y-2 text-sm"><p>Could not load payment settings. Payment changes are unavailable.</p><Button size="sm" onClick={() => { void options.mutate(); }}>Retry settings</Button></div>}
       {admin && !options.error && !options.data && <p role="status" className="text-xs text-ink-subtle">Checking payment settings…</p>}
       {admin && options.data && !options.data.workflow_writes_available && <p className="text-xs text-ink-subtle">Payment changes are currently disabled.</p>}
-      {detail.batch_action_issue && <p className="text-xs text-ink-subtle">{detail.batch_action_issue}</p>}
+      {detail.batch_action_issue && !detail.receipt_bank_file && <p className="text-xs text-ink-subtle">{detail.batch_action_issue}</p>}
       {detail.message_needs_resend && <p role="status" className="text-sm text-amber-800 dark:text-amber-300">Charges changed after the fee message was sent. Send the revised message to the parent.</p>}
       {detail.status === 'Cancelled' && detail.note && <section className="space-y-1"><h4 className="text-xs font-medium text-ink-subtle">Reason for cancellation</h4><p className="whitespace-pre-wrap break-words text-sm">{detail.note}</p></section>}
       <div className="space-y-2 border-t border-line pt-3">
         {detail.status === 'Paid' && detail.supplementary_payments?.some(item => item.enrollment_id === enrollment.id && item.status !== 'Paid') && <BillingSupplementPaymentButton paymentId={paymentId} studentId={enrollment.student_id} enrollmentId={enrollment.id} className="w-full" onChanged={onChanged} />}
-        {pending && admin && <Button variant="primary" icon={CreditCard} className="w-full" disabled={!canAct || busy} onClick={event => open('paid', event.currentTarget)}>Record payment</Button>}
+        {pending && admin && <Button variant="primary" icon={CreditCard} className="w-full" disabled={!canRecord || busy} onClick={event => open('paid', event.currentTarget)}>Record payment</Button>}
         <div className="grid grid-cols-2 gap-2">
           <Button size="sm" variant="secondary" icon={ReceiptText} disabled={busy} onClick={event => open('summary', event.currentTarget)}>Open payment</Button>
           <Button size="sm" variant="secondary" icon={MessageSquareText} disabled={busy} aria-expanded={messageOpen} aria-controls={messageId} onClick={() => { setMessageOpen(value => !value); setMessageOpened(true); }}>{messageOpen ? 'Close message' : 'Fee message'}</Button>
         </div>
       </div>
       <div id={messageId} hidden={!messageOpen} inert={!messageOpen} className="border-t border-line pt-3">
-        {messageOpened && <BillingPayments inline action="message" studentId={enrollment.student_id} initialPaymentId={paymentId} initialDetail={detail} canWrite={canAct} sourceBlocked={sourceBlocked} onBusyChange={setBusy} onActionClose={() => setMessageOpen(false)} onChanged={() => changed('message')} />}
+        {messageOpened && <BillingPayments inline action="message" studentId={enrollment.student_id} initialPaymentId={paymentId} initialDetail={detail} canWrite={action === 'paid' ? canRecord : canAct} sourceBlocked={sourceBlocked} onBusyChange={setBusy} onActionClose={() => setMessageOpen(false)} onChanged={() => changed('message')} />}
       </div>
       {notice && <p role="status" className="text-sm">{notice}</p>}
       <Modal isOpen={!!action} onClose={() => { if (!busy) setAction(null); }} title={action === 'undo' ? 'Undo payment' : action === 'summary' ? 'Payment' : action === 'charges' ? 'Edit charges' : action === 'paid' ? 'Record payment' : detail.lines.length > 1 ? 'Cancel enrollments' : 'Cancel enrollment'} size={action === 'summary' ? "xl" : "lg"} persistent={busy}>

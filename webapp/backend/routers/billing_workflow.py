@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from auth.dependencies import get_current_user, require_admin_write
+from auth.dependencies import can_write_data, get_current_user, get_effective_role, require_admin_write
 from database import get_db
 from models import Enrollment, Tutor
 from billing.models import BillingAccount, BillingPayment, BillingPaymentLine
@@ -149,7 +149,10 @@ def read_payment(payment_id: UUID, request: Request, tutor_id: int | None = None
     require_storage()
     payment, student_id = find_payment(db, payment_id)
     authorise_payment(db, payment, student_id, request, user, tutor_id)
-    return translated(lambda: workflow.payment_detail(db, payment))
+    if not can_write_data(get_effective_role(request, user)):
+        return translated(lambda: workflow.payment_detail(db, payment))
+    from billing.bank_runs import receipt_detail
+    return translated(lambda: receipt_detail(db, payment, as_of=today(), policy=POLICY))
 
 
 def payment_action(db, payment_id, data, request, user, kind, *, manual_only=False, guard_collection=False):
