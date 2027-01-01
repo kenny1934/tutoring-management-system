@@ -489,19 +489,18 @@ export function useStudentEnrollments(studentId: number | null | undefined) {
   );
 }
 
-/**
- * Hook for fetching "My Students" enrollments for a specific tutor
- * Returns active, latest enrollments filtered by tutor and optionally location
- */
-export function useMyStudents(tutorId: number | null | undefined, location?: string) {
-  return useSWR<Enrollment[]>(
-    tutorId ? ['my-students', tutorId, location || 'all'] : null,
-    () => enrollmentsAPI.getMyStudents(tutorId!, location)  );
+/** The roster is keyed separately from the latest-per-student dashboard. */
+export function useClassRoster(tutorId: number | 'all' | null, location: string) {
+  return useSWR(
+    tutorId ? ['my-students', 'roster', tutorId, location] : null,
+    () => enrollmentsAPI.getClassRoster(tutorId!, location),
+    { keepPreviousData: false }
+  );
 }
 
 /**
  * Hook for fetching all active enrollments in a location
- * Used for "All Tutors" mode in My Students view and dashboard charts
+ * Used for the dashboard charts and waitlist timetable
  * @param location - Filter by location
  * @param tutorId - Filter by tutor (for 'My View' mode) - uses getMyStudents
  */

@@ -361,6 +361,12 @@ class EnrollmentResponse(EnrollmentBase):
         return v if v is not None else False
 
 
+class RosterEnrollment(EnrollmentResponse):
+    tutor_id: int
+    home_location: Optional[str] = None
+    upcoming: bool = False
+
+
 class EnrollmentUpdate(BaseModel):
     """Schema for updating enrollment fields"""
     tutor_id: Optional[int] = Field(None, gt=0)

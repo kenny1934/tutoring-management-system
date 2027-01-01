@@ -13,6 +13,7 @@ import type {
   Discount,
   StudentCouponResponse,
   Enrollment,
+  RosterEnrollment,
   EnrollmentCreate,
   Session,
   SessionUpdate,
@@ -642,6 +643,11 @@ export const enrollmentsAPI = {
     return fetchAPI<Enrollment>(`/enrollments/${id}/discount-override`, {
       method: 'DELETE',
     });
+  },
+
+  getClassRoster: (tutorId: number | "all", location?: string) => {
+    const query = buildLocationQuery({}, location, tutorId === "all" ? undefined : tutorId);
+    return fetchAPI<RosterEnrollment[]>(`/enrollments/class-roster${query}`);
   },
 
   getMyStudents: (tutorId: number, location?: string) => {

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from auth.dependencies import get_current_user
 from database import get_db
 from models import Enrollment, Student, Tutor
-from routers import students
+from routers import enrollments, students
 from services import student_directory
 
 
@@ -16,6 +16,9 @@ from services import student_directory
 def directory(db_session, monkeypatch):
     app = FastAPI()
     app.include_router(students.router)
+    app.include_router(enrollments.router)
+    monkeypatch.setattr(enrollments, "hk_now", lambda: SimpleNamespace(date=lambda: date(2027, 1, 4)))
+    monkeypatch.setattr(enrollments, "billing_today", lambda day: day)
     tutors = [Tutor(id=i, tutor_name=name, user_email=f"{i}@example.test", role="Tutor")
               for i, name in enumerate(["Avery", "Lucas", "Nathan"], 1)]
     db_session.add_all(tutors)
@@ -158,3 +161,29 @@ def test_directory_id_order_and_phone_scope_across_pages(shared_ids, db_session,
         assert [r["id"] for r in shared_ids.get(url + "&id_branch=MSB").json()] == [1]
     finally:
         connection.create_function("json_search", 5, None)
+
+
+def test_roster_includes_parallel_and_future_classes_separately(directory, db_session):
+    db_session.query(Enrollment).update({"location": "MSB"})
+    db_session.add_all([
+        Enrollment(student_id=1, tutor_id=1, lessons_paid=4, first_lesson_date=date(2026, 12, 14),
+                   payment_status="Paid", enrollment_type="Regular", location="MSA"),
+        Enrollment(student_id=5, tutor_id=1, lessons_paid=4, first_lesson_date=None,
+                   payment_status="Pending Payment", enrollment_type="Regular", location="MSB"),
+        Enrollment(student_id=2, tutor_id=2, lessons_paid=4, first_lesson_date=date(2026, 12, 13),
+                   payment_status="Paid", enrollment_type="Regular", location="MSB"),
+        Enrollment(student_id=4, tutor_id=1, lessons_paid=1, first_lesson_date=date(2027, 1, 4),
+                   payment_status="Paid", enrollment_type="Trial", location="MSB"),
+    ])
+    db_session.commit()
+    url = "/enrollments/class-roster"
+    response = directory.get(url)
+    assert response.status_code == 200
+    rows = response.json()
+    assert sorted((r["student_id"], r["tutor_id"], r["upcoming"]) for r in rows) == [
+        (1, 1, False), (1, 1, False), (1, 2, False), (1, 3, True), (3, 2, True), (5, 1, True)
+    ]
+    final, = directory.get(url + "?tutor_id=1&location=MSA").json()
+    assert final["effective_end_date"] == "2027-01-04"
+    assert final["home_location"] == "MSB"
+    assert directory.get(url + "?tutor_id=2&location=MSA").json() == []

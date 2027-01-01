@@ -297,6 +297,12 @@ export interface EnrollmentCreate {
  * Enrollment response - full enrollment record from API
  * Used in: API responses, component props
  */
+export interface RosterEnrollment extends Enrollment {
+  tutor_id: number;
+  home_location?: string | null;
+  upcoming: boolean;
+}
+
 export interface Enrollment {
   makeup_policy?: 'academic_year' | null;
   billing_payment_method?: 'manual' | 'autopay' | null;

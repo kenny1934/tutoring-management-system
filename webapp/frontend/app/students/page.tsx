@@ -44,6 +44,7 @@ import { useAsSheet, usePopoverSheet, PopoverShell, fitToScreen } from "@/hooks/
 import { studentsAPI } from "@/lib/api";
 import type { ParticipationFilter, CalendarEvent } from "@/types";
 import { TutorSelector, ALL_TUTORS, type TutorValue } from "@/components/selectors/TutorSelector";
+import { parseStudentSearch, groupLabels, type GroupOption } from "@/lib/class-roster";
 import { MyStudentsView } from "@/components/students/MyStudentsView";
 
 import { AddStudentModal } from "@/components/students/AddStudentModal";
@@ -107,9 +108,9 @@ export default function StudentsPage() {
     const tab = searchParams.get("tab");
     return tab === "calendar" ? "calendar" : "list";
   });
-  const [myGroups, setMyGroups] = useState<string[]>(() => {
+  const [myGroups, setMyGroups] = useState<GroupOption[]>(() => {
     const groups = searchParams.get("groups");
-    return groups ? groups.split(",").filter(Boolean) : [];
+    return groups ? groups.split(",").filter((key): key is GroupOption => Object.hasOwn(groupLabels, key)) : [];
   });
   const [mySort, setMySort] = useState<"student_id" | "name">(() => {
     const sort = searchParams.get("mysort");
@@ -170,10 +171,7 @@ export default function StudentsPage() {
   }, [sortOption]);
 
   // Keep the original input in the URL. Only the lookup uses the normalised form.
-  const normalised = searchTerm.normalize("NFKC").replace(/\s+/g, " ").trim();
-  const code = /^(MSA|MSB) ?-? ?(\d+)$/i.exec(normalised);
-  const idBranch = code?.[1].toUpperCase();
-  const lookup = code?.[2] ?? normalised;
+  const { lookup, idBranch } = parseStudentSearch(searchTerm);
 
   // Build filters for SWR hook
   const filters: StudentFilters = useMemo(
@@ -777,12 +775,13 @@ export default function StudentsPage() {
           {viewMode === "my" && (
             <div className="flex-1 min-h-0 flex flex-col">
               <MyStudentsView
+                key={JSON.stringify([selectedTutorId, selectedLocation])}
                 tutorId={selectedTutorId}
                 location={selectedLocation}
                 isMobile={isMobile}
                 mobileTab={myMobileTab}
                 onMobileTabChange={setMyMobileTab}
-                activeGroups={myGroups as ("payment_status" | "grade_lang" | "school" | "day" | "time_slot")[]}
+                activeGroups={myGroups}
                 onGroupsChange={setMyGroups}
                 sortOption={mySort}
                 onSortChange={setMySort}
