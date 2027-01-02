@@ -11,6 +11,12 @@ const changelogData = [
             "description": "**Students**: Find students by branch and ID, filter by participation and preview their current classes."
           },
           {
+            "description": "**Add student**: See which phone is the main number and check possible duplicates beside Create student."
+          },
+          {
+            "description": "**Enrollment details**: Find lesson dates and payment information together when you open an enrollment."
+          },
+          {
             "description": "**My students**: See each current and upcoming class, including students who attend twice a week."
           },
           {
