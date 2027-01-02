@@ -5,6 +5,7 @@
 ### Improvements
 
 * **Students**: Find students by branch and ID, filter by participation and preview their current classes.
+* **Student filters**: Click anywhere on a Grade or School row to select or clear it. The list stays in place as you choose more options.
 * **Add student**: See which phone is the main number and check possible duplicates beside Create student.
 * **Enrollment details**: Find lesson dates and payment information together when you open an enrollment.
 * **My students**: See each current and upcoming class, including students who attend twice a week.

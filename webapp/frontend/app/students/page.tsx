@@ -15,6 +15,7 @@ import { Badge } from "@/components/controls";
 import { groupStudentSessions, isHiddenSession, sessionLocalTime } from "@/lib/student-session-order";
 import {
   Users,
+  Check,
   ChevronDown,
   Eye,
   Search,
@@ -392,7 +393,9 @@ export default function StudentsPage() {
       clear: () => setLangStreamFilter(""),
     },
   ].filter((item) => item.label);
-  const activeFilterCount = activeFilters.length;
+  // Grade and School are inside Filters only on mobile. Counting them again
+  // on desktop resizes the toolbar and moves the open list under the pointer.
+  const panelFilterCount = isMobile ? activeFilters.length : activeFilters.length - grades.length - schools.length;
   function clearFilters() {
     activeFilters.forEach((item) => item.clear());
     setCurrentPage(1);
@@ -540,14 +543,14 @@ export default function StudentsPage() {
                       className={toolbarStyles.expand}
                       aria-label={
                         (isMobile ? "Filters" : "More filters") +
-                        (activeFilterCount ? " (" + activeFilterCount + " active)" : "")
+                        (panelFilterCount ? " (" + panelFilterCount + " active)" : "")
                       }
                       aria-expanded={filtersOpen}
                       aria-controls="student-list-filters"
                       onClick={() => setFiltersOpen(!filtersOpen)}
                     >
                       {isMobile ? "Filters" : "More filters"}
-                      {activeFilterCount > 0 && <span className={toolbarStyles.counter}>{activeFilterCount}</span>}
+                      {panelFilterCount > 0 && <span className={toolbarStyles.counter}>{panelFilterCount}</span>}
                     </Button>
                     <div id="student-list-filters" className={toolbarStyles.filters} data-open={filtersOpen}>
                       <Pick
@@ -1156,7 +1159,6 @@ function Pick({
         }}
       >
         {label}
-        {values.length > 0 && <span className={toolbarStyles.counter}>{values.length}</span>}
         <ChevronDown size={13} />
       </Button>
       {open && (
@@ -1172,16 +1174,22 @@ function Pick({
             />
           )}
           {!shown.length && <p>No schools found</p>}
-          {shown.map((s) => (
-            <label key={s}>
-              <input
-                type="checkbox"
-                checked={values.includes(s)}
-                onChange={(e) => change(e.target.checked ? [...values, s] : values.filter((v) => v !== s))}
-              />
-              {s}
-            </label>
-          ))}
+          {shown.map((option) => {
+            const checked = values.includes(option);
+            return (
+              <button
+                key={option}
+                type="button"
+                role="checkbox"
+                aria-checked={checked}
+                className={toolbarStyles.option}
+                onClick={() => change(checked ? values.filter((v) => v !== option) : [...values, option])}
+              >
+                <span aria-hidden="true">{checked && <Check size={16} strokeWidth={3} />}</span>
+                {option}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
