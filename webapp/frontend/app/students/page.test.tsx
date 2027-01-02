@@ -143,7 +143,7 @@ it("submits the latest term immediately and clears the field without losing filt
 
 it("removes dashboard filters individually or together and keeps search and sort", async () => {
   await show("grade=F2&school=PCMS&search=Jamie&lang_stream=E&tutor_id=3&sort=name_asc&page=2", []);
-  expect(screen.getByRole("button", { name: "More filters (4 active)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "More filters (2 active)" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Remove PCMS" }));
   expect(screen.queryByRole("button", { name: "Remove PCMS" })).toBeNull();
   expect(fixture.query.mock.lastCall?.[0]).toMatchObject({ school: undefined, tutor_id: 3, offset: 0 });
@@ -184,6 +184,23 @@ it("restores a profile return only to the same result list", async () => {
   expect(scroller().scrollTop).toBe(0);
 });
 
+it.each([
+  ["Grade", "F1"],
+  ["School", "PCMS"],
+])("toggles %s once per row click even if native label activation is cancelled", async (filter, option) => {
+  await show("", []);
+  fireEvent.click(screen.getByRole("button", { name: filter }));
+  const row = screen.getByRole("checkbox", { name: option });
+  const text = screen.getByText(option);
+  text.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(text);
+  expect(row).toBeChecked();
+  expect(screen.getByRole("button", { name: "Remove " + option })).toBeInTheDocument();
+  fireEvent.click(text);
+  expect(row).not.toBeChecked();
+  expect(screen.queryByRole("button", { name: "Remove " + option })).toBeNull();
+});
+
 it("combines school and grade choices with a current tutor and participation", async () => {
   await show("school=PCMS&grade=F2&page=3");
   const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
@@ -195,7 +212,9 @@ it("combines school and grade choices with a current tutor and participation", a
   click("Grade");
   fireEvent.click(screen.getByRole("checkbox", { name: "F3" }));
   fireEvent.keyDown(screen.getByRole("checkbox", { name: "F3" }), { key: "Escape" });
-  click("More filters (4 active)");
+  expect(screen.getByRole("button", { name: "Grade" })).toHaveTextContent(/^Grade$/);
+  expect(screen.getByRole("button", { name: "School" })).toHaveTextContent(/^School$/);
+  click("More filters");
   click("Paused");
   fireEvent.change(screen.getByLabelText("Current tutor"), { target: { value: "2" } });
   expect(fixture.query.mock.lastCall?.[0]).toMatchObject({

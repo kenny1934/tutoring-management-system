@@ -11,6 +11,9 @@ const changelogData = [
             "description": "**Students**: Find students by branch and ID, filter by participation and preview their current classes."
           },
           {
+            "description": "**Student filters**: Click anywhere on a Grade or School row to select or clear it. The list stays in place as you choose more options."
+          },
+          {
             "description": "**Add student**: See which phone is the main number and check possible duplicates beside Create student."
           },
           {

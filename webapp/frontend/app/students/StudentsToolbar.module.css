@@ -360,26 +360,47 @@
 .pick:first-child .list {
   width: 132px;
 }
-.list label {
+.option {
   display: flex;
+  width: 100%;
+  text-align: left;
+  user-select: none;
   gap: 10px;
   align-items: center;
-  min-height: 36px;
+  min-height: 40px;
   font-size: 14px;
   padding: 6px;
   cursor: pointer;
   border-radius: 6px;
   overflow-wrap: anywhere;
 }
-.list label:hover,
-.list label:has(input:checked) {
+.option:hover,
+.option[aria-checked="true"] {
   background: var(--color-tint);
 }
-.list input[type="checkbox"] {
-  accent-color: var(--color-primary);
-  height: 16px;
-  width: 16px;
-  flex-shrink: 0;
+.option:focus-visible {
+  outline: 2px solid var(--color-accent-ink);
+  outline-offset: -2px;
+}
+.option > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--color-muted-foreground);
+  border-radius: 4px;
+  pointer-events: none;
+}
+.option[aria-checked="true"] > span {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-foreground);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .option {
+    min-height: 44px;
+  }
 }
 .list p {
   padding: 8px;
@@ -501,19 +522,9 @@
     padding-inline: 7px;
     gap: 3px;
   }
-  .pick .counter {
-    display: none;
-  }
   .pick:nth-child(2) .list {
     left: 50%;
     transform: translateX(-50%);
-  }
-  .filters .list input[type="checkbox"] {
-    width: 17px;
-    height: 17px;
-  }
-  .filters .list label {
-    min-height: 42px;
   }
   .profile {
     grid-template-columns: 2.9rem minmax(0, 1fr) minmax(65px, auto);
