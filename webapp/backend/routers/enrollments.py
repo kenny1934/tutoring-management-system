@@ -2084,8 +2084,10 @@ def get_enrollment_detail_for_modal(
         for session in pending_sessions
     ]
 
+    from services.payment_dates import payment_due_dates
     return EnrollmentDetailResponse(
         **billing_metadata(db, [enrollment])[enrollment.id],
+        payment_due_date=payment_due_dates(db, [enrollment]).get(enrollment.id),
         id=enrollment.id,
         student_id=enrollment.student_id,
         student_name=enrollment.student.student_name if enrollment.student else "",

@@ -13,11 +13,13 @@ import {
   FloatingPortal,
   FloatingFocusManager,
 } from "@floating-ui/react";
-import { MoreHorizontal, ExternalLink, X, PenTool, Home, Copy, Check, XCircle, CheckCircle2, HandCoins, ArrowRight, Printer, Loader2, History, ChevronDown, ChevronRight, Star, Info, Download, Clock, StickyNote } from "lucide-react";
+import { MoreHorizontal, ExternalLink, X, PenTool, Home, Copy, Check, XCircle, ArrowRight, Printer, Loader2, History, ChevronDown, ChevronRight, Star, Info, Download, Clock, StickyNote } from "lucide-react";
 import useSWR from "swr";
 import { useSession } from "@/lib/hooks";
 import { useAsSheet, usePopoverSheet, PopoverShell, fitToScreen } from "@/hooks/usePopoverSheet";
 import { SessionStatusTag } from "@/components/ui/session-status-tag";
+import { getDisplayPaymentStatus } from '@/lib/enrollment-utils';
+import { PaymentStatusBadge } from '@/components/payments/PaymentStatusBadge';
 import { getDisplayStatus } from "@/lib/session-status";
 import { StarRating, parseStarRating } from "@/components/ui/star-rating";
 import { buttonClasses, IconButton, CountBadge } from "@/components/controls";
@@ -854,6 +856,10 @@ export function SessionDetailPopover({
     ex => ex.exercise_type === "Classwork" || ex.exercise_type === "CW"
   ) || [];
 
+  const paymentStatus = getDisplayPaymentStatus({
+    payment_status: detailedSession?.enrollment_payment_status ?? session.enrollment_payment_status ?? session.financial_status,
+    payment_due_date: detailedSession?.enrollment_payment_due_date ?? session.enrollment_payment_due_date,
+  });
   const factsContent = (
 <div className={docked ? workspaceStyles.paneFacts : compact.facts}>
           {!nativeDetail.enabled && !docked && session.grade && (
@@ -938,36 +944,14 @@ export function SessionDetailPopover({
                 >
                   #{session.enrollment_id}
                 </Link>
-                {session.enrollment_payment_status === 'Cancelled' && (
-                  <span className="text-xs px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 font-medium">
-                    Cancelled
-                  </span>
-                )}
               </div>
             </div>
           )}
 
-          {session.financial_status && (
+          {paymentStatus && (
             <div className="flex justify-between items-center">
               <span className="text-gray-600 dark:text-gray-400">Payment{!docked && ":"}</span>
-              <div className="flex items-center gap-1">
-                {session.financial_status === "Paid" ? (
-                  <>
-                    <CheckCircle2 className="h-3.5 w-3.5 text-green-700" />
-                    <span className="text-sm font-medium text-green-700">Paid</span>
-                  </>
-                ) : session.financial_status === "Waived" ? (
-                  <>
-                    <CheckCircle2 className="h-3.5 w-3.5 text-gray-500" />
-                    <span className="text-sm font-medium text-gray-500">Waived</span>
-                  </>
-                ) : (
-                  <>
-                    <HandCoins className="h-3.5 w-3.5 text-red-600" />
-                    <span className="text-sm font-medium text-red-600">Unpaid</span>
-                  </>
-                )}
-              </div>
+              <PaymentStatusBadge status={paymentStatus} plain />
             </div>
           )}
 

@@ -1,3 +1,4 @@
+import { getDisplayPaymentStatus } from "./enrollment-utils";
 import type { RosterEnrollment } from "@/types";
 import { DAY_NAME_TO_INDEX } from "@/lib/constants";
 import { parseTimeRange, normaliseTimeSlot } from "@/lib/time-slots";
@@ -16,9 +17,7 @@ export type SortOption = "name" | "student_id";
 export type SortDirection = "asc" | "desc";
 
 export function rosterStatus(row: RosterEnrollment) {
-  if (row.payment_status === "Pending Payment") return row.upcoming ? "Unpaid" : "Overdue";
-  if (row.payment_status === "Partially Paid") return "Partially paid";
-  return row.payment_status;
+  return getDisplayPaymentStatus(row);
 }
 
 export function hasUnpaidFees(row: RosterEnrollment) {

@@ -30,6 +30,8 @@ import { fetchSummerFeeMessage } from "@/lib/summer-fee-message-fetch";
 import { useToast } from "@/contexts/ToastContext";
 import { getTutorSortName } from "@/components/zen/utils/sessionSorting";
 import { SessionStatusTag } from "@/components/ui/session-status-tag";
+import { getDisplayPaymentStatus } from '@/lib/enrollment-utils';
+import { PaymentStatusBadge } from '@/components/payments/PaymentStatusBadge';
 import { getDisplayStatus } from "@/lib/session-status";
 import { ScheduleChangeReviewModal } from "@/components/enrollments/ScheduleChangeReviewModal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -620,18 +622,7 @@ export const EnrollmentDetailPopover = memo(function EnrollmentDetailPopover({
               {enrollment.billing_payment_id && enrollment.billing_payment_method &&
                 <PaymentMethodBadge method={enrollment.billing_payment_method} />}
             </span>
-            <span className={cn(
-              "px-2 py-0.5 rounded text-xs font-medium",
-              markedAsPaid || enrollment.payment_status === 'Paid'
-                ? "bg-green-100 dark:bg-green-900/50 text-green-700 dark:text-green-300"
-                : enrollment.payment_status === 'Cancelled' || enrollment.payment_status === 'Waived'
-                  ? "bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400"
-                  : enrollment.payment_status === 'Overdue'
-                    ? "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300"
-                    : "bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300"
-            )}>
-              {markedAsPaid ? "Payment Confirmed ✓" : isPending && enrollment.billing_payment_id ? "Unpaid" : enrollment.payment_status}
-            </span>
+            <PaymentStatusBadge status={markedAsPaid ? 'Paid' : getDisplayPaymentStatus(enrollment)} className="text-xs font-medium" />
           </div>
 
           {/* New Student - not applicable to Trial. The fee is only claimed

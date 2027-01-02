@@ -1,6 +1,7 @@
 import { useId } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { Badge } from '@/components/controls';
+import { getDisplayPaymentStatus } from '@/lib/enrollment-utils';
+import { PaymentStatusBadge } from '@/components/payments/PaymentStatusBadge';
 import { formatShortDate } from '@/lib/formatters';
 import { billingToday } from '@/lib/billing-clock';
 import type { BillingPaymentDetail } from '@/types/billing';
@@ -10,13 +11,12 @@ export function billingPaymentStatus(detail: BillingPaymentDetail, today = billi
   if (detail.status !== 'Pending Payment') return detail.status;
   const collection = detail.review.period.collection;
   const deadline = collection.method === 'manual' ? collection.due_before_lesson : collection.debit_to;
-  const overdue = !!deadline && (collection.method === 'manual' ? deadline <= today : deadline < today);
-  return overdue ? 'Overdue' : 'Unpaid';
+  return getDisplayPaymentStatus({ payment_status: detail.status, payment_due_date: deadline, first_lesson_date: detail.review.period.first_lesson_date }, today);
 }
 
 export function BillingPaymentStatus({ detail }: { detail: BillingPaymentDetail }) {
   const status = billingPaymentStatus(detail);
-  return <Badge tone={status === 'Paid' ? 'success' : status === 'Cancelled' ? 'neutral' : status === 'Overdue' ? 'danger' : 'warning'}>{status}</Badge>;
+  return <PaymentStatusBadge status={status} />;
 }
 
 export function BillingPaymentMessageStatus({ detail, onOpen, expanded = false, controls, disabled = false }: { detail: BillingPaymentDetail; onOpen?: () => void; expanded?: boolean; controls?: string; disabled?: boolean }) {

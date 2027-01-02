@@ -12,6 +12,7 @@ from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from models import Enrollment, SessionLog, Student
+from services.payment_dates import collection_due_date, payment_due_dates
 
 
 def workflow_enabled() -> bool:
@@ -191,8 +192,12 @@ def billing_metadata(db: Session, enrollments):
     lines = {item.enrollment_id: item for item, _snapshot in line_rows}
     methods = {}
     supplement_totals = {}
+    deadlines = db.info.setdefault('collection_due_dates', {})
+    deadlines.update(dict.fromkeys(defaults))
     for item, snapshot in line_rows:
-        method = (snapshot or {}).get("review", {}).get("period", {}).get("collection", {}).get("method")
+        collection = (snapshot or {}).get("review", {}).get("period", {}).get("collection", {})
+        deadlines[item.enrollment_id] = collection_due_date(collection)
+        method = collection.get("method")
         methods[item.enrollment_id] = method if method in ("manual", "autopay") else None
         supplement_totals[item.enrollment_id] = sum(value['amount'] for value in (snapshot or {}).get('supplementary_payments', []) if value['enrollment_id'] == item.enrollment_id)
     end_dates = dict(db.query(
@@ -255,6 +260,7 @@ def annotate_billing_response(db: Session, responses):
     items = list(responses)
     _annotate_makeup_policy(db, items)
     if not items or not workflow_enabled():
+        _apply_due_dates(db, items)
         return items
     def enrollment_id(item):
         return getattr(item, "id", None) or getattr(item, "enrollment_id", None) or item.renewed_from_enrollment_id
@@ -276,7 +282,15 @@ def annotate_billing_response(db: Session, responses):
                 item.total_fee = line.tuition_amount + line.materials_fee + db.info.get("billing_supplement_totals", {}).get(enrollment_id(item), 0)
             if hasattr(item, "registration_fee"):
                 item.registration_fee = line.materials_fee
+    _apply_due_dates(db, items)
     return items
+
+
+def _apply_due_dates(db, items):
+    enrollments = [item for item in items if hasattr(item, "payment_due_date")]
+    due = payment_due_dates(db, enrollments)
+    for row in enrollments:
+        row.payment_due_date = due.get(row.id)
 
 
 def combine_overdue_payments(db: Session, responses, today):
@@ -320,8 +334,7 @@ def combine_overdue_payments(db: Session, responses, today):
             row.billing_payment_line_count = len({item['enrollment_id'] for item in pending})
         method = collection.get("method")
         row.billing_payment_method = method if method in ("manual", "autopay") else None
-        due = collection.get("debit_to") if method == "autopay" else collection.get("due_before_lesson")
-        row.billing_payment_due_date = date.fromisoformat(due) if due else row.payment_deadline or row.first_lesson_date
+        row.billing_payment_due_date = collection_due_date(collection) or row.payment_deadline or row.first_lesson_date
         row.days_overdue = (today - row.billing_payment_due_date).days
         if row.billing_supplement_amount and row.days_overdue < -7:
             continue

@@ -59,7 +59,7 @@ export function PaymentJourneySkeleton({ actions }: { actions?: ReactNode }) {
 
 function timing(period: BillingPeriod): string {
   const collection = period.collection;
-  if (collection.method === 'manual') return collection.due_before_lesson ? `Pay before ${formatShortDate(collection.due_before_lesson)}` : 'Payment deadline to confirm';
+  if (collection.method === 'manual') return collection.due_before_lesson ? `Due ${formatShortDate(collection.due_before_lesson)}` : 'Payment deadline to confirm';
   return collection.debit_from && collection.debit_to
     ? `Debit ${formatShortDate(collection.debit_from)} to ${formatShortDate(collection.debit_to)}`
     : 'Debit window to confirm';
@@ -242,7 +242,7 @@ export function PaymentJourney({ timeline = false, journeys, slots, unitFee, ini
                 <span>
                   {c.method === 'manual'
                     ? c.due_before_lesson
-                      ? 'Pay before ' +
+                      ? 'Due ' +
                         short(c.due_before_lesson, c.notice_from?.slice(0, 4) !== c.due_before_lesson.slice(0, 4))
                       : 'Deadline to confirm'
                     : c.debit_from && c.debit_to

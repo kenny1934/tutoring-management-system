@@ -436,6 +436,24 @@ def _make_enrollment(db_session, student, tutor, app, *, code="EB", amount=150):
     return e
 
 
+def test_display_deadline_tracks_live_summer_tier_without_changing_snapshot(
+    db_session, _student, _tutor, _config, monkeypatch
+):
+    from services import payment_dates
+    app = SummerApplication(
+        config_id=_config.id, reference_code="DISPLAY", student_name="Kid", grade="F1",
+        contact_phone="1", sessions_per_week=1, lessons_paid=8, existing_student_id=_student.id,
+    )
+    db_session.add(app)
+    db_session.flush()
+    row = _make_enrollment(db_session, _student, _tutor, app)
+    monkeypatch.setattr(payment_dates, 'billing_today', lambda: date(2026, 6, 20))
+    assert payment_dates.payment_due_dates(db_session, [row])[row.id] == row.first_lesson_date
+    assert row.payment_deadline == date(2026, 6, 15)
+    row.discount_override_code = 'EB'
+    assert payment_dates.payment_due_dates(db_session, [row])[row.id] == row.payment_deadline
+
+
 class TestResnapEnrollmentTier:
     def test_downgrade_flips_snapshot_and_fee_message_sent(self, db_session, _tutor, _student, _config):
         """Published with EB (paid on time), then paid_at corrected to after

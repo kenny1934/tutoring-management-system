@@ -4,6 +4,7 @@ from datetime import date
 from sqlalchemy.orm import joinedload, load_only, selectinload
 
 from billing.guards import billing_metadata
+from services.payment_dates import payment_due_dates
 from models import Enrollment, Holiday, SessionLog, Tutor
 from routers.enrollments import bulk_load_summer_end_dates, calculate_effective_end_date_bulk
 from schemas import CurrentClass, StudentOverview
@@ -40,7 +41,8 @@ def student_overviews(db, ids, today: date, tutor_id=None):
         load_only(Enrollment.student_id, Enrollment.tutor_id, Enrollment.first_lesson_date,
                   Enrollment.payment_status, Enrollment.enrollment_type, Enrollment.lessons_paid,
                   Enrollment.deadline_extension_weeks, Enrollment.summer_application_id,
-                  Enrollment.assigned_day, Enrollment.assigned_time),
+                  Enrollment.assigned_day, Enrollment.assigned_time, Enrollment.payment_deadline,
+                  Enrollment.discount_override_code),
         joinedload(Enrollment.tutor).load_only(Tutor.tutor_name),
     ).order_by(Enrollment.first_lesson_date, Enrollment.id).all()
     started = []
@@ -59,6 +61,7 @@ def student_overviews(db, ids, today: date, tutor_id=None):
             selectinload(Enrollment.sessions).load_only(SessionLog.session_date, SessionLog.session_status)
         ).all()
     billing_metadata(db, started)
+    due = payment_due_dates(db, started)
     summer = bulk_load_summer_end_dates(db, started)
     holidays = {day: True for day, in db.query(Holiday.holiday_date)}
     for row in started:
@@ -66,6 +69,7 @@ def student_overviews(db, ids, today: date, tutor_id=None):
         end = calculate_effective_end_date_bulk(row, holidays, summer)
         if end and end >= today:
             summary.classes.append(CurrentClass(
+                payment_due_date=due.get(row.id),
                 id=row.id, tutor_name=row.tutor.tutor_name if row.tutor else None,
                 enrollment_type=row.enrollment_type, payment_status=row.payment_status,
                 assigned_day=row.assigned_day, assigned_time=row.assigned_time, end=end,

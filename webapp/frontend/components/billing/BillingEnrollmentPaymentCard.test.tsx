@@ -138,11 +138,15 @@ it('keeps paid payment details readable and locks financial edits', async () => 
   expect(screen.getByRole('heading', { name: 'Payment note' }).parentElement).toHaveTextContent('Receipt checked.');
   expect(screen.queryByRole('button', { name: 'Edit charges' })).not.toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'Record payment' })).not.toBeInTheDocument();
 });
-it('uses the same overdue status on the card and in the direct editor', async () => {
-  current.review.period.collection.due_before_lesson = '2026-11-23'; show(); await screen.findByText('Overdue');
+it.each([
+  ['2026-11-22', 'Overdue'],
+  ['2026-11-23', 'Unpaid'],
+  ['2026-11-24', 'Unpaid'],
+])('uses the same status on the card and in the editor for a fee due %s', async (due, status) => {
+  current.review.period.collection.due_before_lesson = due; show(); await screen.findByText(status);
   const edit = screen.getByRole('button', { name: 'Edit charges' }); await waitFor(() => expect(edit).toBeEnabled()); fireEvent.click(edit);
   const dialog = await screen.findByRole('dialog');
-  await waitFor(() => expect(within(dialog).getByText('Overdue')).toBeVisible());
+  await waitFor(() => expect(within(dialog).getByText(status)).toBeVisible());
 });
 
 it('rejects a stale edit without closing the form or changing the enrollment', async () => {

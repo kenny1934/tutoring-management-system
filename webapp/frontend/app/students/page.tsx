@@ -9,6 +9,8 @@ import { useLocation } from "@/contexts/LocationContext";
 import { useAuth } from "@/contexts/AuthContext";
 import type { Student, StudentFilters } from "@/types";
 import Link from "next/link";
+import { getDisplayPaymentStatus } from '@/lib/enrollment-utils';
+import { PaymentStatusBadge } from '@/components/payments/PaymentStatusBadge';
 import { Badge } from "@/components/controls";
 import { groupStudentSessions, isHiddenSession, sessionLocalTime } from "@/lib/student-session-order";
 import {
@@ -917,9 +919,7 @@ function RichPopoverContent({
                 <div>
                   <strong>{e.tutor_name || "Unassigned"}</strong>
                   <span>{e.enrollment_type}</span>
-                  <Badge tone={e.payment_status === "Paid" ? "success" : "warning"}>
-                    {e.payment_status === "Pending Payment" ? "Unpaid" : e.payment_status}
-                  </Badge>
+                  <PaymentStatusBadge status={getDisplayPaymentStatus(e)} />
                 </div>
                 <div>
                   <span>

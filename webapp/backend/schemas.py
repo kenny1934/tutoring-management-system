@@ -38,6 +38,7 @@ class StudentBase(BaseModel):
 
 
 class CurrentClass(BaseModel):
+    payment_due_date: Optional[date] = None
     id: int
     tutor_name: Optional[str]
     enrollment_type: Optional[str]
@@ -315,6 +316,7 @@ class EnrollmentBase(BaseModel):
 
 class EnrollmentResponse(EnrollmentBase):
     """Enrollment response with relationships"""
+    payment_due_date: Optional[date] = None
     makeup_policy: Optional[Literal["academic_year"]] = None
     billing_payment_id: Optional[str] = None
     billing_payment_method: Optional[Literal["manual", "autopay"]] = None
@@ -639,6 +641,7 @@ class PendingMakeupSession(BaseModel):
 
 class EnrollmentDetailResponse(BaseModel):
     """Detailed enrollment info for review modal"""
+    payment_due_date: Optional[date] = None
     makeup_policy: Optional[Literal["academic_year"]] = None
     billing_payment_id: Optional[str] = None
     billing_payment_method: Optional[Literal["manual", "autopay"]] = None
@@ -751,6 +754,7 @@ class SessionResponse(SessionBase):
     exercises: List["SessionExerciseResponse"] = []
     redo_token: Optional[str] = None
     undone_from_status: Optional[str] = Field(None, max_length=100, description="Status before undo (for redo toast)")
+    enrollment_payment_due_date: Optional[date] = None
     enrollment_payment_status: Optional[str] = Field(None, max_length=50, description="Payment status of the enrollment (Paid, Pending Payment, Overdue, Cancelled)")
     lesson_number: Optional[int] = Field(None, description="Lesson material number (e.g., 1-8 for summer). NULL for non-summer sessions.")
     summer_slot_id: Optional[int] = Field(None, description="Summer class (slot) this session belongs to. NULL for non-summer sessions.")

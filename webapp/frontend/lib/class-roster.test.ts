@@ -37,10 +37,14 @@ describe("My students", () => {
     expect(rosterMatcher('"Jamie Chan" tue tis ave')(row(1))).toBe(true);
     expect(rosterMatcher('"IS"')(row(1))).toBe(false);
   });
-  it("separates upcoming unpaid and current overdue, and excludes waived", () => {
+  it("keeps the unpaid filter independent of class dates and excludes waived", () => {
     const unpaid = row(1, { payment_status: "Pending Payment", upcoming: true });
     expect(rosterStatus(unpaid)).toBe("Unpaid");
-    expect(rosterStatus({ ...unpaid, upcoming: false })).toBe("Overdue");
+    expect(rosterStatus({ ...unpaid, upcoming: false })).toBe("Unpaid");
+    const late = { ...unpaid, payment_due_date: "2000-01-01" };
+    expect(rosterStatus(late)).toBe("Overdue");
+    expect(hasUnpaidFees(late)).toBe(true);
+    expect(hasUnpaidFees(unpaid)).toBe(true);
     expect(hasUnpaidFees(row(2, { payment_status: "Partially Paid" }))).toBe(true);
     expect(hasUnpaidFees(row(3, { payment_status: "Waived" }))).toBe(false);
   });

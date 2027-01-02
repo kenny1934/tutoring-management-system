@@ -211,6 +211,7 @@ export interface StudentOverview {
   participation: ParticipationFilter;
   next_start?: string | null;
   classes: {
+    payment_due_date?: string | null;
     id: number;
     tutor_name: string | null;
     enrollment_type: string | null;
@@ -304,6 +305,7 @@ export interface RosterEnrollment extends Enrollment {
 }
 
 export interface Enrollment {
+  payment_due_date?: string | null;
   makeup_policy?: 'academic_year' | null;
   billing_payment_method?: 'manual' | 'autopay' | null;
   billing_managed?: boolean;
@@ -554,6 +556,7 @@ export interface Session {
   rescheduled_to?: LinkedSessionInfo;
   make_up_for?: LinkedSessionInfo;
   enrollment?: Enrollment;
+  enrollment_payment_due_date?: string | null;
   enrollment_payment_status?: string;  // Payment status of the enrollment (Paid, Pending Payment, Overdue, Cancelled)
   lesson_number?: number | null;
   summer_slot_id?: number | null;  // Summer class (slot) this session belongs to; null for non-summer
@@ -2025,6 +2028,7 @@ export interface PendingMakeupSession {
 
 /** Detailed enrollment response */
 export interface EnrollmentDetailResponse {
+  payment_due_date?: string | null;
   makeup_policy?: 'academic_year' | null;
   billing_payment_method?: 'manual' | 'autopay' | null;
   billing_managed?: boolean;

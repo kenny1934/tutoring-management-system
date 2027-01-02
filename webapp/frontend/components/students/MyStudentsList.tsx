@@ -3,7 +3,7 @@ import { List, useDynamicRowHeight, type RowComponentProps } from "react-window"
 import { Clock, ChevronRight } from "lucide-react";
 import { TutorLink } from "@/components/tutors/TutorLink";
 import { GradeBadge } from "@/components/ui/grade-label";
-import { Badge } from "@/components/controls";
+import { PaymentStatusBadge } from "@/components/payments/PaymentStatusBadge";
 import { rosterStatus, getGroupLabel } from "@/lib/class-roster";
 import type { RosterEnrollment } from "@/types";
 import styles from "./Roster.module.css";
@@ -21,14 +21,7 @@ export function ClassTags({ row, allTutors = false }: { row: RosterEnrollment; a
 export function FeeBadge({ row, className }: { row: RosterEnrollment; className: string }) {
   const status = rosterStatus(row);
   if (status === "Paid") return null;
-  return (
-    <Badge
-      className={className}
-      tone={status === "Overdue" ? "danger" : status === "Waived" ? "neutral" : "warning"}
-    >
-      {status}
-    </Badge>
-  );
+  return <PaymentStatusBadge status={status} className={className} />;
 }
 
 type Shared = {
