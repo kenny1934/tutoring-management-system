@@ -51,11 +51,11 @@ describe("Student information editing", () => {
     click("Edit personal info");
     expect(screen.getByLabelText("Main phone")).toHaveValue(student.phone);
     expect(button("Save")).toBeDisabled();
-    change("Name", "  ");
-    fireEvent.blur(screen.getByLabelText("Name"));
+    change("Student name *", "  ");
+    fireEvent.blur(screen.getByLabelText("Student name *"));
     expect(screen.getByRole("alert")).toHaveTextContent("Enter a name");
     expect(button("Save")).toBeDisabled();
-    change("Name", "Avery Chen");
+    change("Student name *", "Avery Chen");
     click("Save");
     await waitFor(() => expect(saved).toHaveBeenCalledWith("personal"));
     expect(persist).toHaveBeenCalledWith({ student_name: "Avery Chen" });
@@ -89,18 +89,18 @@ describe("Student information editing", () => {
     click("Edit personal info");
     click("Cancel");
     click("Edit personal info");
-    change("Name", "Changed");
+    change("Student name *", "Changed");
     rerender(<Profile visible={false} />);
     expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
     rerender(<Profile />);
-    expect(screen.getByLabelText("Name")).toHaveValue("Changed");
+    expect(screen.getByLabelText("Student name *")).toHaveValue("Changed");
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     expect(fireEvent.click(screen.getByRole("link"))).toBe(false);
     expect(confirm).toHaveBeenCalled();
     confirm.mockRestore();
     click("Cancel");
     click("Keep editing");
-    expect(screen.getByLabelText("Name")).toHaveValue("Changed");
+    expect(screen.getByLabelText("Student name *")).toHaveValue("Changed");
     click("Cancel");
     click("Discard");
     expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
@@ -109,7 +109,7 @@ describe("Student information editing", () => {
   it("does not expose a draft to another student or an unauthorised role", () => {
     const { rerender, Profile } = setup();
     click("Edit personal info");
-    change("Name", "Draft");
+    change("Student name *", "Draft");
     rerender(<Profile data={{ ...student, id: 2 }} />);
     expect(screen.queryByDisplayValue("Draft")).toBeNull();
     click("Edit academic info");

@@ -13,35 +13,47 @@ const data = vi.hoisted(() => ({
     first_lesson_date: '2026-11-04' },
   tutors: [{ id: 2, tutor_name: 'Synthetic Tutor', default_location: 'MSA', is_active_tutor: true },
     { id: 3, tutor_name: 'Second Tutor', default_location: 'MSB', is_active_tutor: true }],
-  empty: [], update: vi.fn(),
+  empty: [], update: vi.fn(), cancel: vi.fn(),
+  admin: true, readOnly: false, sessions: [] as {session_status: string; session_date: string}[],
 }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ id: '31' }), useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/contexts/LocationContext', () => ({ useLocation: () => ({ selectedLocation: 'MSA' }) }));
-vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ effectiveRole: 'Admin', isReadOnly: false, canViewAdminPages: true }) }));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ effectiveRole: 'Admin', isAdmin: data.admin, isReadOnly: data.readOnly, canViewAdminPages: true }) }));
 vi.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock('@/lib/hooks', () => ({
   invalidateCaches: data.invalidate,
   useEnrollment: () => ({ data: { ...data.enrollment, billing_payment_id: data.linkedPaymentId }, mutate: vi.fn() }),
-  useEnrollmentSessions: () => ({ data: data.empty }), useLocations: () => ({ data: ['MSA', 'MSB'] }),
+  useEnrollmentSessions: () => ({ data: data.sessions }), useLocations: () => ({ data: ['MSA', 'MSB'] }),
   useTutors: () => ({ data: data.tutors }), usePageTitle: vi.fn(), useHolidays: () => ({ data: data.empty }),
   useHideSupersededSessions: () => [false, vi.fn()], useSummerApplication: () => ({}),
 }));
 vi.mock('swr', () => ({ default: () => ({ data: data.empty }), mutate: vi.fn() }));
 vi.mock('@/lib/api', () => ({ tutorsAPI: { getAll: () => Promise.resolve(data.tutors) },
-  discountsAPI: { getAll: vi.fn() }, enrollmentsAPI: { update: data.update }, summerAPI: {} }));
+  discountsAPI: { getAll: vi.fn() }, enrollmentsAPI: { update: data.update, cancel: data.cancel }, summerAPI: {} }));
 vi.mock('@/hooks/usePopoverSheet', () => ({
   useAsSheet: () => false, usePopoverSheet: () => ({}), fitToScreen: () => null,
   PopoverShell: ({ header, children }: { header: ReactNode; children: ReactNode }) => <div>{header}{children}</div>,
 }));
 vi.mock('@/components/billing/BillingEnrollmentPaymentCard', () => ({ BillingEnrollmentPaymentCard: (props: unknown) => { data.paymentContent(props); return <p>Linked payment actions</p>; } }));
 vi.mock('@/components/sessions/SessionDetailPopover', () => ({ SessionDetailPopover: () => null }));
-vi.mock('@/components/ui/confirm-dialog', () => ({ ConfirmDialog: () => null }));
+vi.mock('@/components/ui/confirm-dialog', () => ({
+  ConfirmDialog: ({ isOpen, onConfirm }: { isOpen: boolean; onConfirm: () => void }) =>
+    isOpen ? <button onClick={onConfirm}>Proceed</button> : null,
+}));
+vi.mock('@/components/billing/EnrollmentReceiptModal', () => ({
+  EnrollmentReceiptModal: ({ paymentId, onCancel }: { paymentId: string; onCancel: () => void }) =>
+    <button onClick={onCancel}>Back from {paymentId}</button>,
+}));
 vi.mock('@/components/tutors/TutorLink', () => ({ TutorLink: () => <span>Synthetic Tutor</span> }));
 vi.mock('./ScheduleChangeReviewModal', () => ({
   ScheduleChangeReviewModal: ({ isOpen, newSchedule }: { isOpen: boolean; newSchedule: { time: string; location: string; tutorId: number; tutorName: string } }) => isOpen ? <div data-testid="schedule-review">{newSchedule.time} {newSchedule.location} {newSchedule.tutorId} {newSchedule.tutorName}</div> : null,
 }));
 
 beforeEach(() => {
+  data.admin = true;
+  data.readOnly = false;
+  data.sessions = [];
+  data.cancel.mockReset();
   data.linkedPaymentId = null;
   data.enrollment.payment_status = 'Paid';
   data.paymentContent.mockReset();
@@ -59,9 +71,9 @@ for (const surface of ['page', 'popover'] as const) {
     }
     it('requires a new tutor after a location change and reviews only the selected tutor', async () => {
       await open();
-      const save = screen.getByRole('button', { name: 'Save' });
+      const save = screen.getByRole('button', { name: surface === 'page' ? 'Save' : 'Review changes' });
       const tutor = screen.getByLabelText('Tutor');
-      fireEvent.change(screen.getByLabelText(surface === 'page' ? 'Location' : 'Loc'), { target: { value: 'MSB' } });
+      fireEvent.change(screen.getByLabelText(surface === 'page' ? 'Location' : 'Branch'), { target: { value: 'MSB' } });
       expect(tutor).toHaveValue('');
       expect(screen.queryByRole('option', { name: 'Synthetic Tutor' })).not.toBeInTheDocument();
       expect(save).toBeDisabled();
@@ -80,7 +92,7 @@ for (const surface of ['page', 'popover'] as const) {
       await open();
       expect(screen.getByLabelText('Start time')).toHaveValue('18:00');
       expect(screen.getByLabelText('End time')).toHaveValue('19:30');
-      const save = screen.getByRole('button', { name: 'Save' });
+      const save = screen.getByRole('button', { name: surface === 'page' ? 'Save' : 'Review changes' });
       fireEvent.change(screen.getByLabelText('End time'), { target: { value: '17:30' } });
       expect(save).toBeDisabled();
       expect(screen.queryByTestId('schedule-review')).not.toBeInTheDocument();
@@ -98,7 +110,7 @@ for (const surface of ['page', 'popover'] as const) {
       fireEvent.change(time, { target: { value: '__custom__' } });
       expect(screen.getByLabelText('Start time')).toHaveAttribute('type', 'time');
       expect(screen.getByLabelText('End time')).toHaveAttribute('type', 'time');
-      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: surface === 'page' ? 'Save' : 'Review changes' })).toBeDisabled();
     });
   });
 }
@@ -123,4 +135,68 @@ it('uses the linked summary for paid enrollments without showing the legacy edit
   await act(async () => { render(<EnrollmentDetailPage />); });
   expect(screen.getByText('Linked payment actions')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Edit payment' })).not.toBeInTheDocument();
+});
+
+describe('enrollment popover actions', () => {
+  function show(changes: Partial<Enrollment> = {}) {
+    const close = vi.fn();
+    const enrollment = { ...data.enrollment, payment_status: 'Pending Payment', ...changes };
+    render(<EnrollmentDetailPopover enrollment={enrollment} isOpen onClose={close} clickPosition={{ x: 20, y: 20 }} />);
+    return close;
+  }
+
+  it('restores the saved custom time after cancelling an edit and hides competing payment actions', () => {
+    show();
+    const edit = () => fireEvent.click(screen.getByRole('button', { name: 'Edit schedule' }));
+    edit();
+    expect(screen.getByRole('button', { name: 'Review changes' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Confirm payment' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('End time'), { target: { value: '19:45' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    edit();
+    expect(screen.getByLabelText('End time')).toHaveValue('19:30');
+    expect(screen.getByRole('button', { name: 'Review changes' })).toBeDisabled();
+  });
+
+  it('uses the linked receipt and returns to the same enrollment without marking it paid', () => {
+    const close = show({ billing_payment_id: 'payment-31', billing_payment_method: 'autopay',
+      payment_due_date: '2099-01-07', total_fee: 1200 });
+    expect(screen.getByText('Debit window ends')).toBeVisible();
+    expect(screen.getByText('MOP 1,200')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Confirm payment' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel enrollment' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back from payment-31' }));
+    expect(screen.getByText('Unpaid')).toBeVisible();
+    expect(close).not.toHaveBeenCalled();
+    expect(data.update).not.toHaveBeenCalled();
+  });
+
+  it.each([[false, false], [true, true]])('hides writes for admin=%s, read-only=%s', (admin, readOnly) => {
+    data.admin = admin;
+    data.readOnly = readOnly;
+    show({ billing_payment_id: 'payment-31' });
+    expect(screen.queryByRole('button', { name: /Edit schedule|Record payment|Confirm payment|Cancel enrollment/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open payment' })).toHaveAttribute('href', '/billing/students/1?view=payments&payment=payment-31');
+    expect(screen.getByRole('link', { name: 'View enrollment' })).toHaveAttribute('href', '/enrollments/31');
+  });
+
+  it.each(['Confirm payment', 'Cancel enrollment'])('keeps the enrollment open if %s fails', async name => {
+    const action = name === 'Confirm payment' ? data.update : data.cancel;
+    action.mockRejectedValueOnce(new Error('Refresh the enrollment.'));
+    const close = show();
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(action).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Proceed' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refresh the enrollment.');
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name })).toBeEnabled();
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('does not offer cancellation after an attended lesson', () => {
+    data.sessions = [{ session_status: 'Attended', session_date: '2020-01-01' }];
+    show();
+    expect(screen.queryByRole('button', { name: 'Cancel enrollment' })).toBeNull();
+  });
 });

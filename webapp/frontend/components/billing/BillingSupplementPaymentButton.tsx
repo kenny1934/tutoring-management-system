@@ -12,16 +12,16 @@ import type { BillingPaymentDetail } from '@/types/billing';
 import { BillingDraftFocus, billingDraftAuthScope, billingDraftTutorId } from './BillingDraftReview';
 import { BillingSupplementaryPayments } from './BillingSupplementaryPayments';
 
-export function BillingSupplementPaymentButton(props: {
-  paymentId: string; studentId: number; enrollmentId?: number; onChanged?: () => void; className?: string;
-}) {
+type Props = {
+  paymentId: string; studentId: number; enrollmentId?: number; onChanged?: () => void; className?: string; primary?: boolean;
+};
+
+export function BillingSupplementPaymentButton(props: Props) {
   const auth = useAuth();
   return <PaymentButton key={`${props.paymentId}:${props.studentId}:${props.enrollmentId}:${billingDraftAuthScope(auth)}`} {...props} />;
 }
 
-function PaymentButton({ paymentId, studentId, enrollmentId, onChanged, className }: {
-  paymentId: string; studentId: number; enrollmentId?: number; onChanged?: () => void; className?: string;
-}) {
+function PaymentButton({ paymentId, studentId, enrollmentId, onChanged, className, primary }: Props) {
   const auth = useAuth();
   const { mutate } = useSWRConfig();
   const [open, setOpen] = useState(false);
@@ -50,7 +50,7 @@ function PaymentButton({ paymentId, studentId, enrollmentId, onChanged, classNam
 
   if (!auth.isAdmin || auth.isReadOnly || settled) return null;
   return <>
-    <Button ref={trigger} size="sm" icon={CreditCard} className={className} onClick={event => { event.stopPropagation(); setOpen(true); }}>Record payment</Button>
+    <Button ref={trigger} variant={primary ? "primary" : "secondary"} size={primary ? "md" : "sm"} icon={CreditCard} className={className} onClick={event => { event.stopPropagation(); setOpen(true); }}>Record payment</Button>
     <Modal isOpen={open} onClose={() => { if (!busy) setOpen(false); }} title="Record payment" size="lg" persistent={busy}>
       <BillingDraftFocus trigger={trigger}>
         {payment.error || options.error ? <div role="alert" className="space-y-3"><p>Could not refresh this payment. Retry before recording it.</p><Button onClick={() => { void payment.mutate(); void options.mutate(); }}>Retry payment</Button></div>

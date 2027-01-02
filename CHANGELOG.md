@@ -5,6 +5,8 @@
 ### Improvements
 
 * **Students**: Find students by branch and ID, filter by participation and preview their current classes.
+* **Add student**: See which phone is the main number and check possible duplicates beside Create student.
+* **Enrollment details**: Find lesson dates and payment information together when you open an enrollment.
 * **My students**: See each current and upcoming class, including students who attend twice a week.
 * **Weekly schedule**: Open a shared time slot to see everyone grouped by tutor.
 * **Lesson details**: See the next test and its syllabus, with smoother updates when you mark or undo attendance.
