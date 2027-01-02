@@ -169,7 +169,7 @@ def borrowed_lesson_number(session: SessionLog, successor: Optional[SessionLog])
     return successor.lesson_number
 
 
-def build_session_response(session: SessionLog, db: Optional[Session] = None, root_dates: Optional[dict] = None, summer_slots: Optional[dict] = None, linked_sessions: Optional[dict] = None, makeup_eligibilities: Optional[dict] = None) -> SessionResponse:
+def build_session_response(session: SessionLog, db: Optional[Session] = None, root_dates: Optional[dict] = None, summer_slots: Optional[dict] = None, linked_sessions: Optional[dict] = None, makeup_eligibilities: Optional[dict] = None, due_dates: Optional[dict] = None) -> SessionResponse:
     """
     Build a SessionResponse from a SessionLog with student/tutor/exercise data.
 
@@ -212,6 +212,10 @@ def build_session_response(session: SessionLog, db: Optional[Session] = None, ro
     # Enrollment payment status (if enrollment is loaded)
     if hasattr(session, 'enrollment') and session.enrollment:
         data.enrollment_payment_status = session.enrollment.payment_status
+        if due_dates is None and db is not None:
+            from services.payment_dates import payment_due_dates
+            due_dates = payment_due_dates(db, [session.enrollment])
+        data.enrollment_payment_due_date = (due_dates or {}).get(session.enrollment_id)
     # Summer class identity (slot of the class hosting this row's cell)
     slot_entry = None
     if summer_slots is not None:

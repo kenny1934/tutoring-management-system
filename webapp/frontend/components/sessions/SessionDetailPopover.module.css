@@ -1,0 +1,254 @@
+.facts {
+  display: grid;
+  gap: 6px;
+}
+.facts > div {
+  align-items: baseline;
+  gap: 8px;
+}
+.facts > div > :last-child {
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.facts > div > span:first-child:not(:last-child),
+.keys {
+  color: var(--color-ink-subtle);
+}
+:global(.dark) .facts > div > span:first-child,
+:global(.dark) .keys {
+  color: #d1bfae;
+}
+.facts .entireStatus {
+  display: inline-block;
+  text-wrap: balance;
+}
+.entireStatus svg {
+  display: inline;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.entireStatus span {
+  white-space: normal;
+  text-overflow: clip;
+  overflow: visible;
+}
+
+/* Keep irregular combinations flexible when a role or status removes actions. */
+.commands {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.commands button {
+  flex: auto;
+  justify-content: center;
+  min-height: 25px;
+  padding-inline: 6px;
+}
+.commands:has([data-command="attended"]):has([data-command="no-show"]),
+.commands:has([data-command="schedule-makeup"]):has([data-command="request-extension"]):has(
+    [data-command="undo"]
+  ) {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+/* CW and HW are wrapped by ExerciseHoverCard, which needs its own box. */
+.commands > span {
+  display: flex;
+  flex: auto;
+}
+.commands > span,
+.commands button[data-command] {
+  grid-column: span 3;
+}
+.commands button:is([data-command="attended"], [data-command="no-show"]) {
+  grid-column: span 6;
+}
+.commands button[data-command="reschedule"] {
+  grid-column: span 5;
+}
+.commands button[data-command="weather-cancelled"] {
+  grid-column: span 4;
+}
+.commands:has([data-command="schedule-makeup"])
+  button:is([data-command="schedule-makeup"], [data-command="request-extension"], [data-command="undo"]) {
+  grid-column: span 4;
+  order: -1;
+}
+.commands:has([data-command="attended"]) button,
+.commands:has([data-command="schedule-makeup"]) button {
+  padding-inline: 2px;
+}
+.commands button:enabled {
+  transition:
+    background-color 110ms,
+    border-color 110ms,
+    transform 100ms;
+}
+.commands button:focus-visible,
+.tests button:focus-visible {
+  outline: 2px solid var(--color-accent-ink);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .commands button:enabled:hover {
+    border-color: var(--color-accent-ink);
+    background: var(--color-tint);
+  }
+}
+.commands button:enabled:active {
+  transform: scale(0.965);
+  background: var(--color-tint);
+}
+@media (prefers-reduced-motion: reduce) {
+  .commands button:enabled {
+    transition: none;
+    transform: none;
+  }
+}
+.keys {
+  display: grid;
+  grid-template-columns: 1.45fr 1.35fr 1fr;
+  gap: 5px 6px;
+  font-size: 11px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
+}
+.keys:empty {
+  display: none;
+}
+.keys span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.keys kbd {
+  color: var(--color-foreground);
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  border: 1px solid var(--color-line);
+  box-shadow: 0 1px var(--color-line);
+  background: var(--color-tint);
+  font: 500 11px monospace;
+}
+.keys:has(span:nth-child(4):last-child) {
+  grid-template-columns: repeat(4, auto);
+}
+.tests {
+  border-top: 1px solid var(--color-line);
+  padding-top: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.tests button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-accent-ink);
+  font-weight: 550;
+  min-height: 28px;
+  font-size: 12px;
+}
+.tests button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.testRow time {
+  font-weight: 550;
+}
+.testRow p {
+  overflow-wrap: anywhere;
+}
+.testRow + .testRow {
+  margin-top: 8px;
+}
+
+/* Keep commands reachable in long sessions. Allow the whole panel to scroll
+   if the floating anchor leaves too little space for a usable reading area. */
+@media (min-height: 570px) {
+  .scrollLayout,
+  .scrollLayout > div:has([data-session-detail-body]),
+  .scrollLayout [data-session-detail-body] {
+    display: flex;
+    flex-direction: column;
+  }
+  .scrollLayout > div:has([data-session-detail-body]),
+  .scrollLayout [data-session-detail-body] {
+    min-height: 0;
+  }
+  .scrollLayout > :not(:has([data-session-detail-body])),
+  .commands,
+  .keys {
+    flex-shrink: 0;
+  }
+  .scrollLayout .details {
+    min-height: min(150px, 25vh);
+    overflow-y: auto;
+    margin: 0 -5px;
+    padding: 0 5px 10px;
+    scrollbar-width: thin;
+  }
+}
+@media (max-width: 767px) {
+  .commands {
+    padding-top: 8px;
+    margin-bottom: 8px;
+  }
+  .commands button {
+    min-height: 42px;
+  }
+  .tests button {
+    min-height: 34px;
+  }
+  .facts {
+    gap: 5px;
+  }
+}
+@media (min-width: 370px) and (max-width: 639px) {
+  .commands:has([data-command="attended"]):has([data-command="no-show"]) {
+    grid-template-columns: repeat(20, minmax(0, 1fr));
+  }
+  .commands:has([data-command="attended"]) button:is([data-command="attended"], [data-command="no-show"]) {
+    grid-column: span 4;
+  }
+  .commands:has([data-command="attended"]) > span,
+  .commands:has([data-command="attended"]) button:is([data-command="rate"], [data-command="edit"]) {
+    grid-column: span 5;
+  }
+}
+
+/* Animate the rows inside the panel. Floating UI owns the panel transform,
+   and the bottom sheet owns its drag position. */
+.commands,
+.keys {
+  align-content: start;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+@keyframes revealMenu {
+  from {
+    opacity: 0;
+    translate: 0 var(--menu-distance, 4px);
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lessonMenu {
+    animation: revealMenu 180ms ease-out;
+  }
+  .lessonMenu[data-side="bottom"] {
+    --menu-distance: -4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .commands button svg {
+    animation: none;
+  }
+}

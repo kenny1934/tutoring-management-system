@@ -23,7 +23,7 @@ from billing.guards import (
 )
 from models import Enrollment, Student, Tutor, Discount, Holiday, SessionLog, StudentCoupon, SummerApplication, SummerCourseConfig
 from schemas import (
-    EnrollmentResponse, EnrollmentUpdate, EnrollmentExtensionUpdate, OverdueEnrollment,
+    EnrollmentResponse, RosterEnrollment, EnrollmentUpdate, EnrollmentExtensionUpdate, OverdueEnrollment,
     EnrollmentCreate, SessionPreview, StudentConflict, EnrollmentPreviewResponse,
     RenewalDataResponse, RenewalListItem, RenewalCountsResponse, TrialListItem,
     EnrollmentDetailResponse, PendingMakeupSession, PotentialRenewalLink,
@@ -1635,6 +1635,66 @@ def get_overdue_enrollments(
     return combine_overdue_payments(db, annotate_billing_response(db, result), today)
 
 
+@router.get("/enrollments/class-roster", response_model=List[RosterEnrollment])
+def get_class_roster(
+    tutor_id: Optional[int] = Query(None, gt=0),
+    location: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Tutor = Depends(get_current_user),
+):
+    """Return each current or upcoming regular class, including parallel classes.
+
+    Dashboard charts and waitlist filters still use the latest enrollment per
+    student. The teaching schedule ends on the last covered day, without the
+    retention grace period.
+    """
+    today = billing_today(hk_now().date())
+    query = db.query(Enrollment).filter(
+        Enrollment.payment_status != "Cancelled",
+        Enrollment.enrollment_type == "Regular",
+        Enrollment.student_id.isnot(None),
+        Enrollment.tutor_id.isnot(None),
+    )
+    if tutor_id is not None:
+        query = query.filter(Enrollment.tutor_id == tutor_id)
+    if location:
+        query = query.filter(Enrollment.location == location)
+
+    # Only load relationship and billing details for classes that could still
+    # be on the timetable. A long-running contract can predate the usual window.
+    rows = query.filter(or_(
+        Enrollment.first_lesson_date.is_(None),
+        Enrollment.first_lesson_date >= today - timedelta(weeks=60),
+        func.coalesce(Enrollment.lessons_paid, 0) + func.coalesce(Enrollment.deadline_extension_weeks, 0) > 52,
+        Enrollment.id.in_(select(SessionLog.enrollment_id).where(
+            SessionLog.session_date >= today, SessionLog.make_up_for_id.is_(None),
+        )),
+    )).options(*enrollment_with_relations()).order_by(Enrollment.first_lesson_date, Enrollment.id).all()
+    if not rows:
+        return []
+    billing_metadata(db, rows)
+    holidays = {day: True for day, in db.query(Holiday.holiday_date)}
+    result = []
+    for row in rows:
+        end = calculate_effective_end_date_bulk(row, holidays)
+        if end and end < today:
+            continue
+        item = RosterEnrollment.model_validate(row)
+        item.upcoming = not row.first_lesson_date or row.first_lesson_date > today
+        item.effective_end_date = end
+        item.student_name = row.student.student_name
+        item.school_student_id = row.student.school_student_id
+        item.grade = row.student.grade
+        item.lang_stream = row.student.lang_stream
+        item.school = row.student.school
+        item.home_location = row.student.home_location
+        item.tutor_name = row.tutor.tutor_name
+        item.discount_name = row.discount.discount_name if row.discount else None
+        item.registration_fee = enrollment_registration_fee(row, db)
+        result.append(item)
+    return annotate_billing_response(db, result)
+
+
 @router.get("/enrollments/my-students", response_model=List[EnrollmentResponse])
 def get_my_students(
     tutor_id: int = Query(..., description="Filter by tutor ID (required)"),
@@ -2024,8 +2084,10 @@ def get_enrollment_detail_for_modal(
         for session in pending_sessions
     ]
 
+    from services.payment_dates import payment_due_dates
     return EnrollmentDetailResponse(
         **billing_metadata(db, [enrollment])[enrollment.id],
+        payment_due_date=payment_due_dates(db, [enrollment]).get(enrollment.id),
         id=enrollment.id,
         student_id=enrollment.student_id,
         student_name=enrollment.student.student_name if enrollment.student else "",

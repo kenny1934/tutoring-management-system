@@ -32,7 +32,7 @@ export function receivedMethod(detail: BillingPaymentDetail) {
 
 function collectionLabel({ review }: BillingPaymentDetail) {
   const c = review.period.collection;
-  if (c.method === 'manual') return c.due_before_lesson ? 'Pay before ' + date(c.due_before_lesson) : 'Deadline to confirm';
+  if (c.method === 'manual') return c.due_before_lesson ? 'Due ' + date(c.due_before_lesson) : 'Deadline to confirm';
   return c.debit_from && c.debit_to ? 'Debit ' + date(c.debit_from) + ' – ' + date(c.debit_to) : 'Debit window to confirm';
 }
 

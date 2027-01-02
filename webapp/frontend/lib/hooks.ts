@@ -353,11 +353,13 @@ export function useCalendarEvents(daysAhead: number = 30, includePast: boolean =
  * Hook for fetching students list with filters
  * Returns cached data immediately, then revalidates in background
  */
-export function useStudents(filters?: StudentFilters) {
+export function useStudents(filters?: StudentFilters, options?: { keepPreviousData: boolean }) {
   const key = filters ? ['students', JSON.stringify(filters)] : ['students'];
   return useSWR<Student[]>(
     key,
-    () => studentsAPI.getAll(filters)  );
+    () => studentsAPI.getAll(filters),
+    options
+  );
 }
 
 /**
@@ -487,19 +489,18 @@ export function useStudentEnrollments(studentId: number | null | undefined) {
   );
 }
 
-/**
- * Hook for fetching "My Students" enrollments for a specific tutor
- * Returns active, latest enrollments filtered by tutor and optionally location
- */
-export function useMyStudents(tutorId: number | null | undefined, location?: string) {
-  return useSWR<Enrollment[]>(
-    tutorId ? ['my-students', tutorId, location || 'all'] : null,
-    () => enrollmentsAPI.getMyStudents(tutorId!, location)  );
+/** The roster is keyed separately from the latest-per-student dashboard. */
+export function useClassRoster(tutorId: number | 'all' | null, location: string) {
+  return useSWR(
+    tutorId ? ['my-students', 'roster', tutorId, location] : null,
+    () => enrollmentsAPI.getClassRoster(tutorId!, location),
+    { keepPreviousData: false }
+  );
 }
 
 /**
  * Hook for fetching all active enrollments in a location
- * Used for "All Tutors" mode in My Students view and dashboard charts
+ * Used for the dashboard charts and waitlist timetable
  * @param location - Filter by location
  * @param tutorId - Filter by tutor (for 'My View' mode) - uses getMyStudents
  */

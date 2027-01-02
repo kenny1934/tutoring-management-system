@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useLayoutEffect, useMemo } from "react";
+import { useState, useLayoutEffect } from "react";
 import {
   useFloating,
   autoUpdate,
@@ -12,40 +12,34 @@ import {
   FloatingPortal,
 } from "@floating-ui/react";
 import { useAsSheet, usePopoverSheet, PopoverShell, fitToScreen } from "@/hooks/usePopoverSheet";
-import { X, HandCoins, AlertTriangle } from "lucide-react";
+import { X } from "lucide-react";
 import { EnrollmentDetailPopover } from "@/components/enrollments/EnrollmentDetailPopover";
 import { cn } from "@/lib/utils";
+import { TutorLink } from "@/components/tutors/TutorLink";
+import { Users, ChevronRight } from "lucide-react";
 import { IconButton } from "@/components/controls";
-import { getDisplayPaymentStatus, getPaymentStatusConfig } from "@/lib/enrollment-utils";
-import type { Enrollment } from "@/types";
-import type { GroupOption, SortOption, SortDirection } from "@/components/students/MyStudentsList";
-import { getGroupKey, compareGroupKeys, getGroupLabel } from "@/components/students/MyStudentsList";
-import { getTutorFirstName } from "@/components/zen/utils/sessionSorting";
-import { GradeBadge } from "@/components/ui/grade-label";
 
+import { ClassTags, FeeBadge } from "@/components/students/MyStudentsList";
+import { rosterStatus, studentCount } from "@/lib/class-roster";
+import type { RosterEnrollment } from "@/types";
+import styles from "@/components/students/Roster.module.css";
 interface MoreEnrollmentsPopoverProps {
-  enrollments: Enrollment[];
+  enrollments: RosterEnrollment[];
   triggerRef: React.RefObject<HTMLElement | null>;
   onClose: () => void;
-  highlightStudentIds?: number[];
-  // Grouping props
-  activeGroups?: GroupOption[];
-  sortOption?: SortOption;
-  sortDirection?: SortDirection;
-  selectedGroupKey?: string | null;
+  selected: Set<number>;
+  isAllTutors: boolean;
+  onStatusChange: () => void;
 }
-
 export function MoreEnrollmentsPopover({
   enrollments,
   triggerRef,
   onClose,
-  highlightStudentIds = [],
-  activeGroups = [],
-  sortOption = 'name',
-  sortDirection = 'asc',
-  selectedGroupKey = null,
+  selected,
+  isAllTutors,
+  onStatusChange,
 }: MoreEnrollmentsPopoverProps) {
-  const [enrollmentToShow, setEnrollmentToShow] = useState<Enrollment | null>(null);
+  const [enrollmentToShow, setEnrollmentToShow] = useState<RosterEnrollment | null>(null);
   const [clickPosition, setClickPosition] = useState<{ x: number; y: number } | null>(null);
 
   const asSheet = useAsSheet();
@@ -63,7 +57,7 @@ export function MoreEnrollmentsPopover({
       shift({
         padding: 16,
       }),
-      !asSheet && fitToScreen(16, 400),
+      !asSheet && fitToScreen(16, 630),
     ],
     whileElementsMounted: autoUpdate,
     placement: "bottom",
@@ -77,163 +71,90 @@ export function MoreEnrollmentsPopover({
     if (triggerRef.current) {
       refs.setReference(triggerRef.current);
     }
-  }, [triggerRef.current, refs]);
+  }, [triggerRef, refs]);
 
   // A sheet leaves taps outside it to its own backdrop.
   const dismiss = useDismiss(context, {
+    escapeKey: !enrollmentToShow,
     outsidePress: !asSheet && enrollmentToShow === null, // Disable when child popover is open
   });
   const { getFloatingProps } = useInteractions([dismiss]);
 
-  // Group and sort enrollments
-  const groupedEnrollments = useMemo(() => {
-    const sortMultiplier = sortDirection === 'asc' ? 1 : -1;
-
-    // Sort enrollments: group key first, then sortOption
-    const sorted = [...enrollments].sort((a, b) => {
-      // First, sort by group key to cluster similar items
-      if (activeGroups.length > 0) {
-        const aGroupKey = getGroupKey(a, activeGroups);
-        const bGroupKey = getGroupKey(b, activeGroups);
-        const groupCmp = compareGroupKeys(aGroupKey, bGroupKey, activeGroups);
-        if (groupCmp !== 0) return groupCmp;
-      }
-
-      // Then sort within group by sortOption
-      let cmp: number;
-      switch (sortOption) {
-        case 'student_id':
-          cmp = (a.school_student_id || '').localeCompare(b.school_student_id || '');
-          break;
-        case 'name':
-        default:
-          cmp = (a.student_name || '').localeCompare(b.student_name || '');
-          break;
-      }
-      return cmp * sortMultiplier;
-    });
-
-    // Group into Map for rendering with headers
-    if (activeGroups.length === 0) {
-      return new Map([['all', sorted]]);
-    }
-
-    const groups = new Map<string, Enrollment[]>();
-    sorted.forEach(enrollment => {
-      const key = getGroupKey(enrollment, activeGroups);
-      if (!groups.has(key)) {
-        groups.set(key, []);
-      }
-      groups.get(key)!.push(enrollment);
-    });
-
-    return groups;
-  }, [enrollments, activeGroups, sortOption, sortDirection]);
-
-  if (!triggerRef.current) return null;
-
+  const first = enrollments[0];
+  const count = studentCount(enrollments);
+  const sections = new Map<number, RosterEnrollment[]>();
+  for (const row of enrollments) {
+    const items = sections.get(row.tutor_id);
+    if (items) items.push(row);
+    else sections.set(row.tutor_id, [row]);
+  }
+  const ordered = [...sections.values()].sort((a, b) =>
+    (a[0].tutor_name ?? "").localeCompare(b[0].tutor_name ?? ""),
+  );
   return (
     <>
       <FloatingPortal>
         <PopoverShell
           sheet={sheet}
           floatingRef={refs.setFloating}
-          floatingProps={getFloatingProps()}
+          floatingProps={getFloatingProps({ role: "dialog", "aria-label": "Class list" })}
           className={cn(
-            "bg-paper border-2 border-line-strong shadow-lg p-4",
-            sheet.asSheet
-              ? sheet.sheetClass
-              : "paper-texture rounded-lg w-[min(280px,90vw)] max-h-[400px] overflow-y-auto",
+            styles.classDialog,
+            "bg-paper shadow-xl border border-line-strong",
+            sheet.asSheet ? sheet.sheetClass : "rounded-xl",
           )}
           header={
-            <div className="flex justify-between items-center mb-3">
-              <h3 className="font-bold text-gray-900 dark:text-gray-100">
-                {enrollments.length} Students
-              </h3>
+            <header className={styles.classHeader}>
+              <div>
+                <h3>
+                  {first.assigned_day} <span>{first.assigned_time}</span>
+                </h3>
+                <div className={styles.summaryLine}>
+                  <Users size={15} />
+                  {count} {count === 1 ? "student" : "students"}
+                  {!isAllTutors && <TutorLink tutorName={first.tutor_name} tutorId={first.tutor_id} />}
+                </div>
+              </div>
               <IconButton label="Close" icon={X} size="sm" onClick={sheet.close} />
-            </div>
+            </header>
           }
         >
-
-          <div className="space-y-1">
-            {Array.from(groupedEnrollments.entries()).map(([groupKey, groupEnrollments]) => (
-              <div key={groupKey}>
-                {/* Mini group header */}
-                {activeGroups.length > 0 && groupKey !== 'all' && (
-                  <div className="text-xs font-bold text-gray-500 dark:text-gray-400 mb-1.5 mt-3 first:mt-0 border-b border-gray-200 dark:border-gray-700 pb-1">
-                    {getGroupLabel(groupKey)}
-                  </div>
+          <div className={styles.classList}>
+            {ordered.map((items) => (
+              <section key={items[0].tutor_id}>
+                {isAllTutors && (
+                  <h4>
+                    <TutorLink tutorName={items[0].tutor_name} tutorId={items[0].tutor_id} />
+                    <span>{studentCount(items)}</span>
+                  </h4>
                 )}
-                <div className="space-y-1.5">
-                  {groupEnrollments.map((enrollment) => {
-                    const displayStatus = getDisplayPaymentStatus(enrollment);
-                    const statusConfig = getPaymentStatusConfig(displayStatus);
-                    const isOverdue = displayStatus === 'Overdue';
-                    const isPending = displayStatus === 'Pending Payment';
-                    const isHighlighted = highlightStudentIds.includes(enrollment.student_id);
-
-                    // Check if enrollment matches selected group filter
-                    const enrollmentGroupKey = activeGroups.length > 0
-                      ? getGroupKey(enrollment, activeGroups)
-                      : null;
-                    const isInSelectedGroup = !selectedGroupKey || enrollmentGroupKey === selectedGroupKey;
+                <div className={styles.classGroup}>
+                  {items.map((e) => {
+                    const status = rosterStatus(e);
 
                     return (
-                      <div
-                        key={enrollment.id}
-                        onClick={(e) => {
-                          if (!isInSelectedGroup) return; // Prevent click when faded
-                          setClickPosition({ x: e.clientX, y: e.clientY });
-                          setEnrollmentToShow(enrollment);
+                      <button
+                        className={styles.classEntry}
+                        key={e.id}
+                        data-selected={selected.has(e.id)}
+                        data-state={status}
+                        onClick={(ev) => {
+                          setClickPosition({ x: ev.clientX, y: ev.clientY });
+                          setEnrollmentToShow(e);
                         }}
-                        className={cn(
-                          "cursor-pointer rounded overflow-hidden flex",
-                          "shadow-sm hover:shadow-md transition-all",
-                          "hover:scale-[1.01] hover:-translate-y-0.5",
-                          statusConfig.bgTint,
-                          isHighlighted && "ring-2 ring-accent-ink",
-                          !isInSelectedGroup && "opacity-30 pointer-events-none"
-                        )}
                       >
-                        <div className="flex-1 min-w-0 px-2.5 py-2">
-                          <p className="text-[11px] font-bold text-gray-500 dark:text-gray-400 flex justify-between items-center">
-                            <span className="flex items-center gap-1">
-                              {enrollment.school_student_id || "N/A"}
-                              {isOverdue && (
-                                <AlertTriangle className="h-3 w-3 text-red-600" />
-                              )}
-                              {isPending && !isOverdue && (
-                                <HandCoins className="h-3 w-3 text-amber-700" />
-                              )}
-                            </span>
-                            {enrollment.tutor_name && (
-                              <span>{getTutorFirstName(enrollment.tutor_name)}</span>
-                            )}
-                          </p>
-                          <p className={cn(
-                            "text-sm font-semibold flex items-center gap-1 overflow-hidden",
-                            isOverdue ? "text-red-600 dark:text-red-400" :
-                            isPending ? "text-amber-700 dark:text-amber-400" :
-                            "text-gray-900 dark:text-gray-100"
-                          )}>
-                            <span className="truncate">{enrollment.student_name || "Unknown"}</span>
-                            {enrollment.grade && (
-                              <GradeBadge className="text-[11px] px-1.5 py-0.5 rounded text-gray-800 whitespace-nowrap" grade={enrollment.grade} langStream={enrollment.lang_stream} />
-                            )}
-                            {enrollment.school && (
-                              <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 whitespace-nowrap">{enrollment.school}</span>
-                            )}
-                          </p>
-                        </div>
-                        <div className={cn("w-6 rounded-r flex items-center justify-center", statusConfig.bgClass)}>
-                          {isOverdue && <AlertTriangle className="h-3.5 w-3.5 text-white" />}
-                          {isPending && !isOverdue && <HandCoins className="h-3.5 w-3.5 text-white" />}
-                        </div>
-                      </div>
+                        <span className={styles.classID}>{e.school_student_id}</span>
+                        <strong>{e.student_name}</strong>
+                        <FeeBadge row={e} className={styles.classStatus} />
+                        <span className={styles.classTags}>
+                          <ClassTags row={e} />
+                        </span>
+                        <ChevronRight className={styles.classArrow} size={16} />
+                      </button>
                     );
                   })}
                 </div>
-              </div>
+              </section>
             ))}
           </div>
         </PopoverShell>
@@ -245,6 +166,7 @@ export function MoreEnrollmentsPopover({
           isOpen={true}
           onClose={() => setEnrollmentToShow(null)}
           clickPosition={clickPosition}
+          onStatusChange={onStatusChange}
         />
       )}
     </>

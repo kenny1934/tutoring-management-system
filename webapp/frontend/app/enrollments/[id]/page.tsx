@@ -1170,7 +1170,7 @@ export default function EnrollmentDetailPage() {
                               ? "bg-green-100 dark:bg-green-900/50"
                               : displayStatus === 'Overdue'
                                 ? "bg-red-100 dark:bg-red-900/50"
-                                : displayStatus === 'Pending Payment'
+                                : displayStatus === 'Unpaid' || displayStatus === 'Partially paid'
                                   ? "bg-amber-100 dark:bg-amber-900/50"
                                   : "bg-gray-100 dark:bg-gray-900/50"
                           )}>
@@ -1180,7 +1180,7 @@ export default function EnrollmentDetailPage() {
                                 ? "text-green-700 dark:text-green-400"
                                 : displayStatus === 'Overdue'
                                   ? "text-red-600 dark:text-red-400"
-                                  : displayStatus === 'Pending Payment'
+                                  : displayStatus === 'Unpaid' || displayStatus === 'Partially paid'
                                     ? "text-amber-700 dark:text-amber-400"
                                     : "text-gray-600 dark:text-gray-400"
                             )} />
@@ -1192,7 +1192,7 @@ export default function EnrollmentDetailPage() {
                                 ? "text-green-700 dark:text-green-400"
                                 : displayStatus === 'Overdue'
                                   ? "text-red-600 dark:text-red-400"
-                                  : displayStatus === 'Pending Payment'
+                                  : displayStatus === 'Unpaid' || displayStatus === 'Partially paid'
                                     ? "text-amber-700 dark:text-amber-400"
                                     : "text-gray-600 dark:text-gray-400"
                             )}>

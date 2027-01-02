@@ -33,6 +33,7 @@ from services.attendance import mark_attended
 from services.makeup_entitlement import assert_makeup_entitlement, eligibility_for_sessions, entitlement_enabled
 from services.unlisted_lessons import fill_unlisted_lessons
 from routers.homework import load_homework_to_check
+from services.payment_dates import payment_due_dates
 from utils.response_builders import build_session_response as _build_session_response, build_linked_session_info as _build_linked_session_info, batch_find_root_original_session_dates, batch_load_summer_slots, borrowed_lesson_number
 from utils.rate_limiter import check_user_rate_limit
 from utils.makeup_validators import (
@@ -267,10 +268,11 @@ def get_sessions(
     # Resolve eligibility once for the whole page rather than once per row.
     makeup_eligibilities = eligibility_for_sessions(db, [row.id for row in sessions])
 
+    due = payment_due_dates(db, (row.enrollment for row in sessions))
     # Build response with related data
     result = []
     for session in sessions:
-        session_data = _build_session_response(session, db, root_dates=root_dates, summer_slots=summer_slots, linked_sessions=linked_sessions, makeup_eligibilities=makeup_eligibilities)
+        session_data = _build_session_response(session, db, root_dates=root_dates, summer_slots=summer_slots, linked_sessions=linked_sessions, makeup_eligibilities=makeup_eligibilities, due_dates=due)
 
         # Add linked session info
         if session.rescheduled_to_id and session.rescheduled_to_id in linked_sessions:
@@ -792,6 +794,7 @@ async def get_session_detail(
     # Enrollment payment status
     if session.enrollment:
         session_data.enrollment_payment_status = session.enrollment.payment_status
+        session_data.enrollment_payment_due_date = payment_due_dates(db, [session.enrollment]).get(session.enrollment_id)
 
     # Load previous session (most recent attended session for same student, any tutor)
     previous_session = db.query(SessionLog).options(

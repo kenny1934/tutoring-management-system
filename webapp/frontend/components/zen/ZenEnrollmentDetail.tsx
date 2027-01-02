@@ -255,7 +255,7 @@ export function ZenEnrollmentDetail({
     return `[${"█".repeat(filled)}${"░".repeat(empty)}] ${finished}/${total}`;
   };
 
-  const displayStatus = detail ? getDisplayPaymentStatus({ payment_status: detail.payment_status } as Enrollment) : "";
+  const displayStatus = detail ? getDisplayPaymentStatus(detail) : "";
 
   return (
     <div

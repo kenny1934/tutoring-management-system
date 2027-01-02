@@ -120,14 +120,14 @@ describe('combined payment collection', () => {
     ['2026-11-25', false],
     ['2026-11-26', false],
     [null, false],
-  ] as const)('separates unpaid status from the Autopay debit window ending %s', async (end, passed) => {
+  ] as const)('shows the fee status and the Autopay debit window ending %s', async (end, passed) => {
     const detail = payment();
     Object.assign(detail.review.period.collection, { method: 'autopay', debit_from: '2026-11-20', debit_to: end });
     mocks.payment.mockResolvedValue(detail);
     render(<BillingPayments inline presentation="autopay" studentId={4} initialPaymentId={detail.id} onChanged={vi.fn()} />, { wrapper: Wrapper });
     const fee = within(await screen.findByRole('region', { name: 'Enrollment fee' }));
-    expect(fee.getByText('Unpaid')).toBeVisible();
-    expect(fee.queryByText('Overdue')).toBeNull();
+    expect(fee.getByText(passed ? 'Overdue' : 'Unpaid')).toBeVisible();
+    expect(fee.queryByText(passed ? 'Unpaid' : 'Overdue')).toBeNull();
     expect(!!fee.queryByText('Debit window passed')).toBe(passed);
   });
 

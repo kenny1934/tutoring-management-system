@@ -15,10 +15,12 @@ export function setBillingTestDate(value: string | null) {
   testDate = value;
 }
 
+const billingDay = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Hong_Kong', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
 export function billingToday() {
-  return testDate ?? new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Hong_Kong', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(new Date());
+  return testDate ?? billingDay.format(new Date());
 }
 
 export function billingLocalDateTime() {

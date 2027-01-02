@@ -205,7 +205,25 @@ export interface HandoverProspect {
   submitted_at?: string | null;
 }
 
+export type ParticipationFilter = "Active" | "Paused" | "Terminated";
+
+export interface StudentOverview {
+  participation: ParticipationFilter;
+  next_start?: string | null;
+  classes: {
+    payment_due_date?: string | null;
+    id: number;
+    tutor_name: string | null;
+    enrollment_type: string | null;
+    payment_status: string | null;
+    assigned_day: string | null;
+    assigned_time: string | null;
+    end: string;
+  }[];
+}
+
 export interface Student {
+  overview?: StudentOverview | null;
   id: number;
   school_student_id?: string;
   student_name: string;
@@ -280,7 +298,14 @@ export interface EnrollmentCreate {
  * Enrollment response - full enrollment record from API
  * Used in: API responses, component props
  */
+export interface RosterEnrollment extends Enrollment {
+  tutor_id: number;
+  home_location?: string | null;
+  upcoming: boolean;
+}
+
 export interface Enrollment {
+  payment_due_date?: string | null;
   makeup_policy?: 'academic_year' | null;
   billing_payment_method?: 'manual' | 'autopay' | null;
   billing_managed?: boolean;
@@ -531,6 +556,7 @@ export interface Session {
   rescheduled_to?: LinkedSessionInfo;
   make_up_for?: LinkedSessionInfo;
   enrollment?: Enrollment;
+  enrollment_payment_due_date?: string | null;
   enrollment_payment_status?: string;  // Payment status of the enrollment (Paid, Pending Payment, Overdue, Cancelled)
   lesson_number?: number | null;
   summer_slot_id?: number | null;  // Summer class (slot) this session belongs to; null for non-summer
@@ -584,6 +610,13 @@ export interface APIResponse<T> {
 
 // Filter types
 export interface StudentFilters {
+  id_branch?: string;
+  rank_id_matches?: boolean;
+  grades?: string[];
+  schools?: string[];
+  current_tutor_id?: number;
+  participation?: ParticipationFilter;
+  include_overview?: boolean;
   search?: string;
   grade?: string;
   school?: string;
@@ -1995,6 +2028,7 @@ export interface PendingMakeupSession {
 
 /** Detailed enrollment response */
 export interface EnrollmentDetailResponse {
+  payment_due_date?: string | null;
   makeup_policy?: 'academic_year' | null;
   billing_payment_method?: 'manual' | 'autopay' | null;
   billing_managed?: boolean;

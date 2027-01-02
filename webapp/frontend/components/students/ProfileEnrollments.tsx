@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { BookOpen, CalendarX, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { StudentRenewalButton } from '@/components/billing/StudentRenewalButton';
 import { Button } from '@/components/controls';
+import { getDisplayPaymentStatus } from '@/lib/enrollment-utils';
+import { PaymentStatusBadge } from '@/components/payments/PaymentStatusBadge';
 import { billingToday } from '@/lib/billing-clock';
 import { formatShortDate } from '@/lib/formatters';
 import { cn } from '@/lib/utils';
@@ -61,9 +63,7 @@ export function ProfileEnrollments({ studentId, enrollments, loading, retry, sel
   const canCreate = isAdmin && !readOnly;
   const regular = enrollments.some(item => (!item.enrollment_type || item.enrollment_type === 'Regular') && item.payment_status !== 'Cancelled');
   const row = (item: Enrollment) => {
-    const pending = item.payment_status === 'Pending Payment';
-    const status = pending ? (item.first_lesson_date && item.first_lesson_date <= today ? 'Overdue' : 'Unpaid')
-      : item.payment_status === 'Partially Paid' ? 'Partially paid' : item.payment_status;
+    const status = getDisplayPaymentStatus(item, today);
     const type = item.enrollment_type;
     const range = dates(item);
     return <button type="button" key={item.id} className={cn(styles.row, 'rounded-lg bg-tint/60 hover:bg-tint transition-colors', selectedId === item.id && 'ring-2 ring-primary')}
@@ -83,11 +83,7 @@ export function ProfileEnrollments({ studentId, enrollments, loading, retry, sel
             : type === 'One-Time' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300'
               : type === 'Summer' ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/50 dark:text-orange-300'
                 : 'bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300')}>{type}</span>}
-        <span className={cn('text-xs px-2 py-0.5 rounded-full font-medium',
-          status === 'Paid' ? 'bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300'
-            : status === 'Cancelled' ? 'bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400'
-              : status === 'Overdue' ? 'bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300'
-                : 'bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300')}>{status}</span>
+        <PaymentStatusBadge status={status} className="rounded-full px-2 text-xs font-medium" />
       </span>
       <ChevronRight size={15} className="text-gray-500 dark:text-gray-400" aria-hidden />
     </button>;

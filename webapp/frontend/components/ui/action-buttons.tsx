@@ -152,6 +152,7 @@ interface SessionActionButtonsProps {
   disablePushRight?: boolean;  // Disable right-alignment of pushRight actions (for popovers/mobile)
   /** Optional destinations for controls; dialogs retain their existing owner. */
   actionTargets?: Record<string, HTMLElement | null>;
+  waitForPointer?: boolean;
   actionLabels?: Record<string, string>;
   hideActions?: string[];  // Action IDs to hide (e.g. hide CW/HW/Rate on resolved session cards)
   /**
@@ -177,6 +178,7 @@ export function SessionActionButtons({
   disablePushRight,
   hideActions,
   actionTargets,
+  waitForPointer,
   actionLabels,
   maxVisible,
   onMore,
@@ -511,6 +513,7 @@ export function SessionActionButtons({
 
           const button = (
             <button
+              data-command={action.id}
               disabled={isDisabledByReadOnly || !isEnabled || isLoading}
               onClick={(e) => handleClick(e, action)}
               onPointerEnter={opensExerciseModal ? warmExerciseModal : undefined}
@@ -541,7 +544,7 @@ export function SessionActionButtons({
             <React.Fragment key={action.id}>
               {idx === firstPushRightIdx && !target && <div className="ml-auto" />}
               {opensExerciseModal && !target ? (
-                <ExerciseHoverCard exercises={session.exercises} type={action.id === "cw" ? "CW" : "HW"}>
+                <ExerciseHoverCard waitForPointer={waitForPointer} exercises={session.exercises} type={action.id === "cw" ? "CW" : "HW"}>
                   {button}
                 </ExerciseHoverCard>
               ) : button}

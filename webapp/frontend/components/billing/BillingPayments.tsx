@@ -626,7 +626,7 @@ function PaymentSummary({ journey, detail, onOpenEnrollment, flat = false, autop
     {feeDetails}
     {detail.status === 'Pending Payment' && <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-t border-line pt-3 text-xs">
       <dt className="text-ink-subtle">Collection</dt><dd className="text-right"><PaymentMethodBadge method={period.collection.method} /></dd>
-      <dt className="text-ink-subtle">{period.collection.method === 'manual' ? 'Pay before' : 'Debit dates'}</dt><dd className="text-right">{period.collection.method === 'manual' ? formatShortDate(period.collection.due_before_lesson) : `${formatShortDate(period.collection.debit_from)} to ${formatShortDate(period.collection.debit_to)}`}</dd>
+      <dt className="text-ink-subtle">{period.collection.method === 'manual' ? 'Due' : 'Debit dates'}</dt><dd className="text-right">{period.collection.method === 'manual' ? formatShortDate(period.collection.due_before_lesson) : `${formatShortDate(period.collection.debit_from)} to ${formatShortDate(period.collection.debit_to)}`}</dd>
     </dl>}
   </section>;
   const fees = breakdown && <dl aria-label="Fee breakdown" className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 border-t border-line pt-2 text-xs">
@@ -636,18 +636,18 @@ function PaymentSummary({ journey, detail, onOpenEnrollment, flat = false, autop
   </dl>;
   if (autopay) {
     const collection = period.collection;
-    const windowPassed = collection.method === 'autopay' && status === 'Overdue';
+    const windowPassed = collection.method === 'autopay' && !!collection.debit_to && status === 'Overdue';
     return <section aria-label="Enrollment fee" className="space-y-3">
       <div className="space-y-3 rounded-lg border border-line bg-wash p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <strong className="text-lg font-semibold tabular-nums">{period.total_fee === null ? 'To confirm' : formatMOP(period.total_fee, 0)}</strong>
-          {windowPassed ? <Badge tone="warning">Unpaid</Badge> : <BillingPaymentStatus detail={detail} />}
+          <BillingPaymentStatus detail={detail} />
         </div>
         <dl className="grid gap-2 text-sm sm:grid-cols-2">
           <div><dt className="text-ink-subtle">Lessons ({period.lesson_count})</dt>
             <dd>{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.last_lesson_date)}</dd></div>
           {detail.status === 'Pending Payment' ? <div>
-            <dt className="flex flex-wrap items-center gap-2 text-ink-subtle">{collection.method === 'manual' ? 'Pay before' : 'Debit dates'}<PaymentMethodBadge method={collection.method} /></dt>
+            <dt className="flex flex-wrap items-center gap-2 text-ink-subtle">{collection.method === 'manual' ? 'Due' : 'Debit dates'}<PaymentMethodBadge method={collection.method} /></dt>
             <dd>{collection.method === 'manual' ? formatShortDate(collection.due_before_lesson) : `${formatShortDate(collection.debit_from)} to ${formatShortDate(collection.debit_to)}`}</dd>
             {windowPassed && <dd className="mt-1 flex items-center gap-1.5 text-sm font-medium text-amber-800 dark:text-amber-300">
               <Clock3 className="size-4 shrink-0" aria-hidden />Debit window passed
@@ -677,7 +677,7 @@ function PaymentSummary({ journey, detail, onOpenEnrollment, flat = false, autop
         return <div key={line.enrollment_id} className="space-y-2 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             {onOpenEnrollment ? <button type="button" className="text-sm font-semibold text-accent-ink hover:underline" onClick={() => onOpenEnrollment(line.enrollment_id)}>{enrollment}</button> : <Link className="text-sm font-semibold text-accent-ink hover:underline" href={`/enrollments/${line.enrollment_id}`}>{enrollment}</Link>}
-            {index === 0 && <Badge tone={status === 'Cancelled' ? 'neutral' : status === 'Paid' ? 'success' : status === 'Overdue' ? 'danger' : 'warning'}>{status}</Badge>}
+            {index === 0 && <BillingPaymentStatus detail={detail} />}
           </div>
           <p className="flex items-center gap-2 text-sm"><UserRound className="h-3.5 w-3.5 shrink-0 text-ink-subtle" aria-hidden="true" />{line.tutor_name}{multiple && <span className="ml-auto text-xs text-ink-subtle">{plural(line.lesson_count, 'session')}</span>}</p>
           {slot && <p className="flex items-center gap-2 text-xs text-ink-subtle"><Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span>{[slot.weekday, slot.time_slot, slot.location].filter(Boolean).join(', ')}</span></p>}
@@ -687,7 +687,7 @@ function PaymentSummary({ journey, detail, onOpenEnrollment, flat = false, autop
     <div className="space-y-3 border-t border-line bg-wash p-3">
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
         <dt className="text-ink-subtle">Dates</dt><dd className="text-right">{formatShortDate(period.first_lesson_date)} to {formatShortDate(period.last_lesson_date)}</dd>
-        {detail.status === 'Pending Payment' && <><dt className="text-ink-subtle">{period.collection.method === 'manual' ? 'Pay before' : 'Debit dates'}</dt><dd className="text-right">{period.collection.method === 'manual' ? formatShortDate(period.collection.due_before_lesson) : `${formatShortDate(period.collection.debit_from)} to ${formatShortDate(period.collection.debit_to)}`}</dd></>}
+        {detail.status === 'Pending Payment' && <><dt className="text-ink-subtle">{period.collection.method === 'manual' ? 'Due' : 'Debit dates'}</dt><dd className="text-right">{period.collection.method === 'manual' ? formatShortDate(period.collection.due_before_lesson) : `${formatShortDate(period.collection.debit_from)} to ${formatShortDate(period.collection.debit_to)}`}</dd></>}
       </dl>
       <div className="flex flex-wrap items-end justify-between gap-2 border-t border-line pt-3"><div><strong className="text-lg">{period.total_fee === null ? 'To confirm' : formatMOP(period.total_fee, 0)}</strong><p className="mt-0.5 text-xs text-ink-subtle">{plural(period.lesson_count, 'session')}</p></div><PaymentMethodBadge method={period.collection.method} /></div>
       {fees}

@@ -13,11 +13,13 @@ import {
   FloatingPortal,
   FloatingFocusManager,
 } from "@floating-ui/react";
-import { MoreHorizontal, ExternalLink, X, PenTool, Home, Copy, Check, XCircle, CheckCircle2, HandCoins, ArrowRight, Printer, Loader2, AlertTriangle, History, ChevronDown, ChevronRight, Star, Info, Download, Clock, StickyNote } from "lucide-react";
+import { MoreHorizontal, ExternalLink, X, PenTool, Home, Copy, Check, XCircle, ArrowRight, Printer, Loader2, History, ChevronDown, ChevronRight, Star, Info, Download, Clock, StickyNote } from "lucide-react";
 import useSWR from "swr";
 import { useSession } from "@/lib/hooks";
 import { useAsSheet, usePopoverSheet, PopoverShell, fitToScreen } from "@/hooks/usePopoverSheet";
 import { SessionStatusTag } from "@/components/ui/session-status-tag";
+import { getDisplayPaymentStatus } from '@/lib/enrollment-utils';
+import { PaymentStatusBadge } from '@/components/payments/PaymentStatusBadge';
 import { getDisplayStatus } from "@/lib/session-status";
 import { StarRating, parseStarRating } from "@/components/ui/star-rating";
 import { buttonClasses, IconButton, CountBadge } from "@/components/controls";
@@ -25,7 +27,7 @@ import { SessionActionButtons } from "@/components/ui/action-buttons";
 import { MakeupEligibilityNotice } from "./MakeupEligibilityNotice";
 import { showsMakeupEligibility } from "@/lib/makeup-eligibility";
 import { cn } from "@/lib/utils";
-import type { Session, UpcomingTestAlert, MakeupProposal, HomeworkCompletion } from "@/types";
+import type { Session, UpcomingTestAlert, MakeupProposal } from "@/types";
 import { parseTimeSlot } from "@/lib/calendar-utils";
 import { sessionsAPI, api, extensionRequestsAPI } from "@/lib/api";
 import { updateSessionInCache } from "@/lib/session-cache";
@@ -63,6 +65,10 @@ import { requestSingleLesson } from "@/components/design-preview/singleLessonJou
 import { requestLessonOpening } from "@/components/design-preview/lessonFrame";
 import { useNativeSessionDetail } from "@/components/design-preview/useNativeSessionDetail";
 import { Segmented } from "@/components/controls/segmented";
+import { getSessionActionsForRole } from "@/lib/actions/session-actions";
+import { SessionActionMotion } from "./SessionActionMotion";
+import { SessionTests } from "./SessionTests";
+import compact from "./SessionDetailPopover.module.css";
 import workspaceStyles from "./SessionWorkspace.module.css";
 import previewStyles from "@/components/design-preview/NativePreview.module.css";
 
@@ -442,6 +448,10 @@ interface SessionDetailPopoverProps {
   returnFocusTo?: HTMLElement | null;
 }
 
+const shortcutKeys: Record<string, string> = {
+  attended: "A", "no-show": "N", cw: "C", hw: "H", rate: "R", edit: "E",
+};
+
 export function SessionDetailPopover({
   session,
   isOpen,
@@ -510,11 +520,10 @@ export function SessionDetailPopover({
   const [isLoadingExtension, setIsLoadingExtension] = useState(false);
 
   // Tests and Recap section state (using SWR for caching)
-  const [testsExpanded, setTestsExpanded] = useState(false);
-  const [recapExpanded, setRecapExpanded] = useState(false);
+  const [recapSession, setRecapSession] = useState<number | null>(null);
+  const recapExpanded = !!session && recapSession === session.id;
   // The P6 handover note starts folded to its heading, like the sections below.
   const [handoverExpanded, setHandoverExpanded] = useState(false);
-  const [expandedTest, setExpandedTest] = useState<string | null>(null);
   // Whether the Lesson mode menu in the footer is open. It closes again
   // whenever the popover moves on to another session.
   const [lessonChoiceOpen, setLessonChoiceOpen] = useState(false);
@@ -783,6 +792,7 @@ export function SessionDetailPopover({
   if (!isOpen) return null;
 
   const shellClass = cn(
+    !docked && (recapExpanded || upcomingTests.length > 0) && compact.scrollLayout,
     "bg-paper border-2 border-line-strong shadow-lg p-4",
     nativeDetail.enabled && previewStyles.sessionDetail,
     docked ? cn(workspaceStyles.pane, "h-full w-full !overflow-hidden !rounded-none !border-0 !shadow-none !p-0") : asSheet ? sheet.sheetClass : "paper-texture rounded-lg w-[280px]",
@@ -846,8 +856,12 @@ export function SessionDetailPopover({
     ex => ex.exercise_type === "Classwork" || ex.exercise_type === "CW"
   ) || [];
 
+  const paymentStatus = getDisplayPaymentStatus({
+    payment_status: detailedSession?.enrollment_payment_status ?? session.enrollment_payment_status ?? session.financial_status,
+    payment_due_date: detailedSession?.enrollment_payment_due_date ?? session.enrollment_payment_due_date,
+  });
   const factsContent = (
-<div className={docked ? workspaceStyles.paneFacts : "space-y-2"}>
+<div className={docked ? workspaceStyles.paneFacts : compact.facts}>
           {!nativeDetail.enabled && !docked && session.grade && (
             <div className="flex justify-between items-center">
               <span className="text-gray-600 dark:text-gray-400">Grade{!docked && ":"}</span>
@@ -930,41 +944,19 @@ export function SessionDetailPopover({
                 >
                   #{session.enrollment_id}
                 </Link>
-                {session.enrollment_payment_status === 'Cancelled' && (
-                  <span className="text-xs px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 font-medium">
-                    Cancelled
-                  </span>
-                )}
               </div>
             </div>
           )}
 
-          {session.financial_status && (
+          {paymentStatus && (
             <div className="flex justify-between items-center">
               <span className="text-gray-600 dark:text-gray-400">Payment{!docked && ":"}</span>
-              <div className="flex items-center gap-1">
-                {session.financial_status === "Paid" ? (
-                  <>
-                    <CheckCircle2 className="h-3.5 w-3.5 text-green-700" />
-                    <span className="text-sm font-medium text-green-700">Paid</span>
-                  </>
-                ) : session.financial_status === "Waived" ? (
-                  <>
-                    <CheckCircle2 className="h-3.5 w-3.5 text-gray-500" />
-                    <span className="text-sm font-medium text-gray-500">Waived</span>
-                  </>
-                ) : (
-                  <>
-                    <HandCoins className="h-3.5 w-3.5 text-red-600" />
-                    <span className="text-sm font-medium text-red-600">Unpaid</span>
-                  </>
-                )}
-              </div>
+              <PaymentStatusBadge status={paymentStatus} plain />
             </div>
           )}
 
           {!docked && (
-          <div className="flex justify-between items-center">
+          <div className="flex justify-between items-center" aria-live="polite" aria-atomic="true">
             <span className="text-gray-600 dark:text-gray-400">Status{!docked && ":"}</span>
             {loadingActionId ? (
               <div className="flex items-center gap-2">
@@ -972,7 +964,7 @@ export function SessionDetailPopover({
                 <span className="text-xs text-gray-500">Updating...</span>
               </div>
             ) : (
-              <SessionStatusTag status={getDisplayStatus(session)} size="sm" className="max-w-[140px] min-w-0" />
+              <SessionStatusTag status={getDisplayStatus(session)} size="sm" className={compact.entireStatus} />
             )}
           </div>
           )}
@@ -1137,66 +1129,9 @@ export function SessionDetailPopover({
 
 
   </section>;
-  const testsSection = <div key="tests">
-          {/* Upcoming Tests Section */}
-          {isLoadingTests ? (
-            <div className="pt-2 border-t border-gray-200 dark:border-gray-700">
-              <div className="flex items-center gap-1.5">
-                <div className="h-3 w-3 animate-pulse bg-gray-200 dark:bg-gray-700 rounded" />
-                <div className="h-3 w-12 animate-pulse bg-gray-200 dark:bg-gray-700 rounded" />
-              </div>
-            </div>
-          ) : upcomingTests.length > 0 && (
-            <div className="pt-2 border-t border-gray-200 dark:border-gray-700">
-              {docked ? <h3 className={workspaceStyles.paneSectionTitle}>Upcoming tests</h3> : <button
-                onClick={() => setTestsExpanded(!testsExpanded)}
-                className="flex items-center gap-1.5 w-full text-left"
-              >
-                {testsExpanded ? <ChevronDown className="h-3 w-3 text-gray-500" /> : <ChevronRight className="h-3 w-3 text-gray-500" />}
-                <AlertTriangle className="h-3 w-3 text-amber-700" />
-                <span className="text-xs font-medium text-gray-600 dark:text-gray-400">Tests</span>
-                <CountBadge count={upcomingTests.length} tone="warning" className="ml-auto" />
-              </button>}
-              {(docked || testsExpanded) && (
-                <div className="mt-1.5 space-y-1.5 pl-4">
-                  {upcomingTests.map(test => (
-                    <div key={test.event_id} className="space-y-1">
-                      <div className="flex items-center gap-1.5 text-xs">
-                        <span className={cn(
-                          "px-1 py-0.5 rounded text-[11px] font-medium text-white flex-shrink-0",
-                          test.event_type.toLowerCase().includes('quiz') ? 'bg-green-500' :
-                          test.event_type.toLowerCase().includes('exam') ? 'bg-purple-500' : 'bg-red-500'
-                        )}>
-                          {test.event_type}
-                        </span>
-                        <span className="truncate text-gray-700 dark:text-gray-300">{test.title}</span>
-                        <span className="text-gray-500 ml-auto flex-shrink-0">{test.days_until}d</span>
-                        {test.description && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setExpandedTest(expandedTest === test.event_id ? null : test.event_id);
-                            }}
-                            className="p-0.5 hover:bg-gray-200 dark:hover:bg-gray-700 rounded flex-shrink-0"
-                            title="Show syllabus"
-                          >
-                            <Info className={cn("h-3 w-3", expandedTest === test.event_id ? "text-amber-700" : "text-gray-500")} />
-                          </button>
-                        )}
-                      </div>
-                      {expandedTest === test.event_id && test.description && (
-                        <div className="pl-5 text-[11px] text-gray-600 dark:text-gray-400 whitespace-pre-wrap bg-gray-50 dark:bg-gray-800/50 rounded p-1.5 max-h-24 overflow-y-auto">
-                          {test.description}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-</div>;
+  const testsSection = (
+    <SessionTests key={session.id} tests={upcomingTests} loading={isLoadingTests} docked={docked} />
+  );
   const recapSection = <div key="recap">
           {/* Recap Section (Previous Session + Homework to Check) */}
           {isLoadingDetails ? (
@@ -1209,7 +1144,8 @@ export function SessionDetailPopover({
           ) : (detailedSession?.previous_session || (detailedSession?.homework_completion && detailedSession.homework_completion.length > 0)) && (
             <div className="pt-2 border-t border-gray-200 dark:border-gray-700">
               {docked ? <h3 className={workspaceStyles.paneSectionTitle}>Previous lesson</h3> : <button
-                onClick={() => setRecapExpanded(!recapExpanded)}
+                aria-expanded={recapExpanded}
+                onClick={() => setRecapSession(recapExpanded ? null : session.id)}
                 className="flex items-center gap-1.5 w-full text-left"
               >
                 {recapExpanded ? <ChevronDown className="h-3 w-3 text-gray-500" /> : <ChevronRight className="h-3 w-3 text-gray-500" />}
@@ -1417,18 +1353,26 @@ export function SessionDetailPopover({
               <div className={workspaceStyles.shortcutGrid}>{[["A", "Attended"], ["N", "No show"], ["C", "Classwork"], ["H", "Homework"], ["R", "Rate"], ["E", "Edit"]].map(([key, label]) => <span key={key}><kbd>{key}</kbd>{label}</span>)}</div>
             </section>
           </div>
-        </div> : <div className="space-y-2 text-sm mb-4">{bodySections}</div>}
+        </div> : <div className={cn("space-y-2 text-sm mb-4", compact.details)}>{bodySections}</div>}
 
+        {!docked && (
+          <SessionActionMotion key={session.id} surface={detailSurface} status={getDisplayStatus(session)} />
+        )}
         {/* Action Buttons */}
         <SessionActionButtons
           session={session}
           size="md"
           showLabels
           disablePushRight
+          onAction={(action, updated) => {
+            // Cancelling from the make-up itself removes the displayed record.
+            if (action === "cancel-makeup" && updated.id !== session.id) sheet.close();
+          }}
+          waitForPointer={!docked}
           actionTargets={dockActionTargets}
           actionLabels={docked ? { cw: isReadOnly ? "View" : "Manage", hw: isReadOnly ? "View" : "Manage", rate: isReadOnly ? "View" : "Rate" } : undefined}
           loadingActionId={loadingActionId}
-          className={cn("mb-3 pt-3 border-t border-gray-200 dark:border-gray-700", docked && workspaceStyles.paneActions)}
+          className={cn("mb-3 pt-3 border-t border-gray-200 dark:border-gray-700", docked ? workspaceStyles.paneActions : compact.commands)}
         />
 
         </div>
@@ -1520,7 +1464,7 @@ export function SessionDetailPopover({
                   className={cn(buttonClasses({ variant: "secondary", size: "sm" }), "shrink-0")}
                 >
                   Lesson mode
-                  <ChevronDown className={cn("h-3.5 w-3.5 text-ink-subtle transition-transform", lessonChoiceOpen && "rotate-180")} aria-hidden="true" />
+                  <ChevronDown className={cn("h-3.5 w-3.5 text-ink-subtle transition-transform motion-reduce:transition-none", lessonChoiceOpen && "rotate-180")} aria-hidden="true" />
                 </button>
               )}
               {canTeach && lessonChoiceOpen && (
@@ -1531,7 +1475,8 @@ export function SessionDetailPopover({
                     {...lessonMenuInteractions.getFloatingProps()}
                     role="menu"
                     aria-label="Open lesson mode for"
-                    className="min-w-[10rem] rounded-lg border border-line bg-paper py-1 shadow-lg"
+                    data-side={lessonMenu.placement.split("-")[0]}
+                    className={cn("min-w-[10rem] rounded-lg border border-line bg-paper py-1 shadow-lg", lessonMenu.isPositioned && compact.lessonMenu)}
                   >
                     {wholeClassHref && (
                       // A new tab, the same as the Lesson button on a time slot's header.
@@ -1586,10 +1531,16 @@ export function SessionDetailPopover({
           );
         })()}
 
-        {/* Compact quick views retain their existing shortcut hint. */}
-        {!docked && !asSheet && <div className="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 text-[11px] text-gray-500 dark:text-gray-400 text-center">
-          <span className="font-mono">A</span>=Attended <span className="font-mono">N</span>=No Show <span className="font-mono">C</span>=CW <span className="font-mono">H</span>=HW <span className="font-mono">R</span>=Rate <span className="font-mono">E</span>=Edit
-        </div>}
+        {!docked && !asSheet && !isReadOnly && effectiveRole && (
+          <div className={compact.keys}>
+            {getSessionActionsForRole(session, effectiveRole, {
+              effectiveRole, userId: impersonatedTutor?.id ?? user?.id,
+            }).map(action => {
+              const key = shortcutKeys[action.id];
+              return key && <span key={key}><kbd>{key}</kbd>{action.shortLabel}</span>;
+            })}
+          </div>
+        )}
         </div>
         </div>
       </PopoverShell>

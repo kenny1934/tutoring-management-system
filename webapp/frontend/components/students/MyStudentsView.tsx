@@ -1,289 +1,323 @@
 "use client";
-
-import { SegmentedShape, SegmentedSkeleton } from "@/components/controls/segmented";
-
-import { useState } from "react";
-import { useMyStudents, useAllStudents } from "@/lib/hooks";
+import { useState, useMemo } from "react";
+import { Search, X, HandCoins, ListFilter, Loader2 } from "lucide-react";
+import { Input, Button, Select, Segmented } from "@/components/controls";
 import { ALL_TUTORS, type TutorValue } from "@/components/selectors/TutorSelector";
-import { MyStudentsList, type SortOption, type SortDirection, type GroupOption } from "./MyStudentsList";
-import { MyStudentsWeeklyGrid } from "./MyStudentsWeeklyGrid";
+import { useClassRoster } from "@/lib/hooks";
+import type { RosterEnrollment } from "@/types";
+import {
+  groupLabels,
+  studentCount,
+  organiseClasses,
+  rosterMatcher,
+  hasUnpaidFees,
+  type GroupOption,
+  type SortOption,
+  type SortDirection,
+} from "@/lib/class-roster";
 import { EnrollmentDetailPopover } from "@/components/enrollments/EnrollmentDetailPopover";
-import { StickyNote } from "@/lib/design-system";
-import { Users, Loader2 } from "lucide-react";
-import { cn } from "@/lib/utils";
-import type { Enrollment } from "@/types";
+import { MyStudentsWeeklyGrid } from "./MyStudentsWeeklyGrid";
+import { MyStudentsList } from "./MyStudentsList";
+import styles from "./Roster.module.css";
 
-interface MyStudentsViewProps {
+type ViewProps = {
   tutorId: TutorValue;
   location: string;
   isMobile: boolean;
-  // Optional controlled props for URL persistence
-  mobileTab?: 'list' | 'calendar';
-  onMobileTabChange?: (tab: 'list' | 'calendar') => void;
-  activeGroups?: GroupOption[];
-  onGroupsChange?: (groups: GroupOption[]) => void;
-  sortOption?: SortOption;
-  onSortChange?: (sort: SortOption) => void;
-  sortDirection?: SortDirection;
-  onSortDirectionChange?: (direction: SortDirection) => void;
-}
+  mobileTab: "list" | "calendar";
+  onMobileTabChange: (tab: "list" | "calendar") => void;
+  activeGroups: GroupOption[];
+  onGroupsChange: (keys: GroupOption[]) => void;
+  sortOption: SortOption;
+  onSortChange: (option: SortOption) => void;
+  sortDirection: SortDirection;
+  onSortDirectionChange: (direction: SortDirection) => void;
+};
 
 export function MyStudentsView({
   tutorId,
   location,
   isMobile,
-  mobileTab: controlledMobileTab,
-  onMobileTabChange,
-  activeGroups: controlledActiveGroups,
-  onGroupsChange,
-  sortOption: controlledSortOption,
-  onSortChange,
-  sortDirection: controlledSortDirection,
-  onSortDirectionChange,
-}: MyStudentsViewProps) {
+  mobileTab,
+  onMobileTabChange: setMobileTab,
+  activeGroups: requestedGroups,
+  onGroupsChange: setActiveGroups,
+  sortOption,
+  onSortChange: setSortOption,
+  sortDirection,
+  onSortDirectionChange: setSortDirection,
+}: ViewProps) {
   const isAllTutors = tutorId === ALL_TUTORS;
-  const numericTutorId = typeof tutorId === 'number' ? tutorId : null;
-
-  // Conditionally fetch based on mode
-  const myStudentsResult = useMyStudents(isAllTutors ? null : numericTutorId, location);
-  const allStudentsResult = useAllStudents(isAllTutors ? location : undefined);
-
-  // Use the appropriate result based on mode
-  const { data: enrollments = [], isLoading, error } = isAllTutors ? allStudentsResult : myStudentsResult;
-
-  const [highlightedStudentIds, setHighlightedStudentIds] = useState<number[]>([]);
+  const { data: rows, isLoading, error, mutate } = useClassRoster(tutorId, location);
+  const [term, search] = useState("");
+  const [period, choose] = useState<"current" | "future">("current");
+  const [unpaid, toggle] = useState(false);
+  const [menu, open] = useState(false);
+  const [highlight, mark] = useState<number | null>(null);
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
-
-  // Use controlled props if provided, otherwise local state
-  const [localActiveGroups, setLocalActiveGroups] = useState<GroupOption[]>([]);
-  const [localSortOption, setLocalSortOption] = useState<SortOption>('student_id');
-  const [localSortDirection, setLocalSortDirection] = useState<SortDirection>('asc');
-  const [localMobileTab, setLocalMobileTab] = useState<'list' | 'calendar'>('list');
-
-  const activeGroups = controlledActiveGroups ?? localActiveGroups;
-  const setActiveGroups = onGroupsChange ?? setLocalActiveGroups;
-  const sortOption = controlledSortOption ?? localSortOption;
-  const setSortOption = onSortChange ?? setLocalSortOption;
-  const sortDirection = controlledSortDirection ?? localSortDirection;
-  const setSortDirection = onSortDirectionChange ?? setLocalSortDirection;
-  const mobileTab = controlledMobileTab ?? localMobileTab;
-  const setMobileTab = onMobileTabChange ?? setLocalMobileTab;
-
-  // Handle individual student selection
-  const handleStudentSelect = (studentId: number | null) => {
-    setHighlightedStudentIds(studentId ? [studentId] : []);
-    setSelectedGroupKey(null); // Clear group selection when selecting individual student
-  };
-
-  // Handle group header click - toggle highlight all students in group
-  const handleGroupHeaderClick = (groupKey: string, studentIds: number[]) => {
-    if (selectedGroupKey === groupKey) {
-      // Toggle off - same group clicked
-      setHighlightedStudentIds([]);
-      setSelectedGroupKey(null);
-    } else {
-      // Select new group
-      setHighlightedStudentIds(studentIds);
-      setSelectedGroupKey(groupKey);
-    }
-  };
-
-  // Popover state
-  const [popoverEnrollment, setPopoverEnrollment] = useState<Enrollment | null>(null);
-  const [popoverClickPosition, setPopoverClickPosition] = useState<{ x: number; y: number } | null>(null);
-
-  // Handle enrollment click
-  const handleEnrollmentClick = (enrollment: Enrollment, event: React.MouseEvent) => {
-    setPopoverClickPosition({ x: event.clientX, y: event.clientY });
-    setPopoverEnrollment(enrollment);
-  };
-
-  // Close popover
-  const handleClosePopover = () => {
-    setPopoverEnrollment(null);
-    setPopoverClickPosition(null);
-  };
-
-  if (!tutorId) {
+  const [preview, setPreview] = useState<{ row: RosterEnrollment; point: { x: number; y: number } } | null>(null);
+  const activeGroups = useMemo(
+    () => requestedGroups.filter((key) => key !== "tutor" || isAllTutors),
+    [requestedGroups, isAllTutors],
+  );
+  const found = useMemo(() => {
+    const matches = rosterMatcher(term);
+    return (rows ?? []).filter((row) => row.upcoming === (period === "future") && matches(row));
+  }, [rows, term, period]);
+  const unpaidRows = useMemo(() => found.filter(hasUnpaidFees), [found]);
+  const groups = useMemo(
+    () => organiseClasses(unpaid ? unpaidRows : found, activeGroups, sortOption, sortDirection),
+    [found, unpaidRows, unpaid, activeGroups, sortOption, sortDirection],
+  );
+  const visible = useMemo(() => groups.flatMap(([, items]) => items), [groups]);
+  const count = studentCount(visible);
+  const options = (Object.keys(groupLabels) as GroupOption[]).filter((key) => key !== "tutor" || isAllTutors);
+  const selected = useMemo(
+    () =>
+      new Set(
+        selectedGroupKey
+          ? groups.find(([key]) => key === selectedGroupKey)?.[1].map((e) => e.id)
+          : highlight
+            ? [highlight]
+            : [],
+      ),
+    [groups, selectedGroupKey, highlight],
+  );
+  function reset() {
+    mark(null);
+    setSelectedGroupKey(null);
+  }
+  function detail(row: RosterEnrollment, event: React.MouseEvent) {
+    mark(row.id);
+    setSelectedGroupKey(null);
+    setPreview({ row, point: { x: event.clientX, y: event.clientY } });
+  }
+  function refresh() {
+    void mutate();
+  }
+  if (!tutorId) return <div className="text-center p-5">Choose a tutor to see their classes.</div>;
+  if (isLoading)
     return (
-      <div className="flex items-center justify-center h-full p-8">
-        <StickyNote variant="yellow" size="lg" showTape>
-          <div className="text-center">
-            <Users className="h-12 w-12 mx-auto mb-4 text-gray-700 dark:text-gray-300" />
-            <p className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-2">Select a Tutor</p>
-            <p className="text-sm text-gray-700 dark:text-gray-300">
-              Choose a tutor or &quot;All Tutors&quot; from the dropdown above
-            </p>
-          </div>
-        </StickyNote>
+      <div role="status" className="flex items-center justify-center p-8 gap-2">
+        <Loader2 className="animate-spin h-5 w-5" />
+        Loading students…
       </div>
     );
-  }
-
-  if (isLoading) {
+  if (error)
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        {isMobile && (
-          <SegmentedSkeleton fullWidth className="mb-2" value={mobileTab} options={[
-            { value: 'list', label: 'Students' },
-            { value: 'calendar', label: 'Calendar' },
-          ]} />
-        )}
-        <div role="status" className="flex flex-1 flex-col items-center justify-center gap-3 p-8">
-          <Loader2 aria-hidden="true" className="h-8 w-8 animate-spin text-accent-ink motion-reduce:animate-none" />
-          <p className="text-sm text-gray-600 dark:text-gray-400">Loading students...</p>
-        </div>
+      <div role="alert" className="p-6 text-center">
+        Couldn’t load classes.{" "}
+        <Button size="sm" onClick={refresh}>
+          Try again
+        </Button>
       </div>
     );
-  }
-
-  if (error) {
-    return (
-      <div className="flex items-center justify-center h-full p-8">
-        <StickyNote variant="pink" size="lg" showTape>
-          <div className="text-center">
-            <p className="text-lg font-bold text-red-600 dark:text-red-400 mb-2">Error</p>
-            <p className="text-sm text-gray-900 dark:text-gray-100">
-              {error instanceof Error ? error.message : "Failed to load students"}
-            </p>
-          </div>
-        </StickyNote>
-      </div>
-    );
-  }
-
-  if (enrollments.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-full p-8">
-        <StickyNote variant="yellow" size="lg" showTape>
-          <div className="text-center">
-            <Users className="h-12 w-12 mx-auto mb-4 text-gray-700 dark:text-gray-300" />
-            <p className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-2">No Students Found</p>
-            <p className="text-sm text-gray-700 dark:text-gray-300">
-              {isAllTutors
-                ? "No active students in the selected location"
-                : "This tutor doesn't have any active students in the selected location"}
-            </p>
-          </div>
-        </StickyNote>
-      </div>
-    );
-  }
-
-  return (
-    <div className="h-full flex flex-col min-h-0">
-      {/* Mobile Tab Buttons */}
-      {isMobile && (
-        <div
-          role="tablist"
-          aria-label="View selection"
-          className="mb-2 flex gap-0.5 rounded-full bg-tint p-0.5"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mobileTab === 'list'}
-            aria-controls="students-list-panel"
-            id="students-list-tab"
-            onClick={() => setMobileTab('list')}
-            className={cn(
-              "group relative isolate h-10 flex-1 rounded-full text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
-              mobileTab === 'list'
-                ? "text-primary-foreground"
-                : "text-foreground"
-            )}
+  const filtered = !!term || unpaid;
+  const empty = (
+    <div role="status" className="p-6 text-center">
+      <strong>
+        {filtered ? "No matching classes" : period === "future" ? "No upcoming classes" : "No current classes"}
+      </strong>
+      {filtered && (
+        <div className="mt-3">
+          <Button
+            size="sm"
+            onClick={() => {
+              search("");
+              toggle(false);
+              reset();
+            }}
           >
-            <SegmentedShape selected={mobileTab === 'list'} first last={false} radius={20} />
-            Students
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mobileTab === 'calendar'}
-            aria-controls="calendar-panel"
-            id="calendar-tab"
-            onClick={() => setMobileTab('calendar')}
-            className={cn(
-              "group relative isolate h-10 flex-1 rounded-full text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
-              mobileTab === 'calendar'
-                ? "text-primary-foreground"
-                : "text-foreground"
-            )}
-          >
-            <SegmentedShape selected={mobileTab === 'calendar'} first={false} last radius={20} />
-            Calendar
-          </button>
+            Clear filters
+          </Button>
         </div>
       )}
-
-      {/* Desktop: side-by-side | Mobile: tab content */}
-      <div className="flex gap-2 flex-1 min-h-0">
-        {/* List - show on desktop OR when list tab active on mobile */}
-        {(!isMobile || mobileTab === 'list') && (
-          <div
-            id={isMobile ? "students-list-panel" : undefined}
-            role={isMobile ? "tabpanel" : undefined}
-            aria-labelledby={isMobile ? "students-list-tab" : undefined}
-            className={cn(
-              "flex-shrink-0 flex flex-col bg-raised border-2 border-line rounded-lg overflow-hidden",
-              isMobile ? "w-full" : "w-[280px]"
+    </div>
+  );
+  return (
+    <div className={styles.roster} data-period={period}>
+      <div className={styles.tools}>
+        <div className={styles.lookup}>
+          <Search size={15} />
+          <Input
+            aria-label="Search my students"
+            size="sm"
+            value={term}
+            placeholder={isMobile ? "Name or ID" : "Name, ID, school or day"}
+            onChange={(e) => {
+              search(e.target.value);
+              reset();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                search("");
+                reset();
+              }
+            }}
+          />
+          {term && (
+            <button
+              aria-label="Clear search"
+              onClick={() => {
+                search("");
+                reset();
+              }}
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+        <Segmented
+          label="Enrollment dates"
+          className={styles.period}
+          value={period}
+          onChange={(v) => {
+            choose(v);
+            reset();
+            toggle(false);
+          }}
+          options={[
+            { value: "current", label: "Current" },
+            { value: "future", label: "Upcoming" },
+          ]}
+        />
+        <Button
+          size="sm"
+          className={styles.owed}
+          disabled={!unpaid && !unpaidRows.length}
+          aria-pressed={unpaid}
+          onClick={() => {
+            toggle(!unpaid);
+            reset();
+          }}
+        >
+          <HandCoins size={15} />
+          Unpaid <span>{unpaidRows.length}</span>
+        </Button>
+        <div
+          className={styles.organize}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") open(false);
+          }}
+        >
+          <Button size="sm" className={styles.organizeButton} aria-expanded={menu} onClick={() => open(!menu)}>
+            <ListFilter size={16} />
+            Group &amp; sort{activeGroups.length ? " (" + activeGroups.length + ")" : ""}
+          </Button>
+          {menu && (
+            <>
+              <button className="fixed inset-0 z-30" aria-label="Close groups" onClick={() => open(false)} />
+              <div className={styles.choices}>
+                <b>Sort by</b>{" "}
+                <Select
+                  aria-label="Sort by"
+                  size="sm"
+                  value={sortOption + "-" + sortDirection}
+                  onChange={(e) => {
+                    const [opt, dir] = e.target.value.split("-");
+                    setSortOption(opt === "name" ? "name" : "student_id");
+                    setSortDirection(dir === "asc" ? "asc" : "desc");
+                  }}
+                >
+                  <option value="student_id-asc">ID ↑</option>
+                  <option value="student_id-desc">ID ↓</option>
+                  <option value="name-asc">Name A-Z</option>
+                  <option value="name-desc">Name Z-A</option>
+                </Select>
+                <b>Group by</b>
+                {options.map((k) => (
+                  <label key={k}>
+                    <input
+                      type="checkbox"
+                      checked={activeGroups.includes(k)}
+                      onChange={() => {
+                        reset();
+                        setActiveGroups(
+                          activeGroups.includes(k) ? activeGroups.filter((x) => x !== k) : [...activeGroups, k],
+                        );
+                      }}
+                    />
+                    {groupLabels[k]}
+                  </label>
+                ))}
+                <Button size="sm" onClick={() => open(false)}>
+                  Done
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      {isMobile && (
+        <Segmented
+          label="View"
+          className={styles.switcher}
+          value={mobileTab}
+          onChange={setMobileTab}
+          options={[
+            { value: "list", label: "Students (" + count + ")" },
+            { value: "calendar", label: "Weekly schedule" },
+          ]}
+        />
+      )}
+      <div className={styles.workspace}>
+        {(!isMobile || mobileTab === "list") && (
+          <section className={styles.rail}>
+            {!isMobile && (
+              <h3>
+                {count} {count === 1 ? "student" : "students"}
+                <span>
+                  {visible.length} {visible.length === 1 ? "class" : "classes"}
+                </span>
+              </h3>
             )}
-          >
-            <MyStudentsList
-              enrollments={enrollments}
-              selectedStudentId={highlightedStudentIds.length === 1 ? highlightedStudentIds[0] : null}
-              highlightStudentIds={highlightedStudentIds}
-              selectedGroupKey={selectedGroupKey}
-              onStudentSelect={handleStudentSelect}
-              onEnrollmentClick={handleEnrollmentClick}
-              activeGroups={activeGroups}
-              onGroupsChange={setActiveGroups}
-              sortOption={sortOption}
-              onSortChange={setSortOption}
-              sortDirection={sortDirection}
-              onSortDirectionChange={setSortDirection}
-              onGroupHeaderClick={handleGroupHeaderClick}
-              isMobile={isMobile}
-              isAllTutors={isAllTutors}
-            />
-          </div>
+
+            {!visible.length ? (
+              empty
+            ) : (
+              <MyStudentsList
+                key={JSON.stringify([term, period, unpaid, activeGroups])}
+                groups={groups}
+                selected={selected}
+                selectedGroup={selectedGroupKey}
+                onGroup={(key) => {
+                  mark(null);
+                  setSelectedGroupKey(key === selectedGroupKey ? null : key);
+                }}
+                onOpen={detail}
+                allTutors={isAllTutors}
+              />
+            )}
+          </section>
         )}
-
-        {/* Calendar - show on desktop OR when calendar tab active on mobile */}
-        {(!isMobile || mobileTab === 'calendar') && (
-          <div
-            id={isMobile ? "calendar-panel" : undefined}
-            role={isMobile ? "tabpanel" : undefined}
-            aria-labelledby={isMobile ? "calendar-tab" : undefined}
-            className={cn(
-              "flex flex-col",
-              isMobile ? "w-full" : "flex-1 min-w-0 overflow-hidden"
+        {(!isMobile || mobileTab === "calendar") && (
+          <section className={styles.week}>
+            {!isMobile && <h3>Weekly schedule</h3>}
+            {visible.length ? (
+              <MyStudentsWeeklyGrid
+                enrollments={visible}
+                onOpen={detail}
+                selected={selected}
+                groupSelected={!!selectedGroupKey}
+                isMobile={isMobile}
+                allTutors={isAllTutors}
+                onStatusChange={refresh}
+              />
+            ) : (
+              isMobile && empty
             )}
-          >
-            <MyStudentsWeeklyGrid
-              enrollments={enrollments}
-              onEnrollmentClick={handleEnrollmentClick}
-              highlightStudentIds={highlightedStudentIds}
-              isMobile={isMobile}
-              fillHeight
-              isAllTutors={isAllTutors}
-              // Calendar-list sync props
-              activeGroups={activeGroups}
-              sortOption={sortOption}
-              sortDirection={sortDirection}
-              selectedGroupKey={selectedGroupKey}
-            />
-          </div>
+          </section>
         )}
       </div>
-
-      {/* Enrollment Detail Popover */}
-      <EnrollmentDetailPopover
-        enrollment={popoverEnrollment}
-        isOpen={!!popoverEnrollment}
-        onClose={handleClosePopover}
-        clickPosition={popoverClickPosition}
-      />
+      {preview && (
+        <EnrollmentDetailPopover
+          enrollment={preview.row}
+          isOpen
+          onClose={() => setPreview(null)}
+          clickPosition={preview.point}
+          onStatusChange={refresh}
+        />
+      )}
     </div>
   );
 }

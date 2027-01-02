@@ -18,8 +18,18 @@ vi.mock("@/lib/api", async importOriginal => {
   return { ...original, sessionsAPI: { ...original.sessionsAPI, markAttended: attended, markNoShow: noShow } };
 });
 beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); history.replaceState({}, "", "/sessions"); });
+const session: Session = { id: 1, enrollment_id: 1, student_id: 2, student_name: "Student", tutor_id: 1, tutor_name: "Tutor", school_student_id: "1234", session_status: "Scheduled", session_date: "2026-10-16", time_slot: "16:45 - 18:15", location: "MSA", exercises: [] };
+
+it.each([
+  ["2000-01-01", "Overdue"],
+  ["2099-01-01", "Unpaid"],
+])("uses the enrollment deadline %s even when the lesson is marked Unpaid", (due, label) => {
+  const unpaid = { ...session, financial_status: "Unpaid", enrollment_payment_status: "Pending Payment", enrollment_payment_due_date: due };
+  render(<SessionDetailPopover session={unpaid} isOpen onClose={() => {}} clickPosition={{ x: 100, y: 100 }} />);
+  expect(screen.getByText(label)).toBeVisible();
+});
+
 it("keeps attendance keyboard shortcuts read-only in a populated detail sheet", () => {
-  const session: Session = { id: 1, enrollment_id: 1, student_id: 2, student_name: "Student", tutor_id: 1, tutor_name: "Tutor", school_student_id: "1234", session_status: "Scheduled", session_date: "2026-10-16", time_slot: "16:45 - 18:15", location: "MSA", exercises: [] };
   render(<SessionDetailPopover session={session} isOpen onClose={() => {}} clickPosition={{ x: 100, y: 100 }} />);
   expect(screen.getByRole("button", { name: "Lesson mode" })).toBeInTheDocument();
   fireEvent.keyDown(document, { key: "a" }); fireEvent.keyDown(document, { key: "n" });

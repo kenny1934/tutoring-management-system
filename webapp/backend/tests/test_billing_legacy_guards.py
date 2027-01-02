@@ -489,3 +489,50 @@ def test_actual_collection_method_overrides_autopay_preference_in_detail_metadat
     assert metadata[13]["billing_payment_method"] is None
     response = enrollments.get_enrollment_detail(11, db)
     assert response.billing_payment_method == "manual"
+
+
+@pytest.mark.parametrize("method,field", [("manual", "due_before_lesson"), ("autopay", "debit_to")])
+def test_same_collection_deadline_for_students_classes_and_lessons(env, monkeypatch, method, field):
+    from services.student_directory import student_overviews
+    from services.payment_dates import payment_due_dates
+    from utils.response_builders import build_session_response
+
+    db, admin = env
+    today = date(2026, 12, 5)
+    monkeypatch.setattr(enrollments, "billing_today", lambda _: today)
+    db.get(BillingPayment, "payment-1").snapshot = {
+        "review": {"period": {"collection": {"method": method, field: "2026-12-09"}}}
+    }
+    db.commit()
+    expected = date(2026, 12, 9)
+    # Session endpoints also work without a previous enrollment request.
+    lesson = db.get(SessionLog, 111)
+    actual = build_session_response(lesson, db)
+    assert actual.enrollment_payment_due_date == expected
+    assert actual.financial_status == "Unpaid"
+    assert enrollments.get_enrollment_detail(11, db).payment_due_date == expected
+    assert enrollments.get_enrollment_detail_for_modal(11, admin, db).payment_due_date == expected
+    lessons = sessions.get_sessions(
+        student_id=101, tutor_id=None, enrollment_id=11, location=None, session_status=None,
+        financial_status=None, from_date=None, to_date=None, pending_makeups=False,
+        include_history=False, after_last_day=False, limit=100, offset=0, db=db,
+    )
+    assert [item.enrollment_payment_due_date for item in lessons] == [expected, expected]
+    assert payment_due_dates(db, [db.get(Enrollment, 13)])[13] == date(2026, 10, 2)
+    classes = student_overviews(db, [101], today)[101].classes
+    assert {row.id: row.payment_due_date for row in classes} == {11: expected, 12: expected}
+    roster = enrollments.get_class_roster(None, None, db, admin)
+    assert {row.id: row.payment_due_date for row in roster} == {11: expected, 12: expected}
+    assert all(row.payment_status == "Pending Payment" for row in roster)
+
+
+def test_summer_display_uses_earlier_deadline_and_honors_override(env):
+    from services.payment_dates import payment_due_dates
+    db, _ = env
+    row = db.get(Enrollment, 11)
+    row.enrollment_type = 'Summer'
+    row.discount_override_code = 'EB'
+    row.payment_deadline = date(2026, 11, 30)
+    assert payment_due_dates(db, [row])[11] == row.payment_deadline
+    row.payment_deadline = date(2026, 12, 30)
+    assert payment_due_dates(db, [row])[11] == row.first_lesson_date

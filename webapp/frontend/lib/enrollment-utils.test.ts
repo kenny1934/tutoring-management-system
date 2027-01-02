@@ -27,12 +27,12 @@ describe('getDisplayPaymentStatus', () => {
     expect(getDisplayPaymentStatus(enrollment)).toBe('Paid');
   });
 
-  it('returns Pending Payment for future first lesson', () => {
+  it('returns Unpaid for future first lesson', () => {
     const enrollment = createEnrollment({
       payment_status: 'Pending Payment',
       first_lesson_date: '2024-06-20', // Future date
     });
-    expect(getDisplayPaymentStatus(enrollment)).toBe('Pending Payment');
+    expect(getDisplayPaymentStatus(enrollment)).toBe('Unpaid');
   });
 
   it('returns Overdue when first lesson date has passed', () => {
@@ -43,20 +43,37 @@ describe('getDisplayPaymentStatus', () => {
     expect(getDisplayPaymentStatus(enrollment)).toBe('Overdue');
   });
 
-  it('returns Overdue when first lesson is today', () => {
+  it('returns Unpaid when first lesson is today', () => {
     const enrollment = createEnrollment({
       payment_status: 'Pending Payment',
       first_lesson_date: '2024-06-15', // Today
     });
-    expect(getDisplayPaymentStatus(enrollment)).toBe('Overdue');
+    expect(getDisplayPaymentStatus(enrollment)).toBe('Unpaid');
   });
 
-  it('returns Pending Payment when no first lesson date', () => {
+  it('returns Unpaid when no first lesson date', () => {
     const enrollment = createEnrollment({
       payment_status: 'Pending Payment',
       first_lesson_date: undefined,
     });
-    expect(getDisplayPaymentStatus(enrollment)).toBe('Pending Payment');
+    expect(getDisplayPaymentStatus(enrollment)).toBe('Unpaid');
+  });
+
+  it('uses the collection deadline even after classes start', () => {
+    const fee = { payment_status: 'Pending Payment', first_lesson_date: '2024-06-01', payment_due_date: '2024-06-15' };
+    expect(getDisplayPaymentStatus(fee, '2024-06-14')).toBe('Unpaid');
+    expect(getDisplayPaymentStatus(fee, '2024-06-15')).toBe('Unpaid');
+    expect(getDisplayPaymentStatus(fee, '2024-06-16')).toBe('Overdue');
+    for (const status of ['Paid', 'Waived', 'Cancelled', 'Partially paid']) {
+      expect(getDisplayPaymentStatus({ ...fee, payment_status: status }, '2024-06-16')).toBe(status);
+    }
+  });
+
+  it('uses the earlier summer deadline and respects a refreshed live deadline', () => {
+    const fee = { payment_status: 'Pending Payment', enrollment_type: 'Summer', payment_deadline: '2024-06-10', first_lesson_date: '2024-06-20' };
+    expect(getDisplayPaymentStatus(fee)).toBe('Overdue');
+    expect(getDisplayPaymentStatus({ ...fee, payment_due_date: '2024-06-20' })).toBe('Unpaid');
+    expect(getDisplayPaymentStatus({ ...fee, payment_deadline: '2024-06-25' }, '2024-06-21')).toBe('Overdue');
   });
 
   it('returns empty string for null payment status', () => {

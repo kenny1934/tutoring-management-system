@@ -155,7 +155,7 @@ function Unpaid({ payment: p, open, primary }: { payment: BillingPaymentDetail; 
           <span className="text-ink-subtle">
             {c.method === 'manual'
               ? c.due_before_lesson
-                ? 'Pay before ' + date(c.due_before_lesson)
+                ? 'Due ' + date(c.due_before_lesson)
                 : 'Deadline to confirm'
               : c.debit_from && c.debit_to
                 ? 'Debit ' + date(c.debit_from) + ' – ' + date(c.debit_to)

@@ -13,6 +13,7 @@ import type {
   Discount,
   StudentCouponResponse,
   Enrollment,
+  RosterEnrollment,
   EnrollmentCreate,
   Session,
   SessionUpdate,
@@ -457,7 +458,11 @@ export const tutorsAPI = {
 // Students API
 export const studentsAPI = {
   getAll: (filters?: StudentFilters) => {
-    const qs = buildQueryParams(filters || {});
+    const { grades, schools, ...rest } = filters ?? {};
+    const params = new URLSearchParams(buildQueryParams(rest));
+    grades?.forEach((value) => params.append("grades", value));
+    schools?.forEach((value) => params.append("schools", value));
+    const qs = params.toString();
     return fetchAPI<Student[]>(`/students${qs ? `?${qs}` : ""}`);
   },
 
@@ -638,6 +643,11 @@ export const enrollmentsAPI = {
     return fetchAPI<Enrollment>(`/enrollments/${id}/discount-override`, {
       method: 'DELETE',
     });
+  },
+
+  getClassRoster: (tutorId: number | "all", location?: string) => {
+    const query = buildLocationQuery({}, location, tutorId === "all" ? undefined : tutorId);
+    return fetchAPI<RosterEnrollment[]>(`/enrollments/class-roster${query}`);
   },
 
   getMyStudents: (tutorId: number, location?: string) => {

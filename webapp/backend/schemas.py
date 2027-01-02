@@ -37,10 +37,28 @@ class StudentBase(BaseModel):
     staff_referral_notes: Optional[str] = Field(None, max_length=1000, description="Which staff member, relationship, etc.")
 
 
+class CurrentClass(BaseModel):
+    payment_due_date: Optional[date] = None
+    id: int
+    tutor_name: Optional[str]
+    enrollment_type: Optional[str]
+    payment_status: Optional[str]
+    assigned_day: Optional[str]
+    assigned_time: Optional[str]
+    end: date
+
+
+class StudentOverview(BaseModel):
+    participation: Literal["Active", "Paused", "Terminated"] = "Active"
+    classes: List[CurrentClass] = Field(default_factory=list)
+    next_start: Optional[date] = None
+
+
 class StudentResponse(StudentBase):
     """Student response with ID and enrollment count"""
     id: int = Field(..., gt=0)
     enrollment_count: Optional[int] = Field(0, ge=0)
+    overview: Optional[StudentOverview] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -298,6 +316,7 @@ class EnrollmentBase(BaseModel):
 
 class EnrollmentResponse(EnrollmentBase):
     """Enrollment response with relationships"""
+    payment_due_date: Optional[date] = None
     makeup_policy: Optional[Literal["academic_year"]] = None
     billing_payment_id: Optional[str] = None
     billing_payment_method: Optional[Literal["manual", "autopay"]] = None
@@ -342,6 +361,12 @@ class EnrollmentResponse(EnrollmentBase):
     @classmethod
     def coerce_is_new_student(cls, v):
         return v if v is not None else False
+
+
+class RosterEnrollment(EnrollmentResponse):
+    tutor_id: int
+    home_location: Optional[str] = None
+    upcoming: bool = False
 
 
 class EnrollmentUpdate(BaseModel):
@@ -616,6 +641,7 @@ class PendingMakeupSession(BaseModel):
 
 class EnrollmentDetailResponse(BaseModel):
     """Detailed enrollment info for review modal"""
+    payment_due_date: Optional[date] = None
     makeup_policy: Optional[Literal["academic_year"]] = None
     billing_payment_id: Optional[str] = None
     billing_payment_method: Optional[Literal["manual", "autopay"]] = None
@@ -728,6 +754,7 @@ class SessionResponse(SessionBase):
     exercises: List["SessionExerciseResponse"] = []
     redo_token: Optional[str] = None
     undone_from_status: Optional[str] = Field(None, max_length=100, description="Status before undo (for redo toast)")
+    enrollment_payment_due_date: Optional[date] = None
     enrollment_payment_status: Optional[str] = Field(None, max_length=50, description="Payment status of the enrollment (Paid, Pending Payment, Overdue, Cancelled)")
     lesson_number: Optional[int] = Field(None, description="Lesson material number (e.g., 1-8 for summer). NULL for non-summer sessions.")
     summer_slot_id: Optional[int] = Field(None, description="Summer class (slot) this session belongs to. NULL for non-summer sessions.")
