@@ -5,7 +5,7 @@ import { Modal } from "@/components/ui/modal";
 import { Autocomplete } from "@/components/ui/autocomplete";
 import { useToast } from "@/contexts/ToastContext";
 import { useLocation } from "@/contexts/LocationContext";
-import { User, GraduationCap, Phone, Building2, MapPin, BookOpen, FlaskConical, AlertTriangle, Hash, Plus, Trash2 } from "lucide-react";
+import { User, AlertTriangle, Hash, Plus, Trash2 } from "lucide-react";
 import { Button, IconButton, Field, Input, Label, Select, Segmented } from "@/components/controls";
 import { studentsAPI, StudentCreate } from "@/lib/api";
 import type { Student, StudentContact } from "@/types";
@@ -40,12 +40,7 @@ interface AddStudentModalProps {
   };
 }
 
-export function AddStudentModal({
-  isOpen,
-  onClose,
-  onSuccess,
-  initialData,
-}: AddStudentModalProps) {
+export function AddStudentModal({ isOpen, onClose, onSuccess, initialData }: AddStudentModalProps) {
   const { showToast } = useToast();
   const { selectedLocation: appLocation, locations: allLocations } = useLocation();
 
@@ -55,15 +50,18 @@ export function AddStudentModal({
   // Determine if location should be locked to app's selection
   const isLocationLocked = appLocation !== "All Locations";
 
+  const defaultLocation = isLocationLocked ? appLocation : availableLocations[0] || "MSA";
+
   // Form state
   const [studentName, setStudentName] = useState("");
   const [grade, setGrade] = useState("");
   const [school, setSchool] = useState("");
-  const [contacts, setContacts] = useState<StudentContact[]>([{ phone: '', label: '' }]);
-  const [homeLocation, setHomeLocation] = useState(availableLocations[0] || "MSA");
+  const [contacts, setContacts] = useState<StudentContact[]>([{ phone: "", label: "" }]);
+  const [homeLocation, setHomeLocation] = useState(initialData?.home_location || defaultLocation);
   const [langStream, setLangStream] = useState("");
   const [academicStream, setAcademicStream] = useState("");
 
+  const [selectedSchool, setSelectedSchool] = useState("");
   // Track if lang stream was manually changed
   const [langStreamManuallySet, setLangStreamManuallySet] = useState(false);
 
@@ -76,6 +74,8 @@ export function AddStudentModal({
   // Duplicate detection
   const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
 
+  const [duplicateCheckFailed, setDuplicateCheckFailed] = useState(false);
+
   // Submit state
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -84,7 +84,12 @@ export function AddStudentModal({
 
   // Fetch schools for autocomplete
   useEffect(() => {
-    studentsAPI.getSchools().then(setAllSchools).catch(() => { /* non-critical */ });
+    studentsAPI
+      .getSchools()
+      .then(setAllSchools)
+      .catch(() => {
+        /* non-critical */
+      });
   }, []);
 
   // Reset form when modal closes, pre-fill when it opens
@@ -93,8 +98,9 @@ export function AddStudentModal({
       setStudentName("");
       setGrade("");
       setSchool("");
-      setContacts([{ phone: '', label: '' }]);
-      setHomeLocation(isLocationLocked ? appLocation : availableLocations[0] || "MSA");
+      setSelectedSchool("");
+      setContacts([{ phone: "", label: "" }]);
+      setHomeLocation(defaultLocation);
       setLangStream("");
       setAcademicStream("");
       setLangStreamManuallySet(false);
@@ -105,10 +111,10 @@ export function AddStudentModal({
       if (initialData.school) setSchool(initialData.school);
       if (initialData.grade) setGrade(initialData.grade);
       if (initialData.lang_stream) setLangStream(initialData.lang_stream);
-      if (initialData.phone) setContacts([{ phone: initialData.phone, label: '' }]);
+      if (initialData.phone) setContacts([{ phone: initialData.phone, label: "" }]);
       if (initialData.home_location) setHomeLocation(initialData.home_location);
     }
-  }, [isOpen, isLocationLocked, appLocation, initialData]);
+  }, [isOpen, defaultLocation, initialData]);
 
   // Set location from app context when modal opens (if locked).
   // Skipped when initialData.home_location is provided — the caller's
@@ -119,28 +125,52 @@ export function AddStudentModal({
     }
   }, [isOpen, isLocationLocked, appLocation, initialData?.home_location]);
 
-  // Fetch next ID when location changes
+  // The first nonempty contact becomes the main phone on save.
+  const mainIndex = Math.max(
+    0,
+    contacts.findIndex((c) => c.phone.trim()),
+  );
+  const mainPhone = contacts[mainIndex]?.phone.trim() || undefined;
+
   useEffect(() => {
-    if (homeLocation && isOpen) {
-      studentsAPI.getNextId(homeLocation)
-        .then(r => setNextId(r.next_id))
-        .catch(() => setNextId(null));
-    }
+    setNextId(null);
+    if (!isOpen || !homeLocation) return;
+    let active = true;
+    studentsAPI
+      .getNextId(homeLocation)
+      .then(({ next_id }) => {
+        if (active) setNextId(next_id);
+      })
+      .catch(() => {
+        /* ID preview is optional. */
+      });
+    return () => {
+      active = false;
+    };
   }, [homeLocation, isOpen]);
 
-  // Check for duplicates (debounced)
   useEffect(() => {
-    const timeout = setTimeout(() => {
-      if (studentName.trim().length >= 2 && homeLocation && isOpen) {
-        studentsAPI.checkDuplicates(studentName.trim(), homeLocation, contacts[0]?.phone || undefined)
-          .then(r => setDuplicates(r.duplicates))
-          .catch(() => setDuplicates([]));
-      } else {
-        setDuplicates([]);
-      }
+    setDuplicates([]);
+    setDuplicateCheckFailed(false);
+    const name = studentName.trim();
+    if (!isOpen || !homeLocation || name.length < 2) return;
+
+    let active = true;
+    const timer = setTimeout(() => {
+      studentsAPI
+        .checkDuplicates(name, homeLocation, mainPhone)
+        .then(({ duplicates }) => {
+          if (active) setDuplicates(duplicates);
+        })
+        .catch(() => {
+          if (active) setDuplicateCheckFailed(true);
+        });
     }, 500);
-    return () => clearTimeout(timeout);
-  }, [studentName, homeLocation, contacts, isOpen]);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [studentName, homeLocation, mainPhone, isOpen]);
 
   // Clear academic stream when grade changes to non-senior
   useEffect(() => {
@@ -149,21 +179,26 @@ export function AddStudentModal({
     }
   }, [grade]);
 
-  // Handle school selection from autocomplete - fetch school info for lang stream
-  const handleSchoolSelect = async (selectedSchool: string) => {
-    setSchool(selectedSchool);
+  // Discard late suggestions after a school change or manual stream choice.
+  useEffect(() => {
+    if (!isOpen || !selectedSchool || langStreamManuallySet) return;
+    let active = true;
+    studentsAPI
+      .getSchoolInfo(selectedSchool)
+      .then(({ lang_stream }) => {
+        if (active && lang_stream) setLangStream(lang_stream);
+      })
+      .catch(() => {
+        /* School info is optional. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, selectedSchool, langStreamManuallySet]);
 
-    // Only auto-fill lang stream if not manually set
-    if (!langStreamManuallySet) {
-      try {
-        const info = await studentsAPI.getSchoolInfo(selectedSchool);
-        if (info.lang_stream) {
-          setLangStream(info.lang_stream);
-        }
-      } catch {
-        // Silently ignore - school info is optional
-      }
-    }
+  const addContact = () => {
+    setContacts([...contacts, { phone: "", label: "" }]);
+    requestAnimationFrame(() => document.getElementById("add-student-phone-" + contacts.length)?.focus());
   };
 
   const handleSubmit = async () => {
@@ -174,12 +209,12 @@ export function AddStudentModal({
 
     setIsSubmitting(true);
     try {
-      const validContacts = contacts.filter(c => c.phone.trim());
+      const validContacts = contacts.map((c) => ({ ...c, phone: c.phone.trim() })).filter((c) => c.phone);
       const data: StudentCreate = {
         student_name: studentName.trim(),
         grade: grade || undefined,
         school: school || undefined,
-        phone: validContacts[0]?.phone || undefined,
+        phone: mainPhone,
         contacts: validContacts.length > 0 ? validContacts : undefined,
         home_location: homeLocation || undefined,
         lang_stream: langStream || undefined,
@@ -187,7 +222,10 @@ export function AddStudentModal({
       };
 
       const newStudent = await studentsAPI.create(data);
-      showToast(`Student "${newStudent.student_name}" created (ID: ${newStudent.school_student_id})`, "success");
+      showToast(
+        `Student "${newStudent.student_name}" created (ID: ${newStudent.school_student_id})`,
+        "success",
+      );
       onSuccess?.(newStudent);
       onClose();
     } catch (error) {
@@ -201,10 +239,65 @@ export function AddStudentModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
+      footer={
+        <>
+          {duplicates.length > 0 && (
+            <div
+              id="student-duplicate-warning"
+              role="alert"
+              className="max-h-28 overflow-auto [overflow-wrap:anywhere] mb-3 flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm"
+            >
+              <AlertTriangle
+                className="h-4 w-4 text-amber-700 dark:text-amber-500 mt-0.5 flex-shrink-0"
+                aria-hidden="true"
+              />
+              <div>
+                <p className="font-medium text-amber-800 dark:text-amber-200">
+                  Possible duplicate in {homeLocation}
+                </p>
+                <ul className="mt-1 space-y-1 text-amber-700 dark:text-amber-300">
+                  {duplicates.map((d) => (
+                    <li key={d.id}>
+                      <strong>
+                        {d.school_student_id} {d.student_name}
+                      </strong>{" "}
+                      {d.grade} {d.school}
+                      <div>{d.match_reason.replace(" at this location", "")}</div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {duplicateCheckFailed && (
+            <p role="alert" className="mb-3 text-sm">
+              Couldn’t check for duplicates.
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              onClick={handleSubmit}
+              disabled={!studentName.trim()}
+              loading={isSubmitting}
+            >
+              {isSubmitting
+                ? "Creating..."
+                : duplicates.length
+                  ? "Create separate student"
+                  : "Create student"}
+            </Button>
+          </div>
+        </>
+      }
       title={
         <div className="flex items-center gap-2">
           <User className="h-5 w-5 text-accent-ink" />
-          <span>Add New Student</span>
+          <span>Add student</span>
           {nextId && (
             <span className="ml-auto flex items-center gap-1 text-sm font-normal text-muted-foreground bg-muted px-2 py-0.5 rounded">
               <Hash className="h-3.5 w-3.5" />
@@ -214,84 +307,52 @@ export function AddStudentModal({
         </div>
       }
     >
-      <div className="space-y-4 p-4">
-        {/* Duplicate Warning */}
-        {duplicates.length > 0 && (
-          <div id="student-duplicate-warning" role="alert" className="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm">
-            <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-500 mt-0.5 flex-shrink-0" aria-hidden="true" />
-            <div>
-              <p className="font-medium text-amber-800 dark:text-amber-200">Potential duplicate found</p>
-              <ul className="mt-1 space-y-1 text-amber-700 dark:text-amber-300">
-                {duplicates.map((d) => (
-                  <li key={d.id}>
-                    {d.student_name} {d.school_student_id && `(${d.school_student_id})`}
-                    {d.grade && ` - ${d.grade}`}
-                    <span className="text-amber-700 dark:text-amber-400 text-xs ml-1">({d.match_reason})</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+      <div className="space-y-4">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 items-end">
+          <div>
+            <Label htmlFor="add-student-name">
+              Student name <span className="text-red-600">*</span>
+            </Label>
+            <Input
+              id="add-student-name"
+              type="text"
+              maxLength={200}
+              value={studentName}
+              onChange={(e) => setStudentName(e.target.value)}
+              placeholder="Enter student name"
+              required
+              aria-required="true"
+              aria-describedby={duplicates.length > 0 ? "student-duplicate-warning" : undefined}
+              autoFocus
+            />
           </div>
-        )}
 
-        {/* Student Name (required) */}
-        <div>
-          <Label htmlFor="add-student-name">
-            Student name <span className="text-red-600">*</span>
-          </Label>
-          <Input
-            id="add-student-name"
-            type="text"
-            value={studentName}
-            onChange={(e) => setStudentName(e.target.value)}
-            placeholder="Enter student name"
-            required
-            aria-required="true"
-            aria-describedby={duplicates.length > 0 ? "student-duplicate-warning" : undefined}
-            autoFocus
-          />
-        </div>
-
-        {/* Grade & Location Row */}
-        <div className="grid grid-cols-2 gap-3">
-          {/* Grade */}
-          <Field id="add-student-grade" label={<><GraduationCap className="h-3 w-3 inline mr-1" aria-hidden="true" />Grade</>}>
-            <Select
-              value={grade}
-              onChange={(e) => setGrade(e.target.value)}
-            >
-              <option value="">Select grade</option>
-              {grade === "P6" && <option value="P6">P6</option>}
-              {GRADES.map((g) => (
-                <option key={g} value={g}>{g}</option>
-              ))}
-            </Select>
-          </Field>
-
-          {/* Location */}
-          <Field id="add-student-location" label={<><MapPin className="h-3 w-3 inline mr-1" aria-hidden="true" />Location</>}>
+          <Field id="add-student-location" label="Location">
             <Select
               value={homeLocation}
               onChange={(e) => setHomeLocation(e.target.value)}
               disabled={isLocationLocked && !initialData?.home_location}
             >
               {availableLocations.map((loc) => (
-                <option key={loc} value={loc}>{loc}</option>
+                <option key={loc} value={loc}>
+                  {loc}
+                </option>
               ))}
             </Select>
           </Field>
         </div>
-
-        {/* School (autocomplete) */}
         <div>
-          <Label>
-            <Building2 className="h-3 w-3 inline mr-1" aria-hidden="true" />
-            School
-          </Label>
+          <Label>School</Label>
           <Autocomplete
             value={school}
-            onChange={setSchool}
-            onSelect={handleSchoolSelect}
+            onChange={(value) => {
+              setSchool(value);
+              setSelectedSchool("");
+            }}
+            onSelect={(value) => {
+              setSchool(value);
+              setSelectedSchool(value);
+            }}
             suggestions={allSchools}
             maxSuggestions={8}
             showAllWhenEmpty={false}
@@ -305,53 +366,59 @@ export function AddStudentModal({
           />
         </div>
 
-        {/* Lang Stream & Academic Stream Row */}
-        <div className="grid grid-cols-2 gap-3">
-          {/* Language Stream - C/E Toggle */}
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-2 gap-3 items-end">
+          <Field id="add-student-grade" label="Grade">
+            <Select value={grade} onChange={(e) => setGrade(e.target.value)}>
+              <option value="">Select grade</option>
+              {grade === "P6" && <option value="P6">P6</option>}
+              {GRADES.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </Select>
+          </Field>
+
           <div>
-            <Label>
-              <BookOpen className="h-3 w-3 inline mr-1" aria-hidden="true" />
-              Lang stream
-            </Label>
+            <Label>Language stream</Label>
             <Segmented
               label="Language stream"
               value={langStream as "C" | "E"}
-              onChange={(v) => { setLangStream(v); setLangStreamManuallySet(true); }}
+              onChange={(v) => {
+                setLangStream(v);
+                setLangStreamManuallySet(true);
+              }}
               options={[
-                { value: "C", label: "C", title: "Chinese stream" },
-                { value: "E", label: "E", title: "English stream" },
+                { value: "C", label: "Chinese", title: "Chinese stream" },
+                { value: "E", label: "English", title: "English stream" },
               ]}
             />
           </div>
-
-          {/* Academic Stream (F4+ only) OR empty space */}
-          {showAcademicStream ? (
-            <Field id="add-student-academic-stream" label={<><FlaskConical className="h-3 w-3 inline mr-1" aria-hidden="true" />Academic stream</>}>
-              <Select
-                value={academicStream}
-                onChange={(e) => setAcademicStream(e.target.value)}
-              >
-                <option value="">Select stream</option>
-                {ACADEMIC_STREAMS.map((as) => (
-                  <option key={as} value={as}>{as}</option>
-                ))}
-              </Select>
-            </Field>
-          ) : (
-            <div /> /* Empty placeholder to maintain grid layout */
-          )}
         </div>
-
+        {showAcademicStream && (
+          <Field id="add-student-academic-stream" label="Academic stream">
+            <Select value={academicStream} onChange={(e) => setAcademicStream(e.target.value)}>
+              <option value="">Select stream</option>
+              {ACADEMIC_STREAMS.map((as) => (
+                <option key={as} value={as}>
+                  {as}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
         {/* Contacts */}
-        <div>
-          <Label>
-            <Phone className="h-3 w-3 inline mr-1" aria-hidden="true" />
-            Phone
-          </Label>
-          <div className="space-y-2">
-            {contacts.map((contact, i) => (
-              <div key={i} className="flex items-center gap-2">
+        <div className="space-y-2">
+          {contacts.map((contact, i) => (
+            <div
+              key={i}
+              className="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] has-[button]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] items-end gap-2"
+            >
+              <div>
+                <Label htmlFor={"add-student-phone-" + i}>{i === mainIndex ? "Main phone" : "Phone"}</Label>
                 <Input
+                  id={"add-student-phone-" + i}
+                  maxLength={20}
                   type="tel"
                   value={contact.phone}
                   onChange={(e) => {
@@ -359,67 +426,46 @@ export function AddStudentModal({
                     updated[i] = { ...updated[i], phone: e.target.value };
                     setContacts(updated);
                   }}
-                  placeholder="Phone number"
-                  aria-label={`Phone number ${i + 1}`}
-                  className="flex-1"
+                  aria-label={i === mainIndex ? "Main phone" : `Phone ${i + 1}`}
+                  className="w-full"
                 />
+              </div>
+              <div>
+                <Label htmlFor={"add-student-label-" + i}>Label</Label>
                 <Input
+                  id={"add-student-label-" + i}
+                  maxLength={50}
                   list="add-student-contact-labels"
-                  value={contact.label || ''}
+                  value={contact.label || ""}
                   onChange={(e) => {
                     const updated = [...contacts];
                     updated[i] = { ...updated[i], label: e.target.value };
                     setContacts(updated);
                   }}
-                  placeholder="Label"
                   aria-label={`Label for phone number ${i + 1}`}
-                  className="w-28 flex-none"
+                  className="w-full"
                 />
-                {contacts.length > 1 && (
-                  <IconButton
-                    label="Remove this number"
-                    icon={Trash2}
-                    tone="danger"
-                    onClick={() => setContacts(contacts.filter((_, j) => j !== i))}
-                  />
-                )}
               </div>
+              {contacts.length > 1 && (
+                <IconButton
+                  label={`Remove phone ${i + 1}`}
+                  icon={Trash2}
+                  tone="danger"
+                  onClick={() => setContacts(contacts.filter((_, j) => j !== i))}
+                />
+              )}
+            </div>
+          ))}
+          <datalist id="add-student-contact-labels">
+            {CONTACT_LABEL_PRESETS.map((label) => (
+              <option key={label} value={label} />
             ))}
-            <datalist id="add-student-contact-labels">
-              {CONTACT_LABEL_PRESETS.map(label => (
-                <option key={label} value={label} />
-              ))}
-            </datalist>
-            {contacts.length < 5 && (
-              <button
-                type="button"
-                onClick={() => setContacts([...contacts, { phone: '', label: '' }])}
-                className="text-xs text-accent-ink hover:text-accent-ink/80 flex items-center gap-1"
-              >
-                <Plus className="h-3 w-3" />
-                Add another number
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Actions */}
-        <div className="flex justify-end gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
-          <Button
-            variant="secondary"
-            onClick={onClose}
-            disabled={isSubmitting}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            onClick={handleSubmit}
-            disabled={!studentName.trim()}
-            loading={isSubmitting}
-          >
-            {isSubmitting ? "Creating..." : "Create student"}
-          </Button>
+          </datalist>
+          {contacts.length < 5 && (
+            <Button variant="quiet" size="sm" icon={Plus} onClick={addContact}>
+              Add contact
+            </Button>
+          )}
         </div>
       </div>
     </Modal>

@@ -260,7 +260,7 @@ export function StudentInfoEditor({
             {personal ? (
               <>
                 <label>
-                  Name
+                  Student name *
                   <input
                     required
                     maxLength={200}
