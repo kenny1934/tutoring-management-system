@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.4.52](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.51...v2.4.52) (2027-01-02)
+
+### Improvements
+
+* **Students**: Find students by branch and ID, filter by participation and preview their current classes.
+* **My students**: See each current and upcoming class, including students who attend twice a week.
+* **Weekly schedule**: Open a shared time slot to see everyone grouped by tutor.
+* **Lesson details**: See the next test and its syllabus, with smoother updates when you mark or undo attendance.
+* **Payments**: See Unpaid through the payment deadline or final Autopay debit date and Overdue from the next day.
+
 ## [2.4.51](https://github.com/kenny1934/tutoring-management-system/compare/v2.4.50...v2.4.51) (2026-12-30)
 
 ### Improvements
